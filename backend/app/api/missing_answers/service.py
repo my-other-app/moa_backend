@@ -277,11 +277,78 @@ def is_missing(form: Form, answers, wanted: str) -> bool:
     return bool(missing) if wanted == "1" else wanted in missing
 
 
+MISSING_BATCH = 1000
+
+
+def form_hash(questions) -> str:
+    """A short fingerprint of the event's form as stored: what each row's
+    missing_keys were worked out against."""
+    import hashlib
+    import json
+
+    raw = json.dumps(questions or [], sort_keys=True, default=str, separators=(",", ":"))
+    return hashlib.sha1(raw.encode()).hexdigest()[:16]
+
+
+async def refresh_missing(session, event) -> str:
+    """Works out missing_keys again for the event's rows that are stale (a
+    new row, a changed answer, or a changed form), a batch at a time, each
+    batch locked (SKIP LOCKED, so a row being edited is left for later) and
+    committed. Once a form is settled this reads nothing but the index.
+    Returns the form's hash."""
+    from sqlalchemy import update
+
+    R = EventRegistrationsLink
+    form = Form(event.additional_details)
+    h = form_hash(event.additional_details)
+    while True:
+        rows = (await session.execute(
+            select(R.id, R.additional_details)
+            .where(R.event_id == event.id, R.is_deleted == False, R.missing_form.is_distinct_from(h))  # noqa: E712
+            .order_by(R.id).limit(MISSING_BATCH)
+            .with_for_update(of=R, skip_locked=True)
+        )).all()
+        if not rows:
+            break
+        await session.execute(
+            update(R).execution_options(synchronize_session=False),
+            [{"id": rid, "missing_keys": form.missing(answers), "missing_form": h} for rid, answers in rows],
+        )
+        await session.commit()
+        if len(rows) < MISSING_BATCH:
+            break
+    return h
+
+
+async def missing_condition(session, event, wanted: str):
+    """SQL for "this registration is missing `wanted`" ("1": anything), over
+    the stored missing_keys; the few rows still stale (locked by an edit
+    while this ran) are checked here, one by one."""
+    from sqlalchemy import func as sql_func
+    from sqlalchemy import literal, or_
+
+    R = EventRegistrationsLink
+    h = await refresh_missing(session, event)
+    has = sql_func.cardinality(R.missing_keys) > 0 if wanted == "1" else R.missing_keys.any(literal(wanted))
+    # A revoked ticket never counts (as people.load leaves it out).
+    fresh = (R.missing_form == h) & has & R.ticket_revoked_at.is_(None)
+    form = Form(event.additional_details)
+    stale = (await session.execute(
+        select(R.id, R.additional_details).where(
+            R.event_id == event.id, R.is_deleted == False, R.ticket_revoked_at.is_(None), R.missing_form.is_distinct_from(h),  # noqa: E712
+        )
+    )).all()
+    extra = [rid for rid, answers in stale if is_missing(form, answers, wanted)]
+    return or_(fresh, R.id.in_(extra)) if extra else fresh
+
+
 async def missing_registration_ids(session, event, wanted: str) -> list:
     """The live registrations of the event missing `wanted` ("1": anything)."""
-    form = Form(event.additional_details)
-    everyone = await people_mod.load(session, event, requests=False)
-    return [p.id for p in everyone if is_missing(form, p.answers, wanted)]
+    R = EventRegistrationsLink
+    cond = await missing_condition(session, event, wanted)
+    return list((await session.scalars(
+        select(R.id).where(R.event_id == event.id, R.is_deleted == False, R.ticket_revoked_at.is_(None), cond)  # noqa: E712
+    )).all())
 
 
 async def missing_request_ids(session, event, wanted: str) -> list:

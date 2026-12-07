@@ -824,7 +824,7 @@ async def list_event_registrations(
         # Missing answers (§1.4): any required question blank or invalid for
         # them (`missing=1`), or that one; worked out from the form and their
         # answers, as everywhere (app/api/missing_answers/state.py).
-        conditions.append(EventRegistrationsLink.id.in_(await missing_answers.missing_registration_ids(session, event, wanted)))
+        conditions.append(await missing_answers.missing_condition(session, event, wanted))
 
     query = (
         select(EventRegistrationsLink)

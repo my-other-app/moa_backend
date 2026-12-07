@@ -404,3 +404,40 @@ async def test_the_summary_skips_a_registration_without_a_live_ticket(session, w
     assert len(regs) == 4  # the deleted one is hidden; the revoked one is a row
     out = await ma.summary(session, world["event"])
     assert out["people"]["registrations"] == 3
+
+
+async def test_the_missing_filter_reads_stored_keys_kept_fresh(client, session, world, monkeypatch):
+    """The Missing filter is SQL over missing_keys: worked out once a batch at
+    a time, and again for a row whose answer changed (the trigger clears
+    missing_form) or for every row when the form changed (a new hash)."""
+    from sqlalchemy import update
+
+    from app.api.events.models import EventRegistrationsLink as Reg
+
+    monkeypatch.setattr(ma, "MISSING_BATCH", 1)  # several batches, each committed
+    base = f"{API}/events/registration/{world['event'].id}/list"
+
+    async def missing(**params):
+        body = (await client.get(base, params={"missing": "1", **params}, headers=world["h"])).json()
+        return {r["id"] for r in body["items"]}, body["total"]
+
+    ids, total = await missing()
+    assert ids == {str(world["no_college"].id), str(world["invalid"].id)} and total == 2
+    stored = dict((await session.execute(select(Reg.id, Reg.missing_form).where(Reg.event_id == world["event"].id, Reg.is_deleted == False))).all())  # noqa: E712
+    assert len(set(stored.values())) == 1 and None not in stored.values()
+
+    # An answer changed by any writer (here a bare UPDATE): the trigger marks the row stale.
+    await session.execute(update(Reg).where(Reg.id == world["no_college"].id).values(additional_details={"status": "Working", "tshirt": "S"}))
+    await session.commit()
+    assert await session.scalar(select(Reg.missing_form).where(Reg.id == world["no_college"].id)) is None
+    ids, total = await missing()
+    assert ids == {str(world["invalid"].id)} and total == 1
+
+    # The form changed: XXL becomes a valid size, so nobody is missing anything.
+    form = base_form()
+    form[2]["options"] = ["S", "M", "L", "XXL"]
+    world["event"].additional_details = form
+    await session.commit()
+    ids, total = await missing()
+    assert ids == set() and total == 0
+    assert (await missing(missing="tshirt"))[1] == 0

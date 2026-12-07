@@ -535,6 +535,13 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
     ticket_label = Column(String(80), nullable=True)
 
     additional_details = Column(JSON, nullable=True)
+    # The required questions this person has not validly answered, as of the
+    # form whose hash is `missing_form` (app.api.missing_answers.service
+    # refresh_missing). A changed answer sets missing_form back to NULL (the
+    # trigger below), and a changed form changes the hash, so either way the
+    # row is worked out again before the Missing filter reads it.
+    missing_keys = deferred(Column(ARRAY(String), nullable=True))
+    missing_form = deferred(Column(String(16), nullable=True))
 
     event = relationship("Events", back_populates="registrations")
     user = relationship("Users")
@@ -602,6 +609,11 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
         ),
         # The registration a payment order is for, by the receipt it carries
         # (capture, refund, finance's refunds). Only the ones paid online have one.
+        # The Missing filter and count: an event's people with something missing.
+        sa.Index(
+            "ix_registrations_event_missing", "event_id", "missing_form",
+            postgresql_where=sa.text("NOT is_deleted AND cardinality(missing_keys) > 0"),
+        ),
         sa.Index(
             "ix_registrations_payment_receipt", "payment_receipt",
             postgresql_where=sa.text("payment_receipt IS NOT NULL"),
@@ -735,4 +747,31 @@ PAID_COUNT_SQL = (
 )
 
 for _sql in PAID_COUNT_SQL:
+    sa_event.listen(EventRegistrationsLink.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
+
+
+# ─── missing_keys, worked out again after an answer changes ───────────────
+#
+# Whatever writes additional_details (the form, the desk, an ask's answer, a
+# merge, a bulk move), the row's stored missing answers no longer hold: the
+# trigger clears missing_form so the next read works them out again. The
+# migration scale_missing_keys installs the same function and trigger.
+
+MISSING_KEYS_SQL = (
+    """
+    CREATE OR REPLACE FUNCTION moa_missing_keys_stale() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      NEW.missing_form := NULL;
+      RETURN NEW;
+    END $$
+    """,
+    """
+    CREATE TRIGGER trg_registrations_missing_keys_stale
+    BEFORE UPDATE OF additional_details ON event_registrations_link
+    FOR EACH ROW WHEN (OLD.additional_details::text IS DISTINCT FROM NEW.additional_details::text)
+    EXECUTE FUNCTION moa_missing_keys_stale()
+    """,
+)
+
+for _sql in MISSING_KEYS_SQL:
     sa_event.listen(EventRegistrationsLink.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
