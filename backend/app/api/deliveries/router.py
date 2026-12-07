@@ -87,10 +87,14 @@ async def bundle(session: SessionDep, user: ClubAuth, event_id: int) -> Response
     # Every guest's ticket at once: for an admin, a data export.
     ensure_admin_can(user, EXPORT_DATA)
     event = await service.event_for_club(session, user, event_id)
-    content = await service.bundle_zip(session, event)
-    return Response(
-        content=content,
-        media_type="application/zip",
+    from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
+
+    from app.core.utils import csv_export
+
+    path = await service.bundle_zip_file(session, event)
+    return FileResponse(
+        path, media_type="application/zip", background=BackgroundTask(csv_export.remove, path),
         headers={"Content-Disposition": f'attachment; filename="{event.slug}-tickets.zip"'},
     )
 

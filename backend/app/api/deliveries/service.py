@@ -1269,27 +1269,69 @@ def _safe_name(s: str) -> str:
     return (re.sub(r"[^A-Za-z0-9 _.-]+", "", s or "").strip()[:60]) or "guest"
 
 
+BUNDLE_BATCH = 200
+
+
+async def bundle_zip_file(session, event: Events) -> str:
+    """Every issued ticket PDF, one file each, named by ticket id and guest,
+    as a zip on disk; returns its path (the caller sends it and removes it).
+
+    The registrations are read a batch at a time (keyset on ticket_id, id)
+    and let go after each batch, and every PDF goes straight into the file,
+    so memory holds one batch and one PDF however big the event."""
+    import asyncio
+    import os
+    import tempfile
+
+    fd, path = tempfile.mkstemp(prefix="tickets-", suffix=".zip")
+    os.close(fd)
+    R = EventRegistrationsLink
+    try:
+        with zipfile.ZipFile(path, "w", zipfile.ZIP_DEFLATED) as z:
+            last = None
+            wrote = 0
+            while True:
+                q = (
+                    _active(event.id)
+                    .options(
+                        joinedload(R.event).options(joinedload(Events.club), selectinload(Events.cohost_clubs)),
+                        joinedload(R.user),
+                    )
+                    .where(R.ticket_revoked_at.is_(None))
+                    .order_by(R.ticket_id, R.id)
+                    .limit(BUNDLE_BATCH)
+                )
+                if last is not None:
+                    q = q.where((R.ticket_id > last[0]) | ((R.ticket_id == last[0]) & (R.id > last[1])))
+                regs = list((await session.scalars(q)).unique())
+                if not regs:
+                    break
+                for reg in regs:
+                    doc = await ticket_document(session, reg)
+                    await asyncio.to_thread(z.writestr, f"{reg.ticket_id} {_safe_name(reg.full_name)}.pdf", doc.content)
+                    wrote += 1
+                last = (regs[-1].ticket_id, regs[-1].id)
+                for reg in regs:
+                    session.expunge(reg)
+            if not wrote:
+                z.writestr("README.txt", "No tickets have been issued for this event yet.")
+    except BaseException:
+        os.remove(path)
+        raise
+    return path
+
+
 async def bundle_zip(session, event: Events) -> bytes:
-    """Every issued ticket PDF, one file each, named by ticket id and guest."""
-    regs = list(
-        await session.scalars(
-            _active(event.id)
-            .options(
-                joinedload(EventRegistrationsLink.event).options(joinedload(Events.club), selectinload(Events.cohost_clubs)),
-                joinedload(EventRegistrationsLink.user),
-            )
-            .where(EventRegistrationsLink.ticket_revoked_at.is_(None))
-            .order_by(EventRegistrationsLink.ticket_id)
-        )
-    )
-    buf = io.BytesIO()
-    with zipfile.ZipFile(buf, "w", zipfile.ZIP_DEFLATED) as z:
-        if not regs:
-            z.writestr("README.txt", "No tickets have been issued for this event yet.")
-        for reg in regs:
-            doc = await ticket_document(session, reg)
-            z.writestr(f"{reg.ticket_id} {_safe_name(reg.full_name)}.pdf", doc.content)
-    return buf.getvalue()
+    """The bundle as bytes (kept for callers that want them; the endpoint
+    sends the file from disk)."""
+    import os
+
+    path = await bundle_zip_file(session, event)
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        os.remove(path)
 
 
 # --- reading back -------------------------------------------------------------

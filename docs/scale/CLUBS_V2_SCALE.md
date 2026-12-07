@@ -11,7 +11,7 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 | B3 | home overview: upcoming/reach/attention as LIMIT queries (ix_events_club_start), attention total a COUNT, per-event counts only for shown events, repeat rate counted in SQL | GET /clubs/overview | — (same shape) | — | tests/test_club_overview.py | done |
 | B4 | event payments: totals as one SQL aggregate; items paged/filtered in SQL when `limit` given (no `limit` = every row, old clients) | GET /events/{id}/payments | `limit` (≤200), `offset`, `status` (all · refunded · a payment status), `search`; new fields `total`, `limit`, `offset` | none: path already indexed (registrations event → receipt → orders.receipt → logs.order_id); payment_logs has no event_id | tests/test_club_refunds.py | done |
 | B5 | delivery log: keyset cursor on (sent_at DESC NULLS LAST, created_at, id) — no deep OFFSET; total still cached 3 s (hot_reads); search escapes % and _ | GET /events/{id}/deliveries | `after` param; `next_after` field (page still works) | `scale_delivery_log_ix`: ix_deliveries_event_log + ix_message_deliveries_log, CONCURRENTLY | tests/test_deliveries.py | done |
-| B6 | ticket bundle.zip streamed | | | — | | open |
+| B6 | ticket bundle.zip: registrations read in keyset batches of 200 and released, each PDF written straight into a zip on disk, sent with FileResponse and removed. Memory bounded; still rendered inside the request (a background job is the next step for 10k+ events) | GET /events/{id}/tickets/bundle.zip | — | — | tests/test_deliveries.py | done (memory); open (time: background job) |
 | B7 | requests CSV streamed | | | — | | open |
 | B8 | missing-answers without loading the event | | | | | open |
 | B9 | feedback aggregates in SQL | | | | | open |

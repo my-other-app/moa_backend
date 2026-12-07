@@ -314,3 +314,18 @@ async def test_the_log_pages_by_cursor_and_exports_every_row(client, world, outb
     only = (await client.get(f"{url}/export.csv", params={"search": "Ananya"}, headers=world["club"])).text.lstrip("﻿").splitlines()
     assert len(only) == 2 and all("Ananya" in line for line in only[1:])
     assert (await client.get(f"{url}/export.csv", headers=world["other"])).status_code in (403, 404)
+
+
+async def test_the_bundle_is_built_on_disk_a_batch_at_a_time(client, world, monkeypatch):
+    """Batches of one still give every ticket once (keyset on ticket_id, id),
+    and the zip on disk is removed once sent."""
+    import glob
+    import tempfile
+
+    monkeypatch.setattr(service, "BUNDLE_BATCH", 1)
+    before = set(glob.glob(f"{tempfile.gettempdir()}/tickets-*.zip"))
+    r = await client.get(f"/api/v1/events/{world['event'].id}/tickets/bundle.zip", headers=world["club"])
+    assert r.status_code == 200, r.text
+    names = zipfile.ZipFile(io.BytesIO(r.content)).namelist()
+    assert len(names) == 3 and len(set(names)) == 3 and all(n.endswith(".pdf") for n in names)
+    assert set(glob.glob(f"{tempfile.gettempdir()}/tickets-*.zip")) == before
