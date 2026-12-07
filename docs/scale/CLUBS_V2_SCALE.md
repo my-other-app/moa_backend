@@ -1,0 +1,33 @@
+# Clubs /v2 — backend scale fixes (P3)
+
+Spec: moa_web `feat/clubs-redesign` docs/clubs-redesign/QUALITY_BAR_SCALE.md, Part C (B1–B19).
+Branch: `feat/scale-clubs-v2` from origin/master d74236f (newest ref on 2026-12-08). Alembic head at start: `platform_wa_inbox`.
+Rules: response shapes stay backward compatible; new params are additive; tests use create_all.
+
+| # | Change | Endpoint | New params / fields | Migration | Test | Status |
+|---|---|---|---|---|---|---|
+| B1 | followers list + insights in SQL | GET /clubs/followers/list, /clubs/followers/insights | | (ix_club_users_followers exists) | | open |
+| B2 | followers export streamed | GET /clubs/followers/export.csv | | — | | open |
+| B3 | home overview aggregates | GET /clubs/overview | | — | | open |
+| B4 | event payments paged | club_ops refunds event_payments | | | | open |
+| B5 | delivery log keyset + indexes | | | | | open |
+| B6 | ticket bundle.zip streamed | | | — | | open |
+| B7 | requests CSV streamed | | | — | | open |
+| B8 | missing-answers without loading the event | | | | | open |
+| B9 | feedback aggregates in SQL | | | | | open |
+| B10 | live questions/polls paged | | | — | | open |
+| B11 | card jobs offset + summary | | | — | | open |
+| B12 | print queue offset | | | — | | open |
+| B13 | messages kind filter + index | | | | | open |
+| B14 | check-ins export streamed | | | — | | open |
+| B15 | pg_trgm search indexes | | | | | open |
+| B16 | guest counts endpoint | | | — | | open |
+| B17 | contacts groups paged | | | | | open |
+| B18 | mailbox waiting filter, alerts offset, events trgm | | | | | open |
+| B19 | volunteers/expenses paged (low) | | | — | | open |
+
+## Frontend must adopt
+
+## Migrations
+
+## Notes / risks
