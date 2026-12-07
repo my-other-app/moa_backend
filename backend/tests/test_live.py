@@ -406,3 +406,33 @@ async def test_a_survey_that_fails_to_go_holds_up_none_after_it(client, session,
     assert await sent_at(earlier_id) is not None
     assert await service.sweep(session, now=now) == 0
     await after_commit.drain()
+
+
+async def test_feedback_results_are_sql_aggregates_and_texts_page(client, session, world, make_user, make_registration):
+    """Averages and NPS skip answers that aren't numbers; the card shows the
+    latest 12 texts; /feedback/texts pages every one of them, newest first."""
+    h = world["h"]
+    survey = await service.survey_of(session, world["event"])
+    survey.questions = [
+        {"key": "overall", "kind": "rating", "label": "How was it?"},
+        {"key": "recommend", "kind": "nps", "label": "Recommend us?"},
+        {"key": "change", "kind": "text", "label": "What should change?"},
+    ]
+    base = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    for i in range(15):
+        reg = await make_registration(event=world["event"], user=await make_user(email=f"fb{i}@example.com"))
+        answers = {"overall": "great" if i == 0 else 3 + (i % 3), "recommend": 10 if i % 2 else "n/a", "change": f"note {i}" if i != 7 else ""}
+        session.add(service.FeedbackResponses(survey_id=survey.id, registration_id=reg.id, answers=answers, submitted_at=base + timedelta(minutes=i)))
+    await session.commit()
+
+    r = (await client.get(_u(world, "/feedback"), headers=h)).json()["results"]
+    assert r["responses"] == 15
+    nums = [3 + (i % 3) for i in range(1, 15)]
+    assert r["averages"] == [{"key": "overall", "label": "How was it?", "average": round(sum(nums) / 14, 1), "count": 14}]
+    assert r["nps"]["count"] == 7 and r["nps"]["score"] == 100
+    shown = [f"note {i}" for i in range(14, 1, -1) if i != 7][:12][::-1]
+    assert r["texts"] == shown
+
+    texts = (await client.get(_u(world, "/feedback/texts"), params={"key": "change", "limit": 5, "offset": 10}, headers=h)).json()
+    assert texts["total"] == 14 and [t["text"] for t in texts["items"]] == ["note 3", "note 2", "note 1", "note 0"]
+    assert (await client.get(_u(world, "/feedback/texts"), params={"key": "overall"}, headers=h)).status_code == 404

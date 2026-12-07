@@ -543,6 +543,15 @@ async def feedback(session: SessionDep, user: ClubAuth, event_id: int) -> Feedba
     return FeedbackOut(**await service.feedback_for_club(session, event))
 
 
+@router.get("/feedback/texts", summary="One text question's answers, newest first, a page at a time")
+async def feedback_texts(
+    session: SessionDep, user: ClubAuth, event_id: int,
+    key: str = Query(..., max_length=100), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+) -> dict:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return await service.feedback_texts(session, event, key, limit=limit, offset=offset)
+
+
 @router.put("/feedback", summary="The survey's questions and timing")
 async def put_feedback(session: SessionDep, user: ClubAuth, event_id: int, body: SurveyPatch) -> SurveyOut:
     event = await deliveries.event_for_club(session, user, event_id)

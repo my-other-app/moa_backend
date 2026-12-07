@@ -47,7 +47,8 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
-from sqlalchemy import delete, func, inspect, literal, select, update
+from sqlalchemy import Float, Numeric, delete, func, inspect, literal, select, update
+from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
@@ -2149,24 +2150,81 @@ async def whatsapp_survey(survey_id: UUID, registration_id: UUID) -> bool:
     return True
 
 
+#: An answer a rating reads as a number: digits with at most one point.
+_RATING_RE = r"^([0-9]+\.?[0-9]*|\.[0-9]+)$"
+_NPS_RE = r"^[0-9]+$"
+TEXTS_SHOWN = 12
+
+
+def _answer(key: str):
+    """The answer to `key` as text, SQL NULL for none or empty."""
+    return func.nullif(func.json_extract_path_text(FeedbackResponses.answers, key), "")
+
+
 async def _results(session, survey: FeedbackSurveys, invited: int) -> dict:
-    rows = list((await session.scalars(select(FeedbackResponses).where(FeedbackResponses.survey_id == survey.id))).all())
-    answers = [r.answers or {} for r in rows]
-    out: dict = {"responses": len(rows), "invited": invited, "nps": None, "averages": [], "texts": []}
-    for q in survey.questions or []:
-        vals = [a.get(q["key"]) for a in answers if a.get(q["key"]) not in (None, "")]
-        if q["kind"] == "rating":
-            nums = [float(v) for v in vals if str(v).replace(".", "", 1).isdigit()]
-            out["averages"].append({"key": q["key"], "label": q["label"], "average": round(sum(nums) / len(nums), 1) if nums else None, "count": len(nums)})
-        elif q["kind"] == "nps" and out["nps"] is None:
-            nums = [int(v) for v in vals if str(v).isdigit()]
-            n = len(nums)
-            if n:
-                pro, det = sum(1 for v in nums if v >= 9), sum(1 for v in nums if v <= 6)
-                out["nps"] = {"score": round(100 * (pro - det) / n), "promoters": round(100 * pro / n), "passives": round(100 * (n - pro - det) / n), "detractors": round(100 * det / n), "count": n}
-        elif q["kind"] == "text":
-            out["texts"].extend(str(v)[:300] for v in vals[-12:])
+    """What came back, as SQL aggregates over the survey's responses (one
+    pass for the counts and averages, one short query per text question for
+    its latest answers); no response row is loaded."""
+    questions = [q for q in (survey.questions or []) if isinstance(q, dict) and q.get("key")]
+    cols = [func.count()]
+    plan = []
+    nps_key = next((q["key"] for q in questions if q.get("kind") == "nps"), None)
+    for q in questions:
+        v = _answer(q["key"])
+        if q.get("kind") == "rating":
+            ok = v.op("~")(_RATING_RE)
+            plan.append(("rating", q, len(cols)))
+            cols += [func.avg(sql_cast(v, Float)).filter(ok), func.count().filter(ok)]
+    if nps_key is not None:
+        v = _answer(nps_key)
+        ok = v.op("~")(_NPS_RE)
+        n = sql_cast(v, Numeric)
+        nps_at = len(cols)
+        cols += [func.count().filter(ok), func.count().filter(ok & (n >= 9)), func.count().filter(ok & (n <= 6))]
+    row = (await session.execute(select(*cols).where(FeedbackResponses.survey_id == survey.id))).one()
+    out: dict = {"responses": int(row[0]), "invited": invited, "nps": None, "averages": [], "texts": []}
+    by_key = {q["key"]: i for _, q, i in plan}
+    for q in questions:
+        kind = q.get("kind")
+        if kind == "rating":
+            i = by_key[q["key"]]
+            avg, count = row[i], int(row[i + 1] or 0)
+            out["averages"].append({"key": q["key"], "label": q["label"], "average": round(float(avg), 1) if count else None, "count": count})
+        elif kind == "text":
+            out["texts"].extend(t for t in await _latest_texts(session, survey.id, q["key"], TEXTS_SHOWN))
+    if nps_key is not None:
+        total, pro, det = (int(x or 0) for x in row[nps_at:nps_at + 3])
+        if total:
+            out["nps"] = {
+                "score": round(100 * (pro - det) / total), "promoters": round(100 * pro / total),
+                "passives": round(100 * (total - pro - det) / total), "detractors": round(100 * det / total), "count": total,
+            }
     return out
+
+
+async def _latest_texts(session, survey_id, key: str, limit: int, offset: int = 0) -> list[str]:
+    """A text question's answers, newest last within the page (as the card reads them)."""
+    v = _answer(key)
+    rows = (await session.execute(
+        select(func.left(v, 300)).where(FeedbackResponses.survey_id == survey_id, v.isnot(None))
+        .order_by(FeedbackResponses.submitted_at.desc(), FeedbackResponses.id.desc()).offset(offset).limit(limit)
+    )).scalars().all()
+    return list(reversed(rows))
+
+
+async def feedback_texts(session, event: Events, key: str, *, limit: int = 50, offset: int = 0) -> dict:
+    """One text question's answers, newest first, a page at a time."""
+    survey = await survey_of(session, event)
+    if not any(isinstance(q, dict) and q.get("key") == key and q.get("kind") == "text" for q in (survey.questions or [])):
+        raise CustomHTTPException(404, message="No such text question on this survey.")
+    v = _answer(key)
+    where = [FeedbackResponses.survey_id == survey.id, v.isnot(None)]
+    total = int(await session.scalar(select(func.count()).select_from(FeedbackResponses).where(*where)) or 0)
+    rows = (await session.execute(
+        select(func.left(v, 2000), FeedbackResponses.submitted_at).where(*where)
+        .order_by(FeedbackResponses.submitted_at.desc(), FeedbackResponses.id.desc()).offset(offset).limit(limit)
+    )).all()
+    return {"key": key, "total": total, "limit": limit, "offset": offset, "items": [{"text": t, "submitted_at": at} for t, at in rows]}
 
 
 async def feedback_for_club(session, event: Events) -> dict:
