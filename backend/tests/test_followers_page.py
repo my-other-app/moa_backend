@@ -100,3 +100,66 @@ async def test_the_followers_export_as_a_workbook(client, world):
     assert (sneha["registrations"], sneha["came"]) == (1, 0)
     assert (await client.get("/api/v1/clubs/followers/export.csv", params={"format": "ods"}, headers=world["h"])).status_code == 422
     assert (await client.get("/api/v1/clubs/followers/export.csv", params={"segment": "vip", "format": "xlsx"}, headers=world["h"])).status_code == 422
+
+
+async def test_followers_page_in_sql_keyset_and_offset(client, session, world, make_user):
+    """Pages come from SQL: `next_after` walks every follower once with no
+    repeats, offset pages hold exactly `limit` rows, and search/name sort
+    and the segment counts are worked out in the database."""
+    club = world["club"]
+    for i in range(7):
+        u = await make_user(email=f"bulk{i}@example.com")
+        u.full_name = f"Bulk {i}"
+        session.add(ClubUsersLink(club_id=club.id, user_id=u.id, is_following=True, created_at=NOW - timedelta(days=10 + i)))
+    await session.commit()
+    url = "/api/v1/clubs/followers/list"
+
+    seen, after, pages = [], None, 0
+    while True:
+        params = {"limit": 3} | ({"after": after} if after else {})
+        page = (await client.get(url, params=params, headers=world["h"])).json()
+        assert len(page["items"]) <= 3 and page["limit"] == 3 and page["total"] == 11
+        seen += [r["user"]["full_name"] for r in page["items"]]
+        pages += 1
+        after = page["next_after"]
+        if not after:
+            break
+    assert pages == 4 and len(seen) == 11 and len(set(seen)) == 11
+    assert seen[0] == "Sneha J" and seen[-1] == "Old Timer"  # newest → oldest
+
+    oldest = (await client.get(url, params={"sort": "oldest", "limit": 2}, headers=world["h"])).json()
+    nxt = (await client.get(url, params={"sort": "oldest", "limit": 2, "after": oldest["next_after"]}, headers=world["h"])).json()
+    assert [r["user"]["full_name"] for r in oldest["items"] + nxt["items"]][:2] == ["Old Timer", "Ananya Iyer"]
+    # A cursor of one order is refused by the other.
+    assert (await client.get(url, params={"sort": "newest", "after": oldest["next_after"]}, headers=world["h"])).status_code == 422
+
+    off = (await client.get(url, params={"sort": "name", "limit": 4, "offset": 4}, headers=world["h"])).json()
+    names = [r["user"]["full_name"] for r in off["items"]]
+    assert len(names) == 4 and names == sorted(names, key=str.lower) and off["next_after"] is None
+
+    found = (await client.get(url, params={"search": "bulk", "limit": 5}, headers=world["h"])).json()
+    assert found["total"] == 7 and len(found["items"]) == 5
+    assert (await client.get(url, params={"search": "100%"}, headers=world["h"])).json()["total"] == 0  # % is literal
+    never = (await client.get(url, params={"segment": "never", "limit": 100}, headers=world["h"])).json()
+    assert never["total"] == 9 == never["counts"]["never"] and len(never["items"]) == 9
+
+
+async def test_followers_insights_are_aggregates(client, session, world):
+    from app.api.interests.models import InterestCategory, Interests
+    from app.api.users.models import UserInterests
+
+    cat = InterestCategory(name="Arts")
+    session.add(cat)
+    await session.flush()
+    music = Interests(name="Music", category_id=cat.id)
+    session.add(music)
+    await session.flush()
+    from sqlalchemy import select
+
+    uids = (await session.scalars(select(ClubUsersLink.user_id).where(ClubUsersLink.club_id == world["club"].id).order_by(ClubUsersLink.id))).all()
+    for uid in uids[:2]:
+        session.add(UserInterests(user_id=uid, interest_id=music.id))
+    await session.commit()
+    i = (await client.get("/api/v1/clubs/followers/insights", headers=world["h"])).json()
+    assert i["interests"] == [{"name": "Music", "count": 2}]
+    assert sum(g["joined"] for g in i["growth"]) + (i["growth"][0]["total"] - i["growth"][0]["joined"]) == 4

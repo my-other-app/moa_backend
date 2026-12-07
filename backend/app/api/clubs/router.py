@@ -484,11 +484,15 @@ async def list_followers_page(
     segment: str = Query("all", description="all · new · regulars · once · never · quiet"),
     sort: str = Query("newest", description="newest · oldest · active · name"),
     search: Optional[str] = Query(None, max_length=80),
+    after: Optional[str] = Query(None, max_length=200, description="From `next_after` (newest/oldest only): the page after a follower; offset is then ignored"),
 ) -> FollowersPage:
     if segment not in followers_insights.SEGMENTS or sort not in followers_insights.SORTS:
         raise CustomHTTPException(422, message="Unknown segment or sort.")
-    items, total, counts = await followers_insights.list_followers(session, user.club.id, segment=segment, search=search, sort=sort, limit=pagination.limit, offset=pagination.offset)
-    return FollowersPage(items=items, total=total, limit=pagination.limit, offset=pagination.offset, counts=counts)
+    limit = pagination.limit - 1  # PaginationParams asks for one more than the page
+    items, total, counts, next_after = await followers_insights.list_followers(
+        session, user.club.id, segment=segment, search=search, sort=sort, limit=limit, offset=pagination.offset, after=after,
+    )
+    return FollowersPage(items=items, total=total, limit=limit, offset=0 if after else pagination.offset, counts=counts, next_after=next_after)
 
 
 @router.get("/followers/insights", summary="The audience above the list: growth, who turns up, where from, what they care about")
@@ -498,15 +502,15 @@ async def followers_insights_endpoint(session: SessionDep, user: ClubAuth) -> Fo
 
 @router.get("/followers/export.csv", summary="The followers in a segment, as a spreadsheet (CSV or Excel)")
 async def followers_export(session: SessionDep, user: ClubAuth, segment: str = Query("all"), fmt: FormatQuery = "csv"):
-    from fastapi.responses import Response
-
     if segment not in followers_insights.SEGMENTS:
         raise CustomHTTPException(422, message="Unknown segment.")
     if fmt == "xlsx":
         path = await followers_insights.export_xlsx(session, user.club.id, segment=segment)
         return spreadsheet.xlsx_response(path, f"followers-{segment}.xlsx")
-    body = await followers_insights.export_csv(session, user.club.id, segment=segment)
-    return Response(content="\ufeff" + body, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="followers-{segment}.csv"'})
+    from app.core.utils import csv_export
+
+    path = await followers_insights.export_csv(session, user.club.id, segment=segment)
+    return csv_export.csv_response(path, f"followers-{segment}.csv")
 
 
 @router.get("/followers/{club_id}")

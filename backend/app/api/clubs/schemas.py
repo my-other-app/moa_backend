@@ -544,6 +544,8 @@ class FollowersPage(BaseModel):
     limit: int
     offset: int
     counts: dict
+    # The cursor for the next page (newest/oldest sorts): send it back as `after`.
+    next_after: Optional[str] = None
 
 
 class FollowersInsights(BaseModel):

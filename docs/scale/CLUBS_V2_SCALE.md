@@ -6,8 +6,8 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 
 | # | Change | Endpoint | New params / fields | Migration | Test | Status |
 |---|---|---|---|---|---|---|
-| B1 | followers list + insights in SQL | GET /clubs/followers/list, /clubs/followers/insights | | (ix_club_users_followers exists) | | open |
-| B2 | followers export streamed | GET /clubs/followers/export.csv | | — | | open |
+| B1 | followers list + insights in SQL (WHERE/ORDER/LIMIT, keyset newest/oldest, count FILTER per segment cached 30 s, insights as GROUP BY aggregates) | GET /clubs/followers/list, /clubs/followers/insights | list: `after` param; `next_after` field. `limit` now = rows asked (was asked+1) | none: ix_club_users_followers already exists (discover_integrity). Rollup table not built: aggregates suffice for now | tests/test_followers_page.py | done |
+| B2 | followers export streamed (cursor → temp file → FileResponse) | GET /clubs/followers/export.csv (csv + xlsx) | — | — | tests/test_followers_page.py, tests/test_csv_safe.py | done |
 | B3 | home overview aggregates | GET /clubs/overview | | — | | open |
 | B4 | event payments paged | club_ops refunds event_payments | | | | open |
 | B5 | delivery log keyset + indexes | | | | | open |

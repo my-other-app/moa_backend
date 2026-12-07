@@ -4,6 +4,7 @@ exports' own cell formats are unchanged."""
 
 import csv
 import io
+import os
 from datetime import date
 from decimal import Decimal
 
@@ -105,9 +106,12 @@ async def test_the_followers_export_neutralises_a_name(monkeypatch):
     from app.api.clubs import followers_insights
 
     async def rows(session, club_id, **kw):
-        return [["-cmd", "user1", "", date(2026, 1, 1), 2, 1, "", "music", ""]]
+        yield ["-cmd", "user1", "", date(2026, 1, 1), 2, 1, "", "music", ""]
 
     monkeypatch.setattr(followers_insights, "export_rows", rows)
-    body = await followers_insights.export_csv(None, 1)
+    path = await followers_insights.export_csv(None, 1)  # a file on disk now, written from a cursor
+    with open(path, encoding="utf-8-sig") as f:
+        body = f.read()
+    os.remove(path)
     data = list(csv.reader(io.StringIO(body)))
     assert data[1][:5] == ["'-cmd", "user1", "", "2026-01-01", "2"]
