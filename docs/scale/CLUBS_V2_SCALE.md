@@ -35,6 +35,42 @@ App needs spec: moa_app_wt/app-scale/docs/app-scale/BACKEND_NEEDS.md
 
 ## Frontend must adopt
 
+Club dashboard (/v2):
+- People → followers: send `segment`, `sort`, `search`; page with `after` = `next_after` (newest/oldest). `limit` now means rows returned (was asked+1).
+- Guests: `GET /events/registration/{id}/counts` replaces the four `limit=1` list calls.
+- Guests money: `GET /events/{id}/payments?status=refunded&limit=&offset=` only on the Refunded tab; read `total`; totals are always whole-event.
+- Delivery log: page with `after` = `next_after`; export = plain link to `/events/{id}/deliveries/export.csv?<filters>`.
+- Door: export = plain link to `/events/{id}/check-ins/export.csv?<log filters>` (stop walking pages).
+- ID cards: print queue sends `status` (not `all`) + `offset`, reads `total`/`counts`; card jobs page with `limit`/`offset` (+ `source`, `failed`), stats from `/idcards/jobs/summary`.
+- Messages: `kind=BROADCAST|TEMPLATE` if needed; the client-side TEST filter can go (server already excludes TEST).
+- Feedback: "all answers" via `/events/{id}/feedback/texts?key&limit&offset`.
+- Live Q&A: `/questions?limit=` + `counts`.
+- Inbox: mail Waiting = `/clubs/mailbox/threads?waiting=true`; counts from `counts.waiting_threads` / `archive_threads` (also in `/summary`).
+- Bell: "see all" with `/clubs/alerts?offset=&limit=`, `has_more`.
+- Past guests: `with_groups=false` after the first page; groups paged at `/clubs/contacts/groups`.
+
+App:
+- Certificates: `GET /me/certificates?q&sort&limit&after` → `{items, next_cursor}`.
+- Events feed: follow `next_cursor` with `after=` (offset/`next` still work).
+- Org search: `/orgs/search` already existed on master (bare list).
+
 ## Migrations
 
+Chain (each one revision, on `platform_wa_inbox`):
+`scale_delivery_log_ix` → `scale_missing_keys` → `scale_print_jobs_ix` → `scale_messages_ix` → `scale_search_trgm` → `scale_contacts_ix` → `scale_my_certificates_ix` (head).
+
+All indexes `CREATE INDEX CONCURRENTLY` in `autocommit_block`, an INVALID leftover rebuilt; `pg_trgm` via `CREATE EXTENSION IF NOT EXISTS`; every downgrade written.
+
+**Proven on a scratch DB (local Postgres 16, 2026-12-08):** `alembic upgrade platform_wa_inbox` from empty, then `upgrade head` → `downgrade platform_wa_inbox` → `upgrade head`, all clean; all 11 new indexes `indisvalid = true`; trigger present; autogenerate compare shows no diff touching the new objects (70 older drifts exist, none ours). Scratch DB dropped. Not run against any real database.
+
+Deploy needs `migrate=true`. No new requirements. `scale_missing_keys` adds two nullable columns (catalogue-only, no rewrite) and a trigger on event_registrations_link (lock_timeout 3 s).
+
 ## Notes / risks
+
+- **B8 missing_keys** is the riskiest change: a trigger on the biggest table plus lazy recompute. First Missing view per event after deploy works out every row once (batches of 1000, committed, SKIP LOCKED); a form edit does it again for that event. Rows locked by an edit are checked in Python for that request, so results stay exact. The guest-list GET now commits (expire_on_commit=False, so safe).
+- Followers/home counts and insights are cached (hot_reads) 30 s; contact groups 60 s; guest counts 10 s — numbers can lag that long.
+- Followers insights `interests` now count every interest a follower picked (was their first four, in arbitrary order).
+- `/events/list`: the guest merge now runs on the first page only (it was a read probe per page, writing only when a guest exists). Not moved to login: that would hide a website ticket bought mid-session until the next sign-in.
+- Payments with no `limit` still return every row (old clients); only /v2 with `limit` is bounded.
+- Ticket bundle: memory now bounded, but 10k+ tickets still render inside the request (timeout risk) → background job is open.
+- Open: B19 (low), B10 SSE + polls, B8 `summary()` scan, Meilisearch for club-wide search, followers rollup table (aggregates suffice for now).
