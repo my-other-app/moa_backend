@@ -14,9 +14,10 @@ On an event (ClubAuth: the club that owns it, or an admin):
 Signed out, on the clubs dashboard's sign-in page:
 - POST /auth/club/password/forgot, POST /auth/club/password/reset.
 """
+from typing import Optional
 from uuid import UUID
 
-from fastapi import APIRouter, BackgroundTasks, Request
+from fastapi import APIRouter, BackgroundTasks, Query, Request
 
 from app.api.club_ops import cancel as cancel_service
 from app.api.club_ops import password as password_service
@@ -38,6 +39,7 @@ from app.api.club_ops.schemas import (
 )
 from app.api.deliveries.service import event_for_club
 from app.core.auth.dependencies import ClubAuth
+from app.response import CustomHTTPException
 from app.core.rate_limit import limiter
 from app.db.core import SessionDep
 
@@ -64,9 +66,17 @@ async def place_team(event_id: int, team_id: int, body: PlaceTeam, session: Sess
 
 
 @router.get("/events/{event_id}/payments", summary="Every payment for the event, with what was refunded")
-async def event_payments(event_id: int, session: SessionDep, user: ClubAuth) -> EventPayments:
+async def event_payments(
+    event_id: int, session: SessionDep, user: ClubAuth,
+    limit: Optional[int] = Query(None, ge=1, le=200, description="Page size; left out, every payment (older clients)"),
+    offset: int = Query(0, ge=0),
+    status: str = Query("all", description="all · refunded (any money going back) · a payment status"),
+    search: Optional[str] = Query(None, max_length=80, description="Guest name, email or ticket id"),
+) -> EventPayments:
+    if status not in refund_service.PAYMENT_STATUSES:
+        raise CustomHTTPException(422, message="Unknown status.")
     event = await event_for_club(session, user, event_id)
-    return EventPayments(**await refund_service.event_payments(session, event))
+    return EventPayments(**await refund_service.event_payments(session, event, limit=limit, offset=offset, status=status, search=search))
 
 
 @router.post("/events/{event_id}/payments/{payment_id}/refund", summary="Refund a guest, all or part of one payment, with a reason")

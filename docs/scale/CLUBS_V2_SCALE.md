@@ -9,7 +9,7 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 | B1 | followers list + insights in SQL (WHERE/ORDER/LIMIT, keyset newest/oldest, count FILTER per segment cached 30 s, insights as GROUP BY aggregates) | GET /clubs/followers/list, /clubs/followers/insights | list: `after` param; `next_after` field. `limit` now = rows asked (was asked+1) | none: ix_club_users_followers already exists (discover_integrity). Rollup table not built: aggregates suffice for now | tests/test_followers_page.py | done |
 | B2 | followers export streamed (cursor → temp file → FileResponse) | GET /clubs/followers/export.csv (csv + xlsx) | — | — | tests/test_followers_page.py, tests/test_csv_safe.py | done |
 | B3 | home overview: upcoming/reach/attention as LIMIT queries (ix_events_club_start), attention total a COUNT, per-event counts only for shown events, repeat rate counted in SQL | GET /clubs/overview | — (same shape) | — | tests/test_club_overview.py | done |
-| B4 | event payments paged | club_ops refunds event_payments | | | | open |
+| B4 | event payments: totals as one SQL aggregate; items paged/filtered in SQL when `limit` given (no `limit` = every row, old clients) | GET /events/{id}/payments | `limit` (≤200), `offset`, `status` (all · refunded · a payment status), `search`; new fields `total`, `limit`, `offset` | none: path already indexed (registrations event → receipt → orders.receipt → logs.order_id); payment_logs has no event_id | tests/test_club_refunds.py | done |
 | B5 | delivery log keyset + indexes | | | | | open |
 | B6 | ticket bundle.zip streamed | | | — | | open |
 | B7 | requests CSV streamed | | | — | | open |

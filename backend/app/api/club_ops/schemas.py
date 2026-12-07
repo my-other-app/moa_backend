@@ -90,7 +90,12 @@ class PaymentTotals(BaseModel):
 
 class EventPayments(BaseModel):
     items: list[PaymentOut]
+    #: Over every payment of the event, whatever the filter or page.
     totals: PaymentTotals
+    #: How many match the filter (all of them with no filter).
+    total: Optional[int] = None
+    limit: Optional[int] = None
+    offset: int = 0
 
 
 class RefundRequest(BaseModel):

@@ -224,3 +224,30 @@ async def test_a_payment_that_did_not_go_through_cannot_be_refunded(client, sess
     assert r.status_code == 409 and r.json()["error_code"] == "NOT_REFUNDABLE"
     other = await client.post(_url(world, f"/{uuid.uuid4()}/refund"), json={"reason": "nope"}, headers=world.h)
     assert other.status_code == 404
+
+
+async def test_the_payments_list_pages_filters_and_totals_in_sql(client, session, world, make_user, make_registration):
+    """`limit`/`offset` page the items, `status=refunded` keeps only money
+    going back, `search` finds a guest; totals cover every payment."""
+    more = [await captured(session, make_user, make_registration, world.event, amount=50.0) for _ in range(4)]
+    for p in more:
+        world.rz.holds(p.log)
+    assert (await _refund(client, world, amount=30, reason="Part back")).status_code == 200
+
+    everyone = (await client.get(_url(world), headers=world.h)).json()  # no limit: every row, as before
+    assert len(everyone["items"]) == 5 and everyone["total"] == 5
+    assert everyone["totals"] == {"payments": 5, "captured": 300.0, "refunded": 30.0}
+
+    seen = []
+    for offset in (0, 2, 4):
+        page = (await client.get(_url(world), params={"limit": 2, "offset": offset}, headers=world.h)).json()
+        assert page["total"] == 5 and page["limit"] == 2 and len(page["items"]) <= 2
+        assert page["totals"]["payments"] == 5
+        seen += [i["id"] for i in page["items"]]
+    assert len(seen) == 5 and len(set(seen)) == 5 and seen == [i["id"] for i in everyone["items"]]
+
+    back = (await client.get(_url(world), params={"status": "refunded", "limit": 10}, headers=world.h)).json()
+    assert back["total"] == 1 and back["items"][0]["id"] == str(world.pay.log.id)
+    found = (await client.get(_url(world), params={"search": more[2].reg.email, "limit": 10}, headers=world.h)).json()
+    assert [i["id"] for i in found["items"]] == [str(more[2].log.id)]
+    assert (await client.get(_url(world), params={"status": "nope"}, headers=world.h)).status_code == 422

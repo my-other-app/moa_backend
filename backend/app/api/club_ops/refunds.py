@@ -30,7 +30,7 @@ from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Optional
 
-from sqlalchemy import func, select
+from sqlalchemy import case, func, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload
 from starlette.concurrency import run_in_threadpool
@@ -152,16 +152,70 @@ def payment_out(log: PaymentLogs, order: PaymentOrders, reg: Optional[Reg], rows
     }
 
 
-async def event_payments(session, event: Events) -> dict:
-    rows = (await session.execute(payments_query(event.id).order_by(PaymentLogs.created_at.desc()))).all()
+PAYMENT_STATUSES = ("all", "refunded", *[st.value for st in PaymentStatus])
+
+
+def _payments_where(q, status: str = "all", search: Optional[str] = None):
+    """`refunded`: anything with money going back -- refunded in full, or any
+    club refund on it, asked, done or failed (the Refunded tab). Another
+    value: that payment status."""
+    if status == "refunded":
+        any_refund = select(ClubRefunds.id).where(ClubRefunds.payment_log_id == PaymentLogs.id).exists()
+        q = q.where((PaymentLogs.status == PaymentStatus.refunded) | any_refund)
+    elif status != "all":
+        q = q.where(PaymentLogs.status == PaymentStatus(status))
+    term = (search or "").strip()
+    if term:
+        pat = "%" + term.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
+        q = q.where(Reg.full_name.ilike(pat) | Reg.email.ilike(pat) | Reg.ticket_id.ilike(pat))
+    return q
+
+
+async def payment_totals(session, event_id: int) -> dict:
+    """The event's payment totals as one SQL aggregate: how many, what was
+    captured, and what went back (all of a refunded payment, else the club's
+    refunds that went through)."""
+    done = (
+        select(ClubRefunds.payment_log_id.label("lid"), func.sum(ClubRefunds.amount).label("back"))
+        .where(ClubRefunds.status == SUCCEEDED).group_by(ClubRefunds.payment_log_id).subquery()
+    )
+    base = payments_query(event_id).subquery()
+    log = base.c
+    q = (
+        select(
+            func.count(),
+            func.coalesce(func.sum(log.amount).filter(log.status.in_([PaymentStatus.captured, PaymentStatus.refunded])), 0),
+            func.coalesce(func.sum(case((log.status == PaymentStatus.refunded, log.amount), else_=func.coalesce(done.c.back, 0))), 0),
+        )
+        .select_from(base).outerjoin(done, done.c.lid == log.id)
+    )
+    n, captured, refunded = (await session.execute(q)).one()
+    return {"payments": int(n), "captured": float(money.from_paise(_paise(captured))), "refunded": float(money.from_paise(_paise(refunded)))}
+
+
+async def event_payments(
+    session, event: Events, *, limit: Optional[int] = None, offset: int = 0,
+    status: str = "all", search: Optional[str] = None,
+) -> dict:
+    """The event's payments, newest first, with the totals over all of them.
+
+    `limit` pages the items in SQL (with `total` for the filter); with no
+    `limit` every matching row comes back, as older clients expect. The
+    totals are one aggregate either way, never summed from loaded rows."""
+    q = _payments_where(payments_query(event.id), status, search)
+    q = q.order_by(PaymentLogs.created_at.desc(), PaymentLogs.id.desc())
+    if limit is not None:
+        q = q.offset(offset).limit(limit)
+    rows = (await session.execute(q)).all()
     refunds = await refunds_of(session, [log.id for log, _, _ in rows])
     items = [payment_out(log, order, reg, refunds.get(log.id, [])) for log, order, reg in rows]
-    captured = sum(_paise(log.amount) for log, _, _ in rows if log.status in (PaymentStatus.captured, PaymentStatus.refunded))
-    refunded = sum(refunded_paise(log, refunds.get(log.id, [])) for log, _, _ in rows)
-    return {
-        "items": items,
-        "totals": {"payments": len(items), "captured": float(money.from_paise(captured)), "refunded": float(money.from_paise(refunded))},
-    }
+    totals = await payment_totals(session, event.id)
+    if limit is None and status == "all" and not (search or "").strip():
+        total = len(items)
+    else:
+        counted = _payments_where(payments_query(event.id), status, search).with_only_columns(func.count(PaymentLogs.id))
+        total = int(await session.scalar(counted) or 0)
+    return {"items": items, "totals": totals, "total": total, "limit": limit, "offset": offset if limit is not None else 0}
 
 
 async def payment_row(session, event_id: int, payment_log_id, *, lock: bool = False):
