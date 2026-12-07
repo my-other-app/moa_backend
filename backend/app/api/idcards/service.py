@@ -397,18 +397,39 @@ async def summary(session, event: Events) -> dict:
     }
 
 
-async def recent_jobs(session, event: Events, limit: int = 50) -> list[dict]:
-    rows = (
-        await session.execute(
-            select(PrintJobs, EventRegistrationsLink.full_name)
-            .outerjoin(EventRegistrationsLink, EventRegistrationsLink.id == PrintJobs.registration_id)
-            .where(PrintJobs.event_id == event.id).order_by(PrintJobs.created_at.desc()).limit(limit)
-        )
-    ).all()
+async def recent_jobs(session, event: Events, limit: int = 50, offset: int = 0, source: Optional[str] = None, failed: Optional[bool] = None) -> list[dict]:
+    """Cards put out, newest first, a page at a time (ix_print_jobs_event_created)."""
+    q = (
+        select(PrintJobs, EventRegistrationsLink.full_name)
+        .outerjoin(EventRegistrationsLink, EventRegistrationsLink.id == PrintJobs.registration_id)
+        .where(PrintJobs.event_id == event.id)
+    )
+    if source:
+        q = q.where(PrintJobs.source == PrintSource(source))
+    if failed is not None:
+        q = q.where(PrintJobs.error.isnot(None) if failed else PrintJobs.error.is_(None))
+    rows = (await session.execute(q.order_by(PrintJobs.created_at.desc(), PrintJobs.id.desc()).offset(offset).limit(limit))).all()
     return [
         {"id": j.id, "source": j.source.value, "door": j.door_label, "cards": j.cards, "guest": name, "design_version": j.design_version, "overrode": j.overrode, "error": j.error, "created_at": j.created_at}
         for j, name in rows
     ]
+
+
+async def jobs_summary(session, event: Events) -> dict:
+    """The event's card jobs in figures, as SQL aggregates: how many jobs and
+    cards, how many failed or overrode the reprint rule, and by source."""
+    J = PrintJobs
+    total, cards, failed, overrode = (await session.execute(
+        select(func.count(), func.coalesce(func.sum(J.cards), 0), func.count().filter(J.error.isnot(None)), func.count().filter(J.overrode == True))  # noqa: E712
+        .where(J.event_id == event.id)
+    )).one()
+    by = (await session.execute(
+        select(J.source, func.count(), func.coalesce(func.sum(J.cards), 0)).where(J.event_id == event.id).group_by(J.source)
+    )).all()
+    return {
+        "jobs": int(total), "cards": int(cards), "failed": int(failed), "overrode": int(overrode),
+        "by_source": {src.value: {"jobs": int(n), "cards": int(c)} for src, n, c in by},
+    }
 
 
 def badge_for_scan(event: Events, reg: EventRegistrationsLink, actor: GateActor, *, admitted: bool) -> dict:

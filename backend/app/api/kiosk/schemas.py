@@ -150,6 +150,11 @@ class PrintRequestOut(BaseModel):
 class PrintRequestList(BaseModel):
     items: list[PrintRequestOut]
     printers_online: int
+    #: How many match the status asked for, and how many in each.
+    total: Optional[int] = None
+    limit: Optional[int] = None
+    offset: int = 0
+    counts: Optional[dict] = None
 
 
 class PrintDoneBody(BaseModel):

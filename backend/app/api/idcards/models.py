@@ -49,6 +49,10 @@ class PrintJobs(AbstractSQLModel, TimestampsMixin):
     request, so a job is done or failed by the time it is recorded."""
 
     __tablename__ = "print_jobs"
+    __table_args__ = (
+        # The event's jobs, newest first, a page at a time.
+        sa.Index("ix_print_jobs_event_created", "event_id", sa.text("created_at DESC"), sa.text("id DESC")),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()"), default=uuid.uuid4)
     event_id = Column(Integer, ForeignKey("events.id"), nullable=False, index=True)

@@ -15,6 +15,7 @@ from app.api.subscriptions import gates
 from app.core.auth.dependencies import ClubAuth
 from app.core.auth.permissions import EXPORT_DATA, ensure_admin_can
 from app.db.core import SessionDep
+from app.response import CustomHTTPException
 
 router = APIRouter(prefix="/events/{event_id}/idcards")
 
@@ -33,9 +34,22 @@ async def settings(session: SessionDep, user: ClubAuth, event_id: int, body: Car
 
 
 @router.get("/jobs", summary="Cards put out, newest first")
-async def jobs(session: SessionDep, user: ClubAuth, event_id: int) -> list[PrintJobOut]:
+async def jobs(
+    session: SessionDep, user: ClubAuth, event_id: int,
+    limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0),
+    source: Optional[str] = Query(None, description="Only jobs from this source"),
+    failed: Optional[bool] = Query(None, description="true: only failed; false: only ones that went through"),
+) -> list[PrintJobOut]:
+    if source is not None and source not in {s.value for s in PrintSource}:
+        raise CustomHTTPException(422, message="Unknown source.")
     event = await deliveries.event_for_club(session, user, event_id)
-    return [PrintJobOut(**j) for j in await service.recent_jobs(session, event)]
+    return [PrintJobOut(**j) for j in await service.recent_jobs(session, event, limit=limit, offset=offset, source=source, failed=failed)]
+
+
+@router.get("/jobs/summary", summary="Cards put out, in figures: jobs, cards, failed, by source")
+async def jobs_summary(session: SessionDep, user: ClubAuth, event_id: int) -> dict:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return await service.jobs_summary(session, event)
 
 
 @router.get("/printers", summary="The print stations paired to this event, and whether they are online")
@@ -62,9 +76,9 @@ async def print_request(session: SessionDep, user: ClubAuth, event_id: int, body
 
 
 @router.get("/print-requests", summary="The print queue, newest first")
-async def print_queue(session: SessionDep, user: ClubAuth, event_id: int, status: str = Query("open", pattern="^(open|done|failed|all)$"), limit: int = Query(50, ge=1, le=200)) -> PrintRequestList:
+async def print_queue(session: SessionDep, user: ClubAuth, event_id: int, status: str = Query("open", pattern="^(open|done|failed|all)$"), limit: int = Query(50, ge=1, le=200), offset: int = Query(0, ge=0)) -> PrintRequestList:
     event = await deliveries.event_for_club(session, user, event_id)
-    return PrintRequestList(**await print_requests.listing(session, event, status, limit))
+    return PrintRequestList(**await print_requests.listing(session, event, status, limit, offset))
 
 
 @router.post("/print-requests/{request_id}/retry", summary="Queue a failed or cancelled card again")

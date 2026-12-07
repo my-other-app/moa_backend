@@ -133,3 +133,28 @@ async def test_a_check_in_says_whether_to_print(client, world):
     resweep = await scan()
     assert resweep.json()["outcome"] == "ALREADY_CHECKED_IN" and resweep.json()["badge"]["auto"] is False
     assert resweep.json()["attendee"]["badge_printed_at"] is not None
+
+
+async def test_card_jobs_page_filter_and_sum_in_sql(client, session, world):
+    import uuid
+    from datetime import timedelta
+
+    from app.api.idcards.models import PrintJobs, PrintSource
+
+    ev = world["event"].id
+    for i in range(5):
+        session.add(PrintJobs(
+            id=uuid.uuid4(), event_id=ev, source=PrintSource.batch if i % 2 else PrintSource.manual, cards=i + 1,
+            error="jam" if i == 4 else None, overrode=i == 3, created_at=START + timedelta(minutes=i),
+        ))
+    await session.commit()
+    h = world["club"]
+    seen = []
+    for offset in (0, 2, 4):
+        seen += [j["cards"] for j in (await client.get(_url(world, "/jobs"), params={"limit": 2, "offset": offset}, headers=h)).json()]
+    assert seen == [5, 4, 3, 2, 1]
+    assert [j["cards"] for j in (await client.get(_url(world, "/jobs"), params={"failed": "true"}, headers=h)).json()] == [5]
+    assert [j["cards"] for j in (await client.get(_url(world, "/jobs"), params={"source": "batch"}, headers=h)).json()] == [4, 2]
+    assert (await client.get(_url(world, "/jobs"), params={"source": "fax"}, headers=h)).status_code == 422
+    s = (await client.get(_url(world, "/jobs/summary"), headers=h)).json()
+    assert s == {"jobs": 5, "cards": 15, "failed": 1, "overrode": 1, "by_source": {"manual": {"jobs": 3, "cards": 9}, "batch": {"jobs": 2, "cards": 6}}}

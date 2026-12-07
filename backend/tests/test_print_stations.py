@@ -810,3 +810,23 @@ async def test_a_card_prints_after_the_heartbeat_expired_the_device(client, sess
     await _beat(session, world["printer_id"], seconds_ago=120)
     pdf = await client.get(f"{API}{req['card_url']}", headers=world["printer"])
     assert pdf.status_code == 200 and pdf.content[:4] == b"%PDF", pdf.text
+
+
+async def test_the_print_queue_pages_with_counts(client, session, world):
+    """offset pages the queue newest first with no repeats; total and the
+    per-status counts come from one GROUP BY."""
+    await _beat(session, world["printer_id"])
+    h = world["club"]
+    made = [
+        (await client.post(_ev(world, "/idcards/print-requests"), json={"registration_id": str(world["regs"][i].id)}, headers=h)).json()["id"]
+        for i in range(3)
+    ]
+    seen = []
+    for offset in range(3):
+        page = (await client.get(_ev(world, "/idcards/print-requests"), params={"status": "open", "limit": 1, "offset": offset}, headers=h)).json()
+        assert page["total"] == 3 and page["limit"] == 1 and len(page["items"]) == 1
+        seen += [i["id"] for i in page["items"]]
+    assert seen == made[::-1]
+    page = (await client.get(_ev(world, "/idcards/print-requests"), params={"status": "failed"}, headers=h)).json()
+    assert page["items"] == [] and page["total"] == 0
+    assert page["counts"] == {"open": 3, "done": 0, "failed": 0, "all": 3}

@@ -119,15 +119,26 @@ async def out_of(session, request_id) -> dict:
     return _out(r, (await _positions(session, r.event_id)).get(r.id) if r.status == "queued" else None, await _expected_station(session, r))
 
 
-async def listing(session, event: Events, status: str, limit: int) -> dict:
+async def listing(session, event: Events, status: str, limit: int, offset: int = 0) -> dict:
+    """The queue for a status, newest first, a page at a time, with how many
+    there are in each status (one GROUP BY on ix_card_print_requests_event_status)."""
     q = _load().where(CardPrintRequests.event_id == event.id)
     # "failed" is what needs a person: failed and cancelled both can be retried.
-    wanted = {"open": OPEN, "done": ("printed",), "failed": ("failed", "cancelled")}.get(status)
+    groups = {"open": OPEN, "done": ("printed",), "failed": ("failed", "cancelled")}
+    wanted = groups.get(status)
     if wanted:
         q = q.where(CardPrintRequests.status.in_(wanted))
-    rows = list((await session.scalars(q.order_by(CardPrintRequests.created_at.desc(), CardPrintRequests.id.desc()).limit(limit))).unique())
+    rows = list((await session.scalars(q.order_by(CardPrintRequests.created_at.desc(), CardPrintRequests.id.desc()).offset(offset).limit(limit))).unique())
     positions = await _positions(session, event.id) if any(r.status == "queued" for r in rows) else {}
-    return {"items": [_out(r, positions.get(r.id)) for r in rows], "printers_online": await printers_online(session, event.id)}
+    by_status = dict((await session.execute(
+        select(CardPrintRequests.status, func.count()).where(CardPrintRequests.event_id == event.id).group_by(CardPrintRequests.status)
+    )).all())
+    counts = {name: sum(int(by_status.get(st, 0)) for st in sts) for name, sts in groups.items()}
+    counts["all"] = sum(int(n) for n in by_status.values())
+    return {
+        "items": [_out(r, positions.get(r.id)) for r in rows], "printers_online": await printers_online(session, event.id),
+        "total": counts.get(status, counts["all"]), "limit": limit, "offset": offset, "counts": counts,
+    }
 
 
 # --- asking for a card --------------------------------------------------------------------
