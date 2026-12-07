@@ -20,11 +20,18 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 | B12 | print queue: offset + total + per-status counts (one GROUP BY) | GET /events/{id}/idcards/print-requests | `offset`; new fields `total`, `limit`, `offset`, `counts` {open,done,failed,all}. FE must send `status` instead of `all` | — (ix_card_print_requests_event_status exists) | tests/test_print_stations.py | done |
 | B13 | messages: optional `kind` filter; (event_id, created_at) index. NB the server ALREADY left TEST rows out: the FE's client filter is redundant, not a bug | GET /events/{id}/messages | `kind` = BROADCAST · TEMPLATE | `scale_messages_ix`: ix_messages_event_created WHERE kind <> 'TEST', CONCURRENTLY | tests/test_emails.py | done |
 | B14 | check-ins CSV export streamed from a cursor (same filters as the log; EXPORT_DATA for admins; door staff refused by the /export path rule). Also: search escapes % and _ | new GET /events/{id}/check-ins/export.csv | `q`, `door_id`, `via`, `by`, `order` (as the log) | — (ix_check_ins_event_checked_in_at exists) | tests/test_checkins.py | done |
-| B15 | pg_trgm search indexes | | | | | open |
+| B15 | pg_trgm GIN on registration full_name + email (partial NOT is_deleted) for every event-scoped ILIKE search (guests, check-ins, deliveries, waitlist). Meilisearch for club-wide search: open (infra) | guest list, check-ins, deliveries, waitlist search | — | `scale_search_trgm`: CREATE EXTENSION IF NOT EXISTS pg_trgm + 2 GIN CONCURRENTLY | create_all builds them (tests/test_missing_answers.py smoke) | done (trgm); open (Meili) |
 | B16 | guest counts endpoint | | | — | | open |
 | B17 | contacts groups paged | | | | | open |
 | B18 | mailbox waiting filter, alerts offset, events trgm | | | | | open |
 | B19 | volunteers/expenses paged (low) | | | — | | open |
+
+| A1 | app: the signed-in user's certificates, paged, server search + sort | new GET /me/certificates | | | | open |
+| A2 | app: org search with a pg_trgm index (/orgs/list unchanged) | GET /orgs/search | | | | open |
+| A3 | app: keyset paging on the events feed | GET /events/list | \`after\` param, \`next_cursor\` field; offset kept | | | open |
+| A4 | app: /events/list guest-merge write on every page read — check; move to once per session/login | GET /events/list | | | | open |
+
+App needs spec: moa_app_wt/app-scale/docs/app-scale/BACKEND_NEEDS.md
 
 ## Frontend must adopt
 

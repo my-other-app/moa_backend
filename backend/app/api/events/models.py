@@ -609,6 +609,10 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
         ),
         # The registration a payment order is for, by the receipt it carries
         # (capture, refund, finance's refunds). Only the ones paid online have one.
+        # Guest search (`ILIKE '%x%'` on name and email, scoped by event):
+        # trigram indexes the planner ANDs with the event's own.
+        sa.Index("ix_registrations_name_trgm", "full_name", postgresql_using="gin", postgresql_ops={"full_name": "gin_trgm_ops"}, postgresql_where=sa.text("NOT is_deleted")),
+        sa.Index("ix_registrations_email_trgm", "email", postgresql_using="gin", postgresql_ops={"email": "gin_trgm_ops"}, postgresql_where=sa.text("NOT is_deleted")),
         # The Missing filter and count: an event's people with something missing.
         sa.Index(
             "ix_registrations_event_missing", "event_id", "missing_form",
