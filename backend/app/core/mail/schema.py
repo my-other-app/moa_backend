@@ -309,6 +309,9 @@ EMAIL_ONLY_TOKENS: list[dict] = [
     {"key": "poster_url", "group": "Links", "label": "Link to make their \"I'm attending\" poster",
      "sample": "https://myotherapp.in/posters/sample",
      "note": "Works once posters are on for the event (Event → Posters)."},
+    {"key": "survey_url", "group": "Links", "label": "Link to their feedback survey",
+     "sample": "https://myotherapp.in/feedback/sample",
+     "note": "Each guest's own link to the event's survey (Live room → Feedback); best sent to people who checked in."},
     *([] if "ticket_code" in TOKEN_BY_KEY else [_TICKET_CODE]),
 ]
 #: The tokens of the request emails (REQUEST_STAGES but the ticket one), each
