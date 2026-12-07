@@ -44,13 +44,26 @@ def contact_out(c: ArchivedContacts) -> dict:
     }
 
 
-async def groups(session, club_id: int) -> list:
-    """Contacts arrive in groups, one event's retention run each; a group is the unit the organiser filters by."""
-    rows = (await session.execute(
-        select(ArchivedContacts.event_id, ArchivedContacts.event_name, func.max(ArchivedContacts.event_ended_at), func.max(ArchivedContacts.created_at), func.count())
-        .where(ArchivedContacts.club_id == club_id).group_by(ArchivedContacts.event_id, ArchivedContacts.event_name).order_by(func.max(ArchivedContacts.created_at).desc())
-    )).all()
-    return [{"event_id": eid, "event_name": name, "event_ended_at": ended, "archived_at": archived, "contacts": n} for eid, name, ended, archived, n in rows]
+GROUPS_SECONDS = 60.0
+
+
+async def groups(session, club_id: int, *, limit: Optional[int] = None, offset: int = 0) -> list:
+    """Contacts arrive in groups, one event's retention run each; a group is
+    the unit the organiser filters by. One GROUP BY on (club_id, event_id);
+    the whole list is kept a minute per club (it changes only at a
+    retention run), a page of it when `limit` is given."""
+    from app.api import hot_reads
+
+    async def build() -> list:
+        rows = (await session.execute(
+            select(ArchivedContacts.event_id, ArchivedContacts.event_name, func.max(ArchivedContacts.event_ended_at), func.max(ArchivedContacts.created_at), func.count())
+            .where(ArchivedContacts.club_id == club_id).group_by(ArchivedContacts.event_id, ArchivedContacts.event_name)
+            .order_by(func.max(ArchivedContacts.created_at).desc(), ArchivedContacts.event_id.desc())
+        )).all()
+        return [{"event_id": eid, "event_name": name, "event_ended_at": ended, "archived_at": archived, "contacts": n} for eid, name, ended, archived, n in rows]
+
+    every = await hot_reads.kept(("contact-groups", club_id), GROUPS_SECONDS, build)
+    return every[offset:offset + limit] if limit is not None else every
 
 
 #: The contact book's orders: newest event first (the default), name, email, event.
@@ -66,13 +79,16 @@ def contact_order(sort: Optional[str], order: Optional[str]) -> tuple:
 
 
 async def page(session, club_id: int, *, q: Optional[str] = None, event_id: Optional[int] = None, attended: Optional[bool] = None, page: int = 1, page_size: int = 50,
-               since: Optional[date] = None, until: Optional[date] = None, sort: Optional[str] = None, order: Optional[str] = None) -> dict:
+               since: Optional[date] = None, until: Optional[date] = None, sort: Optional[str] = None, order: Optional[str] = None,
+               with_groups: bool = True) -> dict:
     s = _filtered(club_id, q=q, event_id=event_id, attended=attended, since=since, until=until)
     total = await session.scalar(select(func.count()).select_from(s.subquery())) or 0
     page = max(1, page)
     page_size = max(1, min(page_size, 200))
     rows = list((await session.scalars(s.order_by(*contact_order(sort, order)).limit(page_size).offset((page - 1) * page_size))).all())
-    return {"items": [contact_out(c) for c in rows], "total": total, "page": page, "page_size": page_size, "groups": await groups(session, club_id)}
+    return {"items": [contact_out(c) for c in rows], "total": total, "page": page, "page_size": page_size,
+            # Left out (empty) with with_groups=false: GET /contacts/groups pages them.
+            "groups": await groups(session, club_id) if with_groups else []}
 
 
 EXPORT_HEADERS = ["Name", "Email", "Phone", "Role", "Attended", "Event", "Event ended", "Kept on"]

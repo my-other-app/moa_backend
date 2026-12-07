@@ -99,7 +99,14 @@ class ArchivedContacts(AbstractSQLModel, TimestampsMixin):
     """The four fields a club asked to keep, copied out as the list is scrubbed."""
 
     __tablename__ = "archived_contacts"
-    __table_args__ = (UniqueConstraint("event_id", "registration_id", name="uq_archived_contacts_event_registration"),)
+    __table_args__ = (
+        UniqueConstraint("event_id", "registration_id", name="uq_archived_contacts_event_registration"),
+        # The club's contact book by event (its groups, the event filter).
+        sa.Index("ix_archived_contacts_club_event", "club_id", "event_id"),
+        # Its search: ILIKE '%x%' on name and email.
+        sa.Index("ix_archived_contacts_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}),
+        sa.Index("ix_archived_contacts_email_trgm", "email", postgresql_using="gin", postgresql_ops={"email": "gin_trgm_ops"}),
+    )
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()"), default=uuid.uuid4)
     club_id = Column(Integer, ForeignKey("clubs.id"), nullable=True, index=True)

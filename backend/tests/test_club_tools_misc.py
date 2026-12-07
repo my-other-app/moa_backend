@@ -156,3 +156,14 @@ async def test_recovery_codes_are_not_made_while_acting_as_the_club_nor_by_team_
     assert r.status_code == 403 and r.json()["error_code"] == "NOT_WHILE_IMPERSONATING"
     member = await member_header(client, session, world["club"], "admin")
     assert (await client.post("/api/v1/auth/2fa/recovery-codes", json={"code": pyotp.TOTP(secret).now()}, headers=member)).status_code == 403
+
+
+async def test_the_contact_groups_page_and_can_be_left_off_the_list(client, world):
+    h = world["h"]
+    whole = (await client.get("/api/v1/clubs/contacts", headers=h)).json()["groups"]
+    bare = (await client.get("/api/v1/clubs/contacts", params={"with_groups": "false"}, headers=h)).json()
+    assert bare["groups"] == [] and bare["total"] == 3
+    first = (await client.get("/api/v1/clubs/contacts/groups", params={"limit": 1}, headers=h)).json()
+    second = (await client.get("/api/v1/clubs/contacts/groups", params={"limit": 1, "offset": 1}, headers=h)).json()
+    assert first + second == whole and len(whole) == 2
+    assert sum(g["contacts"] for g in whole) == 3
