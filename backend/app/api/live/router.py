@@ -403,9 +403,12 @@ async def play_answer(request: Request, session: SessionDep, event_id: int, body
 
 
 @router.get("/questions", summary="The floor's questions: to review, on the board, answered")
-async def list_questions(session: SessionDep, user: ClubAuth, event_id: int) -> QABoard:
+async def list_questions(
+    session: SessionDep, user: ClubAuth, event_id: int,
+    limit: Optional[int] = Query(None, ge=1, le=200, description="Cap each list (to review, board, answered); `counts` has the totals"),
+) -> QABoard:
     event = await deliveries.event_for_club(session, user, event_id)
-    return QABoard(**await service.questions_for_club(session, event))
+    return QABoard(**await service.questions_for_club(session, event, limit=limit))
 
 
 @router.patch("/questions/settings", summary="Whether a question waits for approval")

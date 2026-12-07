@@ -233,6 +233,8 @@ class QABoard(BaseModel):
     board: list[QuestionOut]
     answered: list[QuestionOut]
     rejected: int
+    #: How many are in each list, whatever `limit` cut each list to.
+    counts: Optional[dict] = None
 
 
 class QASettings(BaseModel):

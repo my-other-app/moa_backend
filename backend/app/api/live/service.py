@@ -1306,13 +1306,26 @@ async def _questions(session, event: Events) -> list:
     return list((await session.scalars(select(LiveQuestions).where(LiveQuestions.event_id == event.id).order_by(LiveQuestions.pinned.desc(), LiveQuestions.votes.desc(), LiveQuestions.created_at))).all())
 
 
-async def questions_for_club(session, event: Events) -> dict:
-    rows = await _questions(session, event)
-    by = {s: [_question_row_out(r) for r in rows if r.status is s] for s in QuestionStatus}
+async def questions_for_club(session, event: Events, *, limit: Optional[int] = None) -> dict:
+    """The floor's questions by status, in board order. Counts are one GROUP
+    BY; rejected ones are only counted. `limit` caps each list (the busiest
+    first) for a big room; with none every question comes back, as before."""
+    Q = LiveQuestions
+    counts = {st: 0 for st in QuestionStatus}
+    for st, n in (await session.execute(select(Q.status, func.count()).where(Q.event_id == event.id).group_by(Q.status))).all():
+        counts[st] = int(n)
+    order = (Q.pinned.desc(), Q.votes.desc(), Q.created_at, Q.id)
+    lists = {}
+    for st in (QuestionStatus.pending, QuestionStatus.approved, QuestionStatus.answered):
+        q = select(Q).where(Q.event_id == event.id, Q.status == st).order_by(*order)
+        if limit is not None:
+            q = q.limit(limit)
+        lists[st] = [_question_row_out(r) for r in (await session.scalars(q)).all()]
     return {
         "approve_first": bool(event.qa_approve_first),
-        "to_review": by[QuestionStatus.pending], "board": by[QuestionStatus.approved], "answered": by[QuestionStatus.answered],
-        "rejected": len(by[QuestionStatus.rejected]),
+        "to_review": lists[QuestionStatus.pending], "board": lists[QuestionStatus.approved], "answered": lists[QuestionStatus.answered],
+        "rejected": counts[QuestionStatus.rejected],
+        "counts": {"to_review": counts[QuestionStatus.pending], "board": counts[QuestionStatus.approved], "answered": counts[QuestionStatus.answered], "rejected": counts[QuestionStatus.rejected]},
     }
 
 

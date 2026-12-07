@@ -436,3 +436,22 @@ async def test_feedback_results_are_sql_aggregates_and_texts_page(client, sessio
     texts = (await client.get(_u(world, "/feedback/texts"), params={"key": "change", "limit": 5, "offset": 10}, headers=h)).json()
     assert texts["total"] == 14 and [t["text"] for t in texts["items"]] == ["note 3", "note 2", "note 1", "note 0"]
     assert (await client.get(_u(world, "/feedback/texts"), params={"key": "overall"}, headers=h)).status_code == 404
+
+
+async def test_the_qa_board_caps_each_list_and_counts_in_sql(client, session, world):
+    from app.api.live.models import LiveQuestions, QuestionStatus
+
+    ev = world["event"].id
+    for i in range(6):
+        session.add(LiveQuestions(event_id=ev, text=f"board {i}", author_key=f"k{i}", status=QuestionStatus.approved, votes=i))
+    for i in range(3):
+        session.add(LiveQuestions(event_id=ev, text=f"wait {i}", author_key=f"w{i}", status=QuestionStatus.pending))
+    session.add(LiveQuestions(event_id=ev, text="no", author_key="r", status=QuestionStatus.rejected))
+    await session.commit()
+
+    whole = (await client.get(_u(world, "/questions"), headers=world["h"])).json()
+    assert len(whole["board"]) == 6 and len(whole["to_review"]) == 3 and whole["rejected"] == 1
+    capped = (await client.get(_u(world, "/questions"), params={"limit": 2}, headers=world["h"])).json()
+    assert [q["text"] for q in capped["board"]] == ["board 5", "board 4"]  # most votes first
+    assert len(capped["to_review"]) == 2
+    assert capped["counts"] == {"to_review": 3, "board": 6, "answered": 0, "rejected": 1}
