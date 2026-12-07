@@ -318,3 +318,32 @@ async def test_a_registration_made_late_in_the_utc_day_still_lands_on_it(
     by_date = {point["date"]: point["revenue"] for point in series}
 
     assert by_date[when.date().isoformat()] == 40.0
+
+
+@pytest.mark.asyncio
+async def test_home_loads_only_the_events_it_shows(
+    client, session, make_club, make_event, make_user, make_registration, mint_token
+):
+    """Upcoming, reach and needs-attention are LIMITs in SQL; the attention
+    total still counts every unmarked event; the repeat rate is a SQL count."""
+    owner, club = await make_club(name="Big Club", email="big@example.com")
+    now = datetime.now(timezone.utc)
+    guest, regular = await make_user(email="g@example.com"), await make_user(email="r@example.com")
+    for i in range(9):  # past, registered, nobody marked
+        e = await make_event(club=club, name=f"Past {i}", created_by=owner, event_datetime=now - timedelta(days=10 + i))
+        await register(make_registration, e, guest)
+    for i in range(7):
+        await make_event(club=club, name=f"Ahead {i}", created_by=owner, event_datetime=now + timedelta(days=1 + i))
+    for i in range(2):  # the regular came twice: a repeat attendee
+        e = await make_event(club=club, name=f"Came {i}", created_by=owner, event_datetime=now - timedelta(days=1 + i))
+        await register(make_registration, e, regular, attended=True)
+    await session.flush()
+    body = (await client.get("/api/v1/clubs/overview", headers=auth_header(await mint_token(owner)))).json()
+
+    assert [e["name"] for e in body["upcoming"]] == [f"Ahead {i}" for i in range(5)]
+    assert body["next_event"]["name"] == "Ahead 0"
+    assert [e["name"] for e in body["reach"]] == ["Came 0", "Came 1", "Past 0", "Past 1", "Past 2", "Past 3"]
+    assert [e["name"] for e in body["needs_attention"]] == [f"Past {i}" for i in range(5)]
+    assert body["needs_attention_total"] == 9
+    assert body["needs_attention"][0]["registrations"] == 1 and body["reach"][0]["attended"] == 1
+    assert body["repeat_rate"] == 100.0  # one attendee, who came twice

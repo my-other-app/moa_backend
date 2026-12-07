@@ -218,62 +218,58 @@ async def get_club_overview(session, club: Clubs, days: int = 30) -> dict:
     # Of the people who have attended anything, how many attended more than
     # one. Counted over the club's whole history, not the window: a repeat
     # rate measured over 30 days mostly measures how many events ran.
-    attendee_rows = (
-        await session.execute(
-            select(
-                EventRegistrationsLink.user_id,
-                func.count(func.distinct(EventRegistrationsLink.event_id)),
-            )
-            .where(
-                EventRegistrationsLink.event_id.in_(event_ids_q),
-                EventRegistrationsLink.is_deleted == False,
-                EventRegistrationsLink.is_attended == True,
-            )
-            .group_by(EventRegistrationsLink.user_id)
+    # Counted in SQL: one row back, however many people came.
+    per_person = (
+        select(func.count(func.distinct(EventRegistrationsLink.event_id)).label("n"))
+        .where(
+            EventRegistrationsLink.event_id.in_(event_ids_q),
+            EventRegistrationsLink.is_deleted == False,
+            EventRegistrationsLink.is_attended == True,
         )
-    ).all()
-    total_attendees = len(attendee_rows)
-    repeat_attendees = sum(1 for _, n in attendee_rows if n > 1)
+        .group_by(EventRegistrationsLink.user_id)
+        .subquery()
+    )
+    total_attendees, repeat_attendees = (
+        await session.execute(select(func.count(), func.count().filter(per_person.c.n > 1)).select_from(per_person))
+    ).one()
     repeat_rate = (
         round((repeat_attendees / total_attendees) * 100, 1) if total_attendees else None
     )
 
     # ---- Events: next, upcoming, needing attention, reach ---------------
-    events = (
-        (
-            await session.execute(
-                select(Events)
-                .where(Events.club_id == club.id, Events.is_deleted == False)
-                .order_by(Events.event_datetime.desc())
-            )
-        )
-        .scalars()
-        .all()
-    )
+    # Only the events the page shows are loaded: the next few ahead, the
+    # last few past, and the past ones needing attendance marked. Each is a
+    # LIMIT over the club's events (ix on club_id, event_datetime), never the
+    # whole history.
+    live = [Events.club_id == club.id, Events.is_deleted == False, Events.event_datetime.isnot(None)]
+    upcoming_events = list((await session.scalars(
+        select(Events).where(*live, Events.event_datetime >= now).order_by(Events.event_datetime.asc(), Events.id.asc()).limit(UPCOMING_LIMIT)
+    )).all())
+    past_events = list((await session.scalars(
+        select(Events).where(*live, Events.event_datetime < now).order_by(Events.event_datetime.desc(), Events.id.desc()).limit(REACH_LIMIT)
+    )).all())
 
-    # Registrations and attendance per event, in one grouped query over the
-    # club's own events rather than a correlated subquery per row.
+    # Finished, people registered, nobody marked present. Certificates and
+    # winners are both blocked until the club marks attendance, so this is
+    # the list the dashboard exists to surface.
+    R = EventRegistrationsLink
+    someone = select(R.id).where(R.event_id == Events.id, R.is_deleted == False).exists()
+    came = select(R.id).where(R.event_id == Events.id, R.is_deleted == False, R.is_attended == True).exists()
+    unmarked = [*live, Events.event_datetime < now, someone, ~came]
+    attention_events = list((await session.scalars(
+        select(Events).where(*unmarked).order_by(Events.event_datetime.desc(), Events.id.desc()).limit(ATTENTION_LIMIT)
+    )).all())
+    attention_total = int(await session.scalar(select(func.count()).select_from(Events).where(*unmarked)) or 0)
+
+    shown = {e.id for e in [*upcoming_events, *past_events, *attention_events]}
+    # Registrations and attendance per shown event, in one grouped query.
     per_event_counts: dict[int, tuple[int, int]] = {}
-    if events:
+    if shown:
         for event_id, registered, attended in (
             await session.execute(
-                select(
-                    EventRegistrationsLink.event_id,
-                    func.count(EventRegistrationsLink.id),
-                    func.coalesce(
-                        func.sum(
-                            case(
-                                (EventRegistrationsLink.is_attended == True, 1), else_=0
-                            )
-                        ),
-                        0,
-                    ),
-                )
-                .where(
-                    EventRegistrationsLink.event_id.in_([e.id for e in events]),
-                    EventRegistrationsLink.is_deleted == False,
-                )
-                .group_by(EventRegistrationsLink.event_id)
+                select(R.event_id, func.count(R.id), func.count(R.id).filter(R.is_attended == True))
+                .where(R.event_id.in_(shown), R.is_deleted == False)
+                .group_by(R.event_id)
             )
         ).all():
             per_event_counts[int(event_id)] = (int(registered), int(attended))
@@ -281,7 +277,7 @@ async def get_club_overview(session, club: Clubs, days: int = 30) -> dict:
     # Registration requests waiting for the club, per event (app/api/approvals).
     from app.api.approvals import service as approvals
 
-    asked = await approvals.totals(session, [e.id for e in events])
+    asked = await approvals.totals(session, list(shown))
 
     def shape(event) -> dict:
         registered, attended = per_event_counts.get(event.id, (0, 0))
@@ -307,22 +303,6 @@ async def get_club_overview(session, club: Clubs, days: int = 30) -> dict:
             # Everyone who asked, beside `registrations` ("Asked").
             "requests_total": asked.get(event.id, {}).get("total", 0),
         }
-
-    upcoming_events = sorted(
-        (e for e in events if e.event_datetime and e.event_datetime >= now),
-        key=lambda e: e.event_datetime,
-    )
-    past_events = [e for e in events if e.event_datetime and e.event_datetime < now]
-
-    # Finished, people registered, nobody marked present. Certificates and
-    # winners are both blocked until the club marks attendance, so this is
-    # the list the dashboard exists to surface.
-    attention = [
-        shape(e)
-        for e in past_events
-        if per_event_counts.get(e.id, (0, 0))[0] > 0
-        and per_event_counts.get(e.id, (0, 0))[1] == 0
-    ]
 
     # ---- Followers over the window --------------------------------------
     follower_rows = (
@@ -405,7 +385,7 @@ async def get_club_overview(session, club: Clubs, days: int = 30) -> dict:
         "followers": {"total": followers_total, "series": followers_series},
         "next_event": shape(upcoming_events[0]) if upcoming_events else None,
         "upcoming": [shape(e) for e in upcoming_events[:UPCOMING_LIMIT]],
-        "needs_attention": attention[:ATTENTION_LIMIT],
-        "needs_attention_total": len(attention),
+        "needs_attention": [shape(e) for e in attention_events],
+        "needs_attention_total": attention_total,
         "reach": [shape(e) for e in past_events[:REACH_LIMIT]],
     }
