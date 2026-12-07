@@ -551,6 +551,10 @@ def guest_values(event: Events, reg: EventRegistrationsLink) -> dict:
     from app.api.guest_posters.service import poster_page_url
 
     v["poster_url"] = "" if reg.ticket_revoked_at or not reg.ticket_id else poster_page_url(reg.ticket_id)
+    # Their own feedback survey link, signed (app/api/live): the survey the club set in Live room → Feedback.
+    from app.api.live.service import survey_link
+
+    v["survey_url"] = survey_link(event, reg) if getattr(reg, "id", None) else ""
     # The code the door types when the QR will not scan (app.core.mail.schema).
     v.setdefault("ticket_code", reg.ticket_id or "")
     return v

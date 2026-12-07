@@ -200,6 +200,19 @@ async def test_the_email_token_is_the_signed_poster_page(session, world):
     assert guest_values(world["event"], ravi)["poster_url"] == ""
 
 
+async def test_the_survey_link_token(world):
+    """{{survey_url}}: each guest's own signed link to the event's feedback survey."""
+    from app.api.emails.service import guest_values
+    from app.api.live.service import survey_link
+    from app.core.mail.schema import EMAIL_TOKEN_KEYS
+
+    asha = world["regs"]["asha"]
+    assert "survey_url" in EMAIL_TOKEN_KEYS
+    link = guest_values(world["event"], asha)["survey_url"]
+    assert link == survey_link(world["event"], asha)
+    assert f"/feedback/{world['event'].id}/{asha.id}?k=" in link
+
+
 # ─── Moments ────────────────────────────────────────────────────────────────
 
 
