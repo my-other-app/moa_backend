@@ -96,6 +96,8 @@ class Messages(AbstractSQLModel, TimestampsMixin):
         UniqueConstraint("event_id", "client_ref", name="uq_messages_event_client_ref"),
         # The resumer's minute look for messages not yet finished.
         sa.Index("ix_messages_sending", "created_at", postgresql_where=sa.text("status = 'SENDING'")),
+        # The event's messages, newest first, a page at a time (tests left out).
+        sa.Index("ix_messages_event_created", "event_id", sa.text("created_at DESC"), sa.text("id DESC"), postgresql_where=sa.text("kind <> 'TEST'")),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()"), default=uuid.uuid4)

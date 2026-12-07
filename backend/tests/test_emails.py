@@ -670,3 +670,27 @@ async def test_a_message_can_go_to_one_picked_guest(client, world, outbox, backg
 
     stray = await client.post(_url(world, "/audience"), json={"who": "ALL", "registrationIds": [str(uuid4())]}, headers=world["club"])
     assert stray.json()["recipients"] == 0
+
+
+async def test_the_message_history_pages_and_filters_by_kind(client, session, world):
+    import uuid
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.emails.models import MessageKind, Messages, MessageStatus
+
+    ev = world["event"].id
+    t0 = datetime(2026, 1, 1, tzinfo=timezone.utc)
+    kinds = [MessageKind.BROADCAST, MessageKind.TEMPLATE, MessageKind.TEST, MessageKind.BROADCAST, MessageKind.TEMPLATE]
+    for i, k in enumerate(kinds):
+        session.add(Messages(id=uuid.uuid4(), event_id=ev, kind=k, subject=f"m{i}", status=MessageStatus.SENT, created_at=t0 + timedelta(minutes=i)))
+    await session.commit()
+    url = f"/api/v1/events/{ev}/messages"
+    seen = []
+    for page in (1, 2):
+        body = (await client.get(url, params={"page": page, "page_size": 2}, headers=world["club"])).json()
+        assert body["total"] == 4
+        seen += [m["subject"] for m in body["items"]]
+    assert seen == ["m4", "m3", "m1", "m0"]  # the test send never listed
+    only = (await client.get(url, params={"kind": "TEMPLATE"}, headers=world["club"])).json()
+    assert only["total"] == 2 and [m["subject"] for m in only["items"]] == ["m4", "m1"]
+    assert (await client.get(url, params={"kind": "TEST"}, headers=world["club"])).status_code == 422

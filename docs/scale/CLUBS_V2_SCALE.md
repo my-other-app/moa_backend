@@ -18,7 +18,7 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 | B10 | live Q&A: counts by status as one GROUP BY (rejected only counted, never loaded), each list a query with optional LIMIT. Polls left whole (few per event). SSE for the board: open (FE + stream work) | GET /events/{id}/questions | `limit` (≤200, caps each list); new field `counts` | — | tests/test_live.py | done (paging); open (SSE, polls) |
 | B11 | card jobs: limit/offset/source/failed in SQL; new summary aggregate | GET /events/{id}/idcards/jobs; new GET /events/{id}/idcards/jobs/summary | jobs: `limit` (≤200, default 50), `offset`, `source`, `failed`; summary → {jobs, cards, failed, overrode, by_source{src:{jobs,cards}}} | `scale_print_jobs_ix`: ix_print_jobs_event_created CONCURRENTLY | tests/test_idcards.py | done |
 | B12 | print queue: offset + total + per-status counts (one GROUP BY) | GET /events/{id}/idcards/print-requests | `offset`; new fields `total`, `limit`, `offset`, `counts` {open,done,failed,all}. FE must send `status` instead of `all` | — (ix_card_print_requests_event_status exists) | tests/test_print_stations.py | done |
-| B13 | messages kind filter + index | | | | | open |
+| B13 | messages: optional `kind` filter; (event_id, created_at) index. NB the server ALREADY left TEST rows out: the FE's client filter is redundant, not a bug | GET /events/{id}/messages | `kind` = BROADCAST · TEMPLATE | `scale_messages_ix`: ix_messages_event_created WHERE kind <> 'TEST', CONCURRENTLY | tests/test_emails.py | done |
 | B14 | check-ins export streamed | | | — | | open |
 | B15 | pg_trgm search indexes | | | | | open |
 | B16 | guest counts endpoint | | | — | | open |

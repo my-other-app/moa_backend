@@ -1158,8 +1158,12 @@ async def resume_messages(session, now: Optional[datetime] = None) -> dict:
     return {"stale": len(stale), "dead": len(gave_up), "started": started, "late": late}
 
 
-async def list_messages(session, event: Events, *, page: int = 1, page_size: int = 20, order: Optional[str] = None) -> dict:
+async def list_messages(session, event: Events, *, page: int = 1, page_size: int = 20, order: Optional[str] = None, kind: Optional[str] = None) -> dict:
+    """The event's messages, newest first (ix_messages_event_created); test
+    sends are never listed. `kind`: only BROADCAST or only TEMPLATE."""
     base = select(Messages).where(Messages.event_id == event.id, Messages.kind != MessageKind.TEST)
+    if kind:
+        base = base.where(Messages.kind == MessageKind(kind))
     total = await session.scalar(select(func.count()).select_from(base.subquery())) or 0
     page = max(1, page)
     page_size = max(1, min(page_size, 100))
