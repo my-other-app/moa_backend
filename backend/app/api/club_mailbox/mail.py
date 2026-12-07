@@ -61,8 +61,13 @@ async def get_message(session, club_id: int, message_id: int) -> ClubMailMessage
     return msg
 
 
+def waiting_sql(T):
+    """A conversation waiting for the club: mail came in after the club last wrote."""
+    return and_(T.last_inbound_at.isnot(None), or_(T.last_outbound_at.is_(None), T.last_inbound_at > T.last_outbound_at))
+
+
 async def list_threads(session, club_id: int, *, folder: str = "inbox", q: Optional[str] = None, unread: bool = False,
-                       offset: int = 0, limit: int = 30) -> tuple[list[ClubMailThreads], int]:
+                       offset: int = 0, limit: int = 30, waiting: bool = False) -> tuple[list[ClubMailThreads], int]:
     T, M = ClubMailThreads, ClubMailMessages
     where = [T.club_id == club_id]
     order = [T.last_message_at.desc().nulls_last(), T.id.desc()]
@@ -73,6 +78,8 @@ async def list_threads(session, club_id: int, *, folder: str = "inbox", q: Optio
         where.append(T.folder == folder)
     if unread:
         where.append(T.unread_count > 0)
+    if waiting:
+        where.append(waiting_sql(T))
     term = " ".join((q or "").split())[:100]
     if term:
         like = _like(term)
@@ -96,10 +103,12 @@ async def counts(session, club_id: int) -> dict:
             func.count().filter(T.folder == INBOX, T.unread_count > 0),
             func.coalesce(func.sum(T.unread_count).filter(T.folder == SPAM), 0),
             func.coalesce(func.sum(T.unread_count).filter(T.folder == ARCHIVE), 0),
+            func.count().filter(T.folder == INBOX, waiting_sql(T)),
+            func.count().filter(T.folder == ARCHIVE),
         ).where(T.club_id == club_id)
     )).one()
     return {"unread_total": int(row[0] or 0), "unread_threads": int(row[1] or 0), "spam_unread": int(row[2] or 0),
-            "archive_unread": int(row[3] or 0)}
+            "archive_unread": int(row[3] or 0), "waiting_threads": int(row[4] or 0), "archive_threads": int(row[5] or 0)}
 
 
 async def messages_of(session, thread: ClubMailThreads) -> list[ClubMailMessages]:

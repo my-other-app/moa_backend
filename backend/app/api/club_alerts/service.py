@@ -85,18 +85,20 @@ def alert_out(row: ClubAlerts) -> dict:
     }
 
 
-async def listing(session, club_id: int, *, limit: int = LIMIT, hide: frozenset = frozenset()) -> dict:
+async def listing(session, club_id: int, *, limit: int = LIMIT, hide: frozenset = frozenset(), offset: int = 0) -> dict:
     """`hide`: kinds this viewer may not see (the WhatsApp inbox's, without the inbox)."""
     seen = [ClubAlerts.club_id == club_id, *([ClubAlerts.kind.not_in(hide)] if hide else [])]
     rows = list(
         await session.scalars(
-            select(ClubAlerts).where(*seen).order_by(ClubAlerts.created_at.desc(), ClubAlerts.id.desc()).limit(limit)
+            select(ClubAlerts).where(*seen).order_by(ClubAlerts.created_at.desc(), ClubAlerts.id.desc()).offset(offset).limit(limit + 1)
         )
     )
+    more = len(rows) > limit
+    rows = rows[:limit]
     unread = await session.scalar(
         select(func.count(ClubAlerts.id)).where(*seen, ClubAlerts.read_at.is_(None))
     )
-    return {"items": [alert_out(r) for r in rows], "unread": int(unread or 0)}
+    return {"items": [alert_out(r) for r in rows], "unread": int(unread or 0), "offset": offset, "has_more": more}
 
 
 async def mark_read(session, club_id: int, ids: list[int] | None = None, hide: frozenset = frozenset()) -> int:

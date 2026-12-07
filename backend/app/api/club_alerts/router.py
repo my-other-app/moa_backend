@@ -31,6 +31,9 @@ class ClubAlertsOut(CustomBaseModel):
     items: list[ClubAlertOut]
     #: Unread across all of them, for the bell's badge.
     unread: int = 0
+    offset: int = 0
+    #: There are older notices past this page ("see all": ask with offset + limit).
+    has_more: bool = False
 
 
 class MarkReadIn(CustomBaseModel):
@@ -63,10 +66,12 @@ async def _club(session, user) -> Clubs:
 
 
 @router.get("", summary="The club's notices, newest first, and how many are unread")
-async def list_alerts(request: Request, session: SessionDep, user: ClubAuth, limit: int = Query(service.LIMIT, ge=1, le=100)) -> ClubAlertsOut:
+async def list_alerts(
+    request: Request, session: SessionDep, user: ClubAuth, limit: int = Query(service.LIMIT, ge=1, le=100), offset: int = Query(0, ge=0),
+) -> ClubAlertsOut:
     """The WhatsApp inbox's and the mailbox's notices only to those who can read them."""
     club = await _club(session, user)
-    return await service.listing(session, club.id, limit=limit, hide=_hidden(request))
+    return await service.listing(session, club.id, limit=limit, hide=_hidden(request), offset=offset)
 
 
 @router.post("/read", summary="Mark the club's notices read (these, or all)")

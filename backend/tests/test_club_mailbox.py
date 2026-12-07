@@ -1182,3 +1182,45 @@ def test_the_mbox_escapes_from_lines():
     m = ClubMailMessages(direction="in", from_address="a@b.org", subject="S", text_body="From here on\n>From there", created_at=NOW)
     entry = export.mbox_entry(m, [])
     assert b"\n>From here on\n" in entry and b"\n>>From there\n" in entry
+
+
+async def test_waiting_threads_filter_and_count_on_the_server(client, session, world):
+    """`waiting=true` lists inbox conversations with mail in after the club's
+    last reply; the counts carry how many, over all of them, not a page."""
+    from app.api.club_mailbox.models import ClubMailThreads
+
+    await set_up(client, world)
+    now = datetime.now(timezone.utc)
+    rows = [
+        ("Asked, never answered", now - timedelta(hours=3), None),
+        ("Answered", now - timedelta(hours=5), now - timedelta(hours=4)),
+        ("Asked again after the reply", now - timedelta(hours=1), now - timedelta(hours=2)),
+        ("Only sent", None, now - timedelta(hours=1)),
+    ]
+    for subject, inbound, outbound in rows:
+        session.add(ClubMailThreads(club_id=world.club.id, folder="inbox", subject=subject, last_inbound_at=inbound, last_outbound_at=outbound,
+                                    last_message_at=max(t for t in (inbound, outbound) if t)))
+    await session.commit()
+    page = (await client.get(f"{BASE}/threads", params={"waiting": "true", "limit": 1}, headers=world.h)).json()
+    assert page["total"] == 2 and len(page["items"]) == 1 and page["counts"]["waiting_threads"] == 2
+    both = (await client.get(f"{BASE}/threads", params={"waiting": "true"}, headers=world.h)).json()["items"]
+    assert [t["subject"] for t in both] == ["Asked again after the reply", "Asked, never answered"]
+    assert (await client.get(f"{BASE}/summary", headers=world.h)).json()["waiting_threads"] == 2
+
+
+async def test_the_bell_pages_past_its_first_page(client, session, world):
+    from app.api.club_alerts.models import ClubAlerts
+
+    now = datetime.now(timezone.utc)
+    for i in range(5):
+        session.add(ClubAlerts(club_id=world.club.id, kind="test", title=f"n{i}", created_at=now - timedelta(minutes=i)))
+    await session.commit()
+    seen, offset = [], 0
+    while True:
+        page = (await client.get(f"{API}/clubs/alerts", params={"limit": 2, "offset": offset}, headers=world.h)).json()
+        seen += [a["title"] for a in page["items"]]
+        assert page["unread"] == 5 and page["offset"] == offset
+        if not page["has_more"]:
+            break
+        offset += 2
+    assert seen == ["n0", "n1", "n2", "n3", "n4"]

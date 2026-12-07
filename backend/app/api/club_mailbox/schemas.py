@@ -81,6 +81,10 @@ class SummaryOut(BaseModel):
     unread_threads: int
     spam_unread: int
     archive_unread: int = 0
+    #: Inbox conversations waiting for the club (mail in after its last reply).
+    waiting_threads: int = 0
+    #: Conversations in the archive ("done").
+    archive_threads: int = 0
 
 
 class ThreadOut(BaseModel):
