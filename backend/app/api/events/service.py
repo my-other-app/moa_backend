@@ -798,6 +798,20 @@ async def get_event(session: AsyncSession, event_id: str | int, user_id: int | N
     return data
 
 
+LIST_CURSOR_ASC = "events-list-asc"
+LIST_CURSOR_DESC = "events-list-desc"
+
+
+def list_cursor(event, is_ended: bool | None) -> str | None:
+    """The cursor that starts /events/list's next page after this event
+    (None when the event has no time to order it by)."""
+    from app.api.discover import cursor as cursors
+
+    if getattr(event, "event_datetime", None) is None:
+        return None
+    return cursors.encode(LIST_CURSOR_DESC if is_ended else LIST_CURSOR_ASC, [event.event_datetime, event.id])
+
+
 async def list_events(
     session: AsyncSession,
     user_id: int | None = None,
@@ -808,8 +822,18 @@ async def list_events(
     is_ended: bool | None = None,
     interest_ids: list[int] | None = None,
     search: str | None = None,
+    after: str | None = None,
 ):
-    """List events with filters and search."""
+    """List events with filters and search. `after` (a cursor from
+    `list_cursor`) starts after an event in the list's own order -- event
+    time then id, newest first for ended events, soonest first otherwise --
+    and offset is then ignored: a deep page is a range, not a skip."""
+    from app.api.discover import cursor as cursors
+
+    kind = LIST_CURSOR_DESC if is_ended else LIST_CURSOR_ASC
+    start = cursors.decode(after, kind, ["dt", "int"]) if after else None
+    if start is not None:
+        offset = 0
 
     # Base query - filter out soft-deleted events. Narrow: the page is chosen
     # on ids and dates, then only its events are read in full (below), rather
@@ -826,7 +850,7 @@ async def list_events(
         from app.api.search import engine
         from app.api.search import text as stext
 
-        if is_following is None and is_registered is None and offset + limit <= engine.MAX_HITS:
+        if start is None and is_following is None and is_registered is None and offset + limit <= engine.MAX_HITS:
             found = await engine.list_events(session, search, limit=limit, offset=offset, is_ended=is_ended, interest_ids=interest_ids)
             if found is not None:
                 return found
@@ -909,6 +933,8 @@ async def list_events(
     # Upcoming events: soonest first
     # The id settles ties, so a page boundary cannot fall between two events
     # at the same instant differently from one request to the next.
+    if start is not None:
+        query = query.filter(Events.event_datetime.isnot(None), cursors.after([(Events.event_datetime, bool(is_ended)), (Events.id, bool(is_ended))], start))
     if is_ended:
         query = query.order_by(Events.event_datetime.desc(), Events.id.desc())
     else:

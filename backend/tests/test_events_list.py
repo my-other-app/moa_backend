@@ -87,3 +87,49 @@ async def test_an_event_can_be_created_as_a_draft(client, world):
     plain = await client.post("/api/v1/events/create", data={k: v for k, v in body.items() if k != "status"} | {"name": "Straight out"}, headers=world["h"])
     assert plain.status_code == 200
     assert "Straight out" in [d["name"] for d in (await client.get("/api/v1/clubs/events/list?scope=upcoming", headers=world["h"])).json()["items"]]
+
+
+async def test_the_list_pages_by_cursor_as_well_as_by_offset(client, session, make_club, make_event, make_user, make_registration, mint_token, monkeypatch):
+    """`next_cursor` walks the list once in its order, the same rows as
+    offset paging; a cursor page's `next` carries the cursor. The guest
+    merge runs on a registered list's first page only."""
+    owner, club = await make_club(name="Cursor Club", email="cursor@example.com")
+    me = await make_user(email="walker@example.com")
+    for i in range(5):
+        ev = await make_event(club=club, created_by=owner, name=f"Ahead {i}", event_datetime=NOW + timedelta(days=10 + i), duration=2.0)
+        await make_registration(event=ev, user=me, full_name="Walker")
+    await session.commit()
+    h = auth_header(await mint_token(me))
+    from app.api.users import service as user_service
+
+    calls = []
+    real = user_service.merge_guests_now
+
+    async def counted(session, user):
+        calls.append(user.id)
+        return await real(session, user)
+
+    monkeypatch.setattr(user_service, "merge_guests_now", counted)
+    base = {"is_registered": "true", "is_ended": "false", "limit": 2}
+    by_offset = []
+    for off in (0, 2, 4):
+        by_offset += [e["name"] for e in (await client.get("/api/v1/events/list", params={**base, "offset": off}, headers=h)).json()["items"]]
+    assert by_offset == [f"Ahead {i}" for i in range(5)]
+    assert len(calls) == 1  # offset 0 only
+
+    calls.clear()
+    seen, after, pages = [], None, 0
+    while True:
+        body = (await client.get("/api/v1/events/list", params={**base, **({"after": after} if after else {})}, headers=h)).json()
+        seen += [e["name"] for e in body["items"]]
+        pages += 1
+        if after:
+            assert body["offset"] == 0 and (body["next"] is None or "after=" in body["next"])
+        after = body["next_cursor"]
+        if not after:
+            break
+    assert seen == by_offset and pages == 3 and len(calls) == 1
+    # The other direction's cursor is refused.
+    first = (await client.get("/api/v1/events/list", params={**base}, headers=h)).json()
+    bad = await client.get("/api/v1/events/list", params={"is_registered": "true", "is_ended": "true", "after": first["next_cursor"]}, headers=h)
+    assert bad.status_code == 422

@@ -517,6 +517,11 @@ async def list_all_events_admin(
     return rows
 
 
+class EventListPage(PaginatedResponse[EventListResponse]):
+    #: The cursor for the next page: send it back as `after`.
+    next_cursor: Optional[str] = None
+
+
 @router.get("/list", summary="List all events")
 async def list_events(
     request: Request,
@@ -528,11 +533,16 @@ async def list_events(
     is_ended: Optional[bool] = Query(None),
     interest_ids: Optional[str] = Query(None),
     search: Optional[str] = Query(None, description="Search by event name or category"),
-) -> PaginatedResponse[EventListResponse]:
-    """List events with optional filters and search."""
-    if is_registered:
+    after: Optional[str] = Query(None, max_length=300, description="From `next_cursor`: the page after that event (offset is then ignored)"),
+) -> EventListPage:
+    """List events with optional filters and search. `next_cursor` (null
+    when there is no next page, or with `search`, whose order is relevance)
+    goes back as `after`; `next` still pages by offset for older apps."""
+    if is_registered and user is not None and not after and pagination.offset == 0:
         # The app's upcoming and past tickets: guests waiting under the
         # address are folded in first, so a website ticket shows up here.
+        # On the list's first page only: a refresh reads it, and the pages
+        # after it follow that read (one indexed probe when nothing waits).
         from app.api.users import service as user_service
 
         await user_service.merge_guests_now(session, user)
@@ -550,8 +560,13 @@ async def list_events(
         is_ended=is_ended,
         interest_ids=interest_ids,
         search=search,
+        after=after,
     )
-    
+    page_size = pagination.limit - 1  # PaginationParams asks for one more than the page
+    next_cursor = None
+    if len(events) > page_size and page_size > 0 and not (search and search.strip()):
+        next_cursor = service.list_cursor(events[page_size - 1], is_ended)
+
     # Enhance events with user-specific registration data
     enhanced_events = []
     if user and events:
@@ -611,7 +626,17 @@ async def list_events(
     from app.api.cohosts import access as cohosts
 
     await cohosts.attach(session, enhanced_events)
-    return paginated_response(enhanced_events, request, schema=EventListResponse)
+    page = paginated_response(enhanced_events, request, schema=EventListResponse)
+    out = EventListPage(limit=page.limit, offset=page.offset, total=page.total, next=page.next, items=page.items, next_cursor=next_cursor)
+    if after:
+        # A cursor page: `next` carries the cursor too, not an offset that the cursor would make ignored.
+        from urllib.parse import urlencode
+
+        params = {k: v for k, v in request.query_params.items() if k not in ("offset", "after")}
+        out.next = f"{request.url.path}?{urlencode({**params, 'after': next_cursor})}" if next_cursor else None
+        out.offset = 0
+    return out
+
 
 
 

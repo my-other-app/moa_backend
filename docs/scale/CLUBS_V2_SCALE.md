@@ -28,8 +28,8 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 
 | A1 | app: the signed-in user's certificates, paged, server search + sort | new GET /me/certificates | | | | open |
 | A2 | org search: ALREADY on origin/master — GET /orgs/search (public, rate-limited) over a normalised search_text with GIN trigram ix_organizations_search_trgm, substring words + typo fallback; returns a bare list of {id,name,type,address,…} (the app's _listFrom reads a bare list). /orgs/list untouched. Nothing to build | GET /orgs/search | `q`, `type`, `limit` | none (index exists) | tests/test_org_search.py (28 pass) | done (pre-existing) |
-| A3 | app: keyset paging on the events feed | GET /events/list | `after` param, `next_cursor` field; offset kept | | | open |
-| A4 | app: /events/list guest-merge write on every page read — check; move to once per session/login | GET /events/list | | | | open |
+| A3 | events feed keyset: cursor on (event_datetime, id) in the list's own direction (ended: newest first; else soonest first); offset still works; `next` on a cursor page carries the cursor. No cursor with `search` (relevance order) | GET /events/list | `after` param; `next_cursor` field (new response model EventListPage = PaginatedResponse + next_cursor) | none: ix_registrations_user + ix_events_club_start/ends_at exist | tests/test_events_list.py | done |
+| A4 | guest merge on /events/list: CHECKED — it is NOT a write per page: merge_guest_into_user is one indexed LIMIT 1 probe when nothing waits, and writes only when a guest under the address exists. It now runs only on a registered list's FIRST page (offset 0, no cursor), not on each deeper page. Not moved to login: that would delay a website ticket bought mid-session until the next sign-in (a behaviour change) | GET /events/list?is_registered=true | — | — | tests/test_events_list.py, tests/test_guest_merge.py | done |
 
 App needs spec: moa_app_wt/app-scale/docs/app-scale/BACKEND_NEEDS.md
 
