@@ -290,22 +290,24 @@ def form_hash(questions) -> str:
     return hashlib.sha1(raw.encode()).hexdigest()[:16]
 
 
-async def refresh_missing(session, event) -> str:
+async def refresh_missing(session, event, *, batch: Optional[int] = None) -> int:
     """Works out missing_keys again for the event's rows that are stale (a
     new row, a changed answer, or a changed form), a batch at a time, each
     batch locked (SKIP LOCKED, so a row being edited is left for later) and
-    committed. Once a form is settled this reads nothing but the index.
-    Returns the form's hash."""
+    committed. The writer behind the backfill (scripts/backfill_missing_keys);
+    never called from a read. Returns how many rows it wrote."""
     from sqlalchemy import update
 
     R = EventRegistrationsLink
+    size = batch or MISSING_BATCH
     form = Form(event.additional_details)
     h = form_hash(event.additional_details)
+    wrote = 0
     while True:
         rows = (await session.execute(
             select(R.id, R.additional_details)
             .where(R.event_id == event.id, R.is_deleted == False, R.missing_form.is_distinct_from(h))  # noqa: E712
-            .order_by(R.id).limit(MISSING_BATCH)
+            .order_by(R.id).limit(size)
             .with_for_update(of=R, skip_locked=True)
         )).all()
         if not rows:
@@ -315,30 +317,64 @@ async def refresh_missing(session, event) -> str:
             [{"id": rid, "missing_keys": form.missing(answers), "missing_form": h} for rid, answers in rows],
         )
         await session.commit()
-        if len(rows) < MISSING_BATCH:
+        wrote += len(rows)
+        if len(rows) < size:
             break
-    return h
+    return wrote
+
+
+async def stale_count(session, event) -> int:
+    """How many of the event's live rows the stored missing_keys don't cover yet."""
+    R = EventRegistrationsLink
+    h = form_hash(event.additional_details)
+    return int(await session.scalar(
+        select(func.count()).select_from(R).where(R.event_id == event.id, R.is_deleted == False, R.missing_form.is_distinct_from(h))  # noqa: E712
+    ) or 0)
+
+
+async def backfill_missing(session, *, event_id: Optional[int] = None, apply: bool = False, batch: Optional[int] = None) -> dict:
+    """Every event (or one) with rows the stored missing_keys don't cover:
+    counted (dry run) or worked out (`apply`), a batch at a time with a
+    commit between batches. Safe to run again: only stale rows are touched."""
+    R = EventRegistrationsLink
+    q = select(Events).where(Events.is_deleted == False, select(R.id).where(R.event_id == Events.id, R.is_deleted == False).exists())  # noqa: E712
+    if event_id is not None:
+        q = q.where(Events.id == event_id)
+    ids = list((await session.scalars(q.with_only_columns(Events.id).order_by(Events.id))).all())
+    out = {"dry_run": not apply, "events": 0, "rows": 0}
+    for eid in ids:
+        event = await session.get(Events, eid)
+        n = await stale_count(session, event)
+        if not n:
+            continue
+        out["events"] += 1
+        out["rows"] += await refresh_missing(session, event, batch=batch) if apply else n
+    return out
 
 
 async def missing_condition(session, event, wanted: str):
-    """SQL for "this registration is missing `wanted`" ("1": anything), over
-    the stored missing_keys; the few rows still stale (locked by an edit
-    while this ran) are checked here, one by one."""
+    """SQL for "this registration is missing `wanted`" ("1": anything).
+    Read-only: rows whose stored missing_keys match the current form are
+    read from the column; any not covered yet (before the backfill, after a
+    form edit or a changed answer) are worked out here from a streamed read
+    of their answers, and nothing is written."""
     from sqlalchemy import func as sql_func
     from sqlalchemy import literal, or_
 
     R = EventRegistrationsLink
-    h = await refresh_missing(session, event)
+    form = Form(event.additional_details)
+    h = form_hash(event.additional_details)
     has = sql_func.cardinality(R.missing_keys) > 0 if wanted == "1" else R.missing_keys.any(literal(wanted))
     # A revoked ticket never counts (as people.load leaves it out).
     fresh = (R.missing_form == h) & has & R.ticket_revoked_at.is_(None)
-    form = Form(event.additional_details)
-    stale = (await session.execute(
+    stale = await session.stream(
         select(R.id, R.additional_details).where(
             R.event_id == event.id, R.is_deleted == False, R.ticket_revoked_at.is_(None), R.missing_form.is_distinct_from(h),  # noqa: E712
-        )
-    )).all()
-    extra = [rid for rid, answers in stale if is_missing(form, answers, wanted)]
+        ).execution_options(yield_per=MISSING_BATCH)
+    )
+    extra = []
+    async for part in stale.partitions(MISSING_BATCH):
+        extra += [rid for rid, answers in part if is_missing(form, answers, wanted)]
     return or_(fresh, R.id.in_(extra)) if extra else fresh
 
 

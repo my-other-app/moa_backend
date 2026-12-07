@@ -407,24 +407,39 @@ async def test_the_summary_skips_a_registration_without_a_live_ticket(session, w
 
 
 async def test_the_missing_filter_reads_stored_keys_kept_fresh(client, session, world, monkeypatch):
-    """The Missing filter is SQL over missing_keys: worked out once a batch at
-    a time, and again for a row whose answer changed (the trigger clears
-    missing_form) or for every row when the form changed (a new hash)."""
+    """The Missing filter reads missing_keys where the backfill stored them and
+    works out the rest in the read; the trigger clears missing_form when an
+    answer changes, and a form change (a new hash) makes every row stale."""
     from sqlalchemy import update
 
     from app.api.events.models import EventRegistrationsLink as Reg
 
-    monkeypatch.setattr(ma, "MISSING_BATCH", 1)  # several batches, each committed
     base = f"{API}/events/registration/{world['event'].id}/list"
 
     async def missing(**params):
         body = (await client.get(base, params={"missing": "1", **params}, headers=world["h"])).json()
         return {r["id"] for r in body["items"]}, body["total"]
 
+    async def stored():
+        rows = await session.execute(select(Reg.id, Reg.missing_form).where(Reg.event_id == world["event"].id, Reg.is_deleted == False))  # noqa: E712
+        return dict(rows.all())
+
+    # Before the backfill: the read works it out, and stores nothing.
     ids, total = await missing()
     assert ids == {str(world["no_college"].id), str(world["invalid"].id)} and total == 2
-    stored = dict((await session.execute(select(Reg.id, Reg.missing_form).where(Reg.event_id == world["event"].id, Reg.is_deleted == False))).all())  # noqa: E712
-    assert len(set(stored.values())) == 1 and None not in stored.values()
+    assert set((await stored()).values()) == {None}
+
+    # The backfill: a dry run counts, --apply writes in batches (one row each here).
+    n = len(await stored())
+    dry = await ma.backfill_missing(session)
+    assert dry["dry_run"] and dry["rows"] == n
+    assert set((await stored()).values()) == {None}
+    done = await ma.backfill_missing(session, apply=True, batch=1)
+    assert not done["dry_run"] and done["rows"] == n
+    assert len(set((await stored()).values())) == 1 and None not in (await stored()).values()
+    assert (await ma.backfill_missing(session, apply=True))["rows"] == 0  # rerun: nothing left
+    ids, total = await missing()
+    assert ids == {str(world["no_college"].id), str(world["invalid"].id)} and total == 2
 
     # An answer changed by any writer (here a bare UPDATE): the trigger marks the row stale.
     await session.execute(update(Reg).where(Reg.id == world["no_college"].id).values(additional_details={"status": "Working", "tshirt": "S"}))
@@ -441,6 +456,28 @@ async def test_the_missing_filter_reads_stored_keys_kept_fresh(client, session, 
     ids, total = await missing()
     assert ids == set() and total == 0
     assert (await missing(missing="tshirt"))[1] == 0
+    assert (await ma.backfill_missing(session, apply=True, event_id=world["event"].id))["rows"] == n
+
+
+async def test_the_missing_filter_never_writes(client, session, world):
+    """GET list?missing= and /counts are read-only: no UPDATE or INSERT runs."""
+    from sqlalchemy import event as sa_event
+
+    writes = []
+
+    def spy(conn, cursor, statement, *args):
+        if statement.lstrip().upper().startswith(("UPDATE", "INSERT", "DELETE")):
+            writes.append(statement.split("\n", 1)[0][:80])
+
+    engine = session.bind.sync_engine
+    sa_event.listen(engine, "before_cursor_execute", spy)
+    try:
+        eid = world["event"].id
+        for path, params in ((f"{API}/events/registration/{eid}/list", {"missing": "1"}), (f"{API}/events/registration/{eid}/list", {"missing": "tshirt"}), (f"{API}/events/registration/{eid}/counts", {})):
+            assert (await client.get(path, params=params, headers=world["h"])).status_code == 200
+    finally:
+        sa_event.remove(engine, "before_cursor_execute", spy)
+    assert writes == []
 
 
 async def test_the_guest_list_counts_come_in_one_answer(client, session, world):
