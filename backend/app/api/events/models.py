@@ -609,6 +609,11 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
         ),
         # The registration a payment order is for, by the receipt it carries
         # (capture, refund, finance's refunds). Only the ones paid online have one.
+        # A person's certificates, newest first (GET /me/certificates).
+        sa.Index(
+            "ix_registrations_user_certificates", "user_id", sa.text("certificate_issued_at DESC"), sa.text("id DESC"),
+            postgresql_where=sa.text("NOT is_deleted AND certificate_issued_at IS NOT NULL"),
+        ),
         # Guest search (`ILIKE '%x%'` on name and email, scoped by event):
         # trigram indexes the planner ANDs with the event's own.
         sa.Index("ix_registrations_name_trgm", "full_name", postgresql_using="gin", postgresql_ops={"full_name": "gin_trgm_ops"}, postgresql_where=sa.text("NOT is_deleted")),

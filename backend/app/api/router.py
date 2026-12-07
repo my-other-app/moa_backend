@@ -288,6 +288,9 @@ from app.api.profiles.router import (  # noqa: E402
 )
 
 api_router.include_router(router=profiles_me_router)
+from app.api.certificates.mine import router as my_certificates_router  # noqa: E402
+
+api_router.include_router(router=my_certificates_router)
 api_router.include_router(router=profiles_router)
 api_router.include_router(router=profiles_recap_router)
 api_router.include_router(router=profiles_network_router)
