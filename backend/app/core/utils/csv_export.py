@@ -44,18 +44,25 @@ async def _rows(rows) -> AsyncIterable:
             yield row
 
 
-async def write_csv(rows: Iterable | AsyncIterable, *, headers: Iterable, prefix: str = "export-", batch: int = BATCH) -> str:
-    """The rows as a UTF-8 CSV (with a BOM) on disk; returns its path. The
-    caller sends it with `csv_response`, which removes it."""
+async def write_csv(
+    rows: Iterable | AsyncIterable, *, headers: Iterable, prefix: str = "export-", batch: int = BATCH,
+    bom: bool = True, cell=None,
+) -> str:
+    """The rows as a UTF-8 CSV (with a BOM unless `bom=False`) on disk;
+    returns its path. `cell` turns each value into text (default: dates as
+    ISO, None as empty). The caller sends it with `csv_response`, which
+    removes it."""
+    shape = cell or _plain
     fd, path = tempfile.mkstemp(prefix=prefix, suffix=".csv")
     f = os.fdopen(fd, "w", newline="", encoding="utf-8")
     try:
         w = csv_safe.writer(f)
-        f.write(BOM)
+        if bom:
+            f.write(BOM)
         w.writerow(list(headers))
         chunk: list = []
         async for row in _rows(rows):
-            chunk.append([_plain(v) for v in row])
+            chunk.append([shape(v) for v in row])
             if len(chunk) >= batch:
                 await asyncio.to_thread(w.writerows, chunk)
                 chunk = []

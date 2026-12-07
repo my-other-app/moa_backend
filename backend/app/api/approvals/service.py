@@ -2005,18 +2005,26 @@ async def export_table(session, event):
     return header, rows()
 
 
-async def export_csv(session, event) -> bytes:
-    """The requests (export_table) as CSV: a cell that starts like a formula
-    gets an apostrophe."""
-    import io
+async def export_csv_file(session, event) -> str:
+    """The requests (export_table) as a CSV file on disk, written from the
+    cursor a batch at a time; a cell that starts like a formula gets an
+    apostrophe. The caller sends it with csv_export.csv_response."""
+    from app.core.utils import csv_export
 
     header, rows = await export_table(session, event)
-    buf = io.StringIO()
-    out = csv_safe.writer(buf)
-    out.writerow(header)
-    async for row in rows:
-        out.writerow([_csv_cell(v) for v in row])
-    return buf.getvalue().encode("utf-8")
+    return await csv_export.write_csv(rows, headers=header, prefix="requests-", bom=False, cell=_csv_cell)
+
+
+async def export_csv(session, event) -> bytes:
+    """The same CSV as bytes (for callers that want them whole)."""
+    import os
+
+    path = await export_csv_file(session, event)
+    try:
+        with open(path, "rb") as f:
+            return f.read()
+    finally:
+        os.remove(path)
 
 
 async def export_xlsx(session, event) -> str:

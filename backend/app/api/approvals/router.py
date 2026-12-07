@@ -114,11 +114,9 @@ async def export_requests(session: SessionDep, user: ClubAuth, event_id: int, fm
     stem = f"{event.slug or event.id}-requests"
     if fmt == "xlsx":
         return spreadsheet.xlsx_response(await service.export_xlsx(session, event), f"{stem}.xlsx", cache_control=NO_STORE)
-    body = await service.export_csv(session, event)
-    return Response(
-        content=body, media_type="text/csv; charset=utf-8",
-        headers={"Content-Disposition": f'attachment; filename="{stem}.csv"', "Cache-Control": NO_STORE},
-    )
+    from app.core.utils import csv_export
+
+    return csv_export.csv_response(await service.export_csv_file(session, event), f"{stem}.csv", cache_control=NO_STORE)
 
 
 @router.post("/events/registration/{event_id}/requests/approve", summary="Confirm registration requests")
