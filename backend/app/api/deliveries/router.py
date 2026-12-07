@@ -148,6 +148,7 @@ async def deliveries_export(
 ):
     from app.core.utils import csv_export
 
+    ensure_admin_can(user, EXPORT_DATA)
     event = await service.event_for_club(session, user, event_id)
     path = await csv_export.write_csv(
         service.log_export_rows(session, event, kind=kind, channel=channel, problem=problem, search=search),

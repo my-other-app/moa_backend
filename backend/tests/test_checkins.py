@@ -375,3 +375,25 @@ async def test_an_offline_scan_time_without_an_offset_is_read_as_utc(client, wor
     # The live scan reads it the same way.
     live = await client.post(_url(world, "/gate/scan"), json={"code": world["a"].ticket_id, "scanned_at": earlier.isoformat(), "client_ref": uuid.uuid4().hex}, headers=h)
     assert live.status_code == 200 and live.json()["outcome"] == "ALREADY_CHECKED_IN"
+
+
+async def test_the_check_in_log_exports_every_row_from_the_server(client, session, world):
+    from doth import application
+
+    h = world["club"]
+    for reg in (world["a"], world["b"]):
+        path = application.url_path_for("mark_attendance", event_id=world["event"].id, registration_id=str(reg.id))
+        assert (await client.post(path, json={"is_attended": True}, headers=h)).status_code == 200
+    # Paged one at a time, both rows come back once.
+    ids = []
+    for page in (1, 2):
+        ids += [x["id"] for x in (await client.get(_url(world, "/check-ins"), params={"page": page, "page_size": 1}, headers=h)).json()["items"]]
+    assert len(set(ids)) == 2
+
+    r = await client.get(_url(world, "/check-ins/export.csv"), headers=h)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv") and r.headers["cache-control"] == "no-store"
+    lines = r.text.lstrip("﻿").splitlines()
+    assert lines[0].startswith("name,email,ticket_id") and len(lines) == 3
+    one = (await client.get(_url(world, "/check-ins/export.csv"), params={"q": "Ananya"}, headers=h)).text.lstrip("﻿").splitlines()
+    assert len(one) == 2 and one[1].startswith("Ananya Iyer")
+    assert (await client.get(_url(world, "/check-ins/export.csv"), params={"q": "100%"}, headers=h)).text.lstrip("﻿").splitlines()[1:] == []

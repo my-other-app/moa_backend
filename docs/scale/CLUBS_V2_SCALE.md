@@ -19,7 +19,7 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 | B11 | card jobs: limit/offset/source/failed in SQL; new summary aggregate | GET /events/{id}/idcards/jobs; new GET /events/{id}/idcards/jobs/summary | jobs: `limit` (≤200, default 50), `offset`, `source`, `failed`; summary → {jobs, cards, failed, overrode, by_source{src:{jobs,cards}}} | `scale_print_jobs_ix`: ix_print_jobs_event_created CONCURRENTLY | tests/test_idcards.py | done |
 | B12 | print queue: offset + total + per-status counts (one GROUP BY) | GET /events/{id}/idcards/print-requests | `offset`; new fields `total`, `limit`, `offset`, `counts` {open,done,failed,all}. FE must send `status` instead of `all` | — (ix_card_print_requests_event_status exists) | tests/test_print_stations.py | done |
 | B13 | messages: optional `kind` filter; (event_id, created_at) index. NB the server ALREADY left TEST rows out: the FE's client filter is redundant, not a bug | GET /events/{id}/messages | `kind` = BROADCAST · TEMPLATE | `scale_messages_ix`: ix_messages_event_created WHERE kind <> 'TEST', CONCURRENTLY | tests/test_emails.py | done |
-| B14 | check-ins export streamed | | | — | | open |
+| B14 | check-ins CSV export streamed from a cursor (same filters as the log; EXPORT_DATA for admins; door staff refused by the /export path rule). Also: search escapes % and _ | new GET /events/{id}/check-ins/export.csv | `q`, `door_id`, `via`, `by`, `order` (as the log) | — (ix_check_ins_event_checked_in_at exists) | tests/test_checkins.py | done |
 | B15 | pg_trgm search indexes | | | | | open |
 | B16 | guest counts endpoint | | | — | | open |
 | B17 | contacts groups paged | | | | | open |

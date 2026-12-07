@@ -34,6 +34,7 @@ from app.api.checkins.schemas import (
 )
 from app.api.deliveries import service as deliveries
 from app.api.kiosk.schemas import DoorPrintBody, PrintRequestOut
+from app.core.auth.permissions import EXPORT_DATA, ensure_admin_can
 from app.core.auth.dependencies import ClubAuth
 from app.core.rate_limit import limiter
 from app.db.core import SessionDep
@@ -265,3 +266,20 @@ async def check_in_log(
 ) -> CheckInLog:
     event = await deliveries.event_for_club(session, user, event_id)
     return CheckInLog(**await service.log(session, event, q=q, door_id=door_id, via=via, by=by, order=order, page=page, page_size=page_size))
+
+
+@router.get("/check-ins/export.csv", summary="Every admission for the filters, as a CSV streamed from the server")
+async def check_in_export(
+    session: SessionDep, user: ClubAuth, event_id: int,
+    q: Optional[str] = Query(None, max_length=100), door_id: Optional[UUID] = Query(None), via: Optional[str] = Query(None, pattern="^(gate|kiosk|walkup|offline_sync|desk|phone|app)$"),
+    by: Optional[int] = Query(None), order: str = Query("newest", pattern="^(newest|oldest)$"),
+):
+    from app.core.utils import csv_export
+
+    ensure_admin_can(user, EXPORT_DATA)
+    event = await deliveries.event_for_club(session, user, event_id)
+    path = await csv_export.write_csv(
+        service.log_export_rows(session, event, q=q, door_id=door_id, via=via, by=by, order=order),
+        headers=service.LOG_EXPORT_HEADERS, prefix="checkins-",
+    )
+    return csv_export.csv_response(path, f"check-ins-{event.id}.csv", cache_control="no-store")

@@ -691,19 +691,19 @@ async def update_volunteer(session, event: Events, volunteer_id: int, body) -> V
 # --- the log ----------------------------------------------------------------------
 
 
-async def log(session, event: Events, *, q: Optional[str] = None, door_id=None, via: Optional[str] = None, by: Optional[int] = None, order: str = "newest", page: int = 1, page_size: int = 50) -> dict:
-    """Every admission, with filters; the facets always describe the whole
-    event so the chips never vanish while a filter is on."""
+def _log_query(event_id: int, *, q: Optional[str] = None, door_id=None, via: Optional[str] = None, by: Optional[int] = None):
+    """The check-in log's rows for the filters, with registration, door and staff."""
     base = (
         select(CheckIns, EventRegistrationsLink, Doors, Users)
         .select_from(CheckIns)
         .join(EventRegistrationsLink, EventRegistrationsLink.id == CheckIns.registration_id)
         .outerjoin(Doors, Doors.id == CheckIns.door_id)
         .outerjoin(Users, Users.id == CheckIns.checked_in_by)
-        .where(CheckIns.event_id == event.id)
+        .where(CheckIns.event_id == event_id)
     )
-    if q:
-        pat = f"%{q.strip()}%"
+    if q and q.strip():
+        t = q.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pat = f"%{t}%"
         base = base.where(or_(EventRegistrationsLink.full_name.ilike(pat), EventRegistrationsLink.email.ilike(pat), EventRegistrationsLink.ticket_id.ilike(pat)))
     if door_id is not None:
         base = base.where(CheckIns.door_id == door_id)
@@ -711,6 +711,31 @@ async def log(session, event: Events, *, q: Optional[str] = None, door_id=None, 
         base = base.where(CheckIns.via == CheckInVia(via))
     if by is not None:
         base = base.where(CheckIns.checked_in_by == by)
+    return base
+
+
+LOG_EXPORT_HEADERS = ["name", "email", "ticket_id", "role", "door", "via", "checked_in_at", "recorded_at", "by"]
+
+
+async def log_export_rows(session, event: Events, *, q: Optional[str] = None, door_id=None, via: Optional[str] = None, by: Optional[int] = None, order: str = "newest"):
+    """Every admission for the filters, off a server-side cursor a batch at a time (the CSV export)."""
+    direction = CheckIns.checked_in_at.asc() if order == "oldest" else CheckIns.checked_in_at.desc()
+    stmt = _log_query(event.id, q=q, door_id=door_id, via=via, by=by).order_by(direction, CheckIns.id).execution_options(yield_per=2000)
+    result = await session.stream(stmt)
+    async for batch in result.partitions(2000):
+        for ci, reg, door, user in batch:
+            role = getattr(reg.role, "value", reg.role) or "attendee"
+            yield [
+                reg.full_name or "", reg.email or "", reg.ticket_id, str(role), door.name if door else (ci.door_label or "No door"),
+                ci.via.value, ci.checked_in_at, ci.created_at,
+                (user.full_name or user.email) if user else ("Kiosk" if ci.via is CheckInVia.kiosk else ""),
+            ]
+
+
+async def log(session, event: Events, *, q: Optional[str] = None, door_id=None, via: Optional[str] = None, by: Optional[int] = None, order: str = "newest", page: int = 1, page_size: int = 50) -> dict:
+    """Every admission, with filters; the facets always describe the whole
+    event so the chips never vanish while a filter is on."""
+    base = _log_query(event.id, q=q, door_id=door_id, via=via, by=by)
     total = await session.scalar(select(func.count()).select_from(base.subquery())) or 0
     page = max(1, page)
     page_size = max(1, min(page_size, 200))
