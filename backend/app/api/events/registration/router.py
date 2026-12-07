@@ -251,6 +251,11 @@ async def _already_registered(session, background_tasks, event: Events, existing
     return ErrorResponse(service.ALREADY_REGISTERED, error_code="ALREADY_REGISTERED").get_response(409)
 
 
+@router.get("/{event_id}/counts", summary="The guest list's chips in one answer: everyone, checked in, paid, by role, missing answers, not reached")
+async def guest_counts(user: ClubAuth, event_id: int, session: SessionDep = SessionDep) -> dict:
+    return await service.guest_counts(session, user_id=user.id, event_id=event_id, as_admin=is_admin_user(user))
+
+
 @router.get("/{event_id}/list", summary="Get event registration details")
 async def list_event_registration(
     request: Request,

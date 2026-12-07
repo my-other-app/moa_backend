@@ -441,3 +441,22 @@ async def test_the_missing_filter_reads_stored_keys_kept_fresh(client, session, 
     ids, total = await missing()
     assert ids == set() and total == 0
     assert (await missing(missing="tshirt"))[1] == 0
+
+
+async def test_the_guest_list_counts_come_in_one_answer(client, session, world):
+    """GET /counts: the chips the guests page showed with four limit=1 list
+    calls, from aggregates; a revoked ticket isn't missing anything."""
+    from sqlalchemy import update
+
+    from app.api.events.models import EventRegistrationsLink as Reg
+
+    await session.execute(update(Reg).where(Reg.id == world["full"].id).values(is_attended=True))
+    await session.commit()
+    r = await client.get(f"{API}/events/registration/{world['event'].id}/counts", headers=world["h"])
+    assert r.status_code == 200, r.text
+    c = r.json()
+    listed = (await client.get(f"{API}/events/registration/{world['event'].id}/list", headers=world["h"])).json()["total"]
+    assert c["total"] == listed and c["attended"] == 1 and c["not_attended"] == listed - 1
+    assert c["missing_answers"] == 2 and c["not_delivered"] == listed
+    assert sum(c["roles"].values()) == listed
+    assert (await client.get(f"{API}/events/registration/{world['event'].id}/counts")).status_code == 401

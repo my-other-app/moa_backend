@@ -1275,6 +1275,46 @@ async def bulk_import_event_registrations(
         )
 
 
+GUEST_COUNTS_SECONDS = 10.0
+
+
+async def guest_counts(session: AsyncSession, user_id: int, event_id: int, as_admin: bool = False) -> dict:
+    """The guest list's chips in one answer: everyone, checked in or not,
+    paid or not, by role, missing answers and not reached. One count()
+    FILTER pass plus one count each for missing answers and not reached,
+    kept a few seconds per event (app/api/hot_reads) for every open tab."""
+    from app.api import hot_reads
+    from app.api.deliveries.models import Deliveries, DeliveryKind, DeliveryOutcome, DeliveryStatus
+    from app.api.missing_answers import service as missing_answers
+
+    event = await session.scalar(select(Events).where(Events.id == event_id).options(joinedload(Events.club)))
+    if event is None:
+        raise CustomHTTPException(404, message="Event not found")
+    ensure_event_access(event, user_id, as_admin)
+
+    async def build() -> dict:
+        R = EventRegistrationsLink
+        live = [R.event_id == event_id, R.is_deleted == False]  # noqa: E712
+        total, came, paid = (await session.execute(
+            select(func.count(), func.count().filter(R.is_attended == True), func.count().filter(R.is_paid == True)).where(*live)  # noqa: E712
+        )).one()
+        roles = {getattr(r, "value", r): int(n) for r, n in (await session.execute(select(R.role, func.count()).where(*live).group_by(R.role))).all()}
+        reached = select(Deliveries.registration_id).where(
+            Deliveries.event_id == event_id, Deliveries.kind == DeliveryKind.ticket, Deliveries.status == DeliveryStatus.sent,
+            (Deliveries.outcome.is_(None)) | (Deliveries.outcome.in_((DeliveryOutcome.delivered, DeliveryOutcome.read))),
+        )
+        not_reached = await session.scalar(select(func.count()).select_from(R).where(*live, R.id.not_in(reached)))
+        cond = await missing_answers.missing_condition(session, event, "1")
+        missing = await session.scalar(select(func.count()).select_from(R).where(*live, cond))
+        return {
+            "total": int(total), "attended": int(came), "not_attended": int(total) - int(came),
+            "paid": int(paid), "unpaid": int(total) - int(paid), "roles": roles,
+            "missing_answers": int(missing or 0), "not_delivered": int(not_reached or 0),
+        }
+
+    return await hot_reads.kept(("guest-counts", event_id), GUEST_COUNTS_SECONDS, build)
+
+
 async def get_event_analytics(
     session: AsyncSession,
     user_id: int,
