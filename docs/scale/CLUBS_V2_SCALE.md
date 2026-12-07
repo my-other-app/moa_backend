@@ -24,10 +24,10 @@ Rules: response shapes stay backward compatible; new params are additive; tests 
 | B16 | guest-list counts in one endpoint: count FILTER pass + role GROUP BY + missing + not-reached counts, cached 10 s per event. The list's own exact COUNT is unchanged (clients read `total`) | new GET /events/registration/{id}/counts | → {total, attended, not_attended, paid, unpaid, roles{role:n}, missing_answers, not_delivered}. FE: replace the 4 limit=1 list calls | — | tests/test_missing_answers.py | done |
 | B17 | past guests: groups kept 60 s per club (hot_reads), `with_groups=false` skips them on later pages, new paged groups endpoint; (club_id, event_id) index + trigram name/email for the search. Meilisearch: open | GET /clubs/contacts; new GET /clubs/contacts/groups | contacts: `with_groups` (default true); groups: `limit` (≤200), `offset` | `scale_contacts_ix`: 1 btree + 2 GIN, CONCURRENTLY | tests/test_club_tools_misc.py | done |
 | B18 | mailbox `waiting` filter in SQL + `waiting_threads`/`archive_threads` in the counts; bell `offset` + `has_more`. Events search: ix_events_name_trgm ALREADY exists (no change) | GET /clubs/mailbox/threads, /clubs/mailbox/summary, /clubs/alerts | threads: `waiting`; counts/summary: `waiting_threads`, `archive_threads`; alerts: `offset`, fields `offset`, `has_more` | — | tests/test_club_mailbox.py | done |
-| B19 | volunteers/expenses paged (low) | | | — | | open |
+| B19 | volunteers / expenses paging | GET /events/volunteer/list/{id}, /clubs/finance/expenses | — | — | — | open (low priority: small bounded lists, per the spec) |
 
 | A1 | app: the signed-in user's certificates, paged, server search + sort | new GET /me/certificates | | | | open |
-| A2 | app: org search with a pg_trgm index (/orgs/list unchanged) | GET /orgs/search | | | | open |
+| A2 | org search: ALREADY on origin/master — GET /orgs/search (public, rate-limited) over a normalised search_text with GIN trigram ix_organizations_search_trgm, substring words + typo fallback; returns a bare list of {id,name,type,address,…} (the app's _listFrom reads a bare list). /orgs/list untouched. Nothing to build | GET /orgs/search | `q`, `type`, `limit` | none (index exists) | tests/test_org_search.py (28 pass) | done (pre-existing) |
 | A3 | app: keyset paging on the events feed | GET /events/list | `after` param, `next_cursor` field; offset kept | | | open |
 | A4 | app: /events/list guest-merge write on every page read — check; move to once per session/login | GET /events/list | | | | open |
 
