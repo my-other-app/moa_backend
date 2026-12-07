@@ -1406,6 +1406,79 @@ def _sends(event_id: int):
     return union_all(documents, messages).subquery("sends")
 
 
+LOG_CURSOR = "delivery-log"
+
+
+def _log_query(event_id: int, *, kind=None, channel=None, problem: bool = False, search: Optional[str] = None):
+    """The log's rows for the filters, joined to their registration: (sends, query)."""
+    s = _sends(event_id)
+    problems = [o.value for o in PROBLEM_OUTCOMES]
+    base = select(s, EventRegistrationsLink).join(EventRegistrationsLink, EventRegistrationsLink.id == s.c.registration_id)
+    if kind is not None:
+        base = base.where(s.c.kind == kind)
+    if channel is not None:
+        base = base.where(s.c.channel == channel.value)
+    if problem:
+        base = base.where((s.c.status == DeliveryStatus.failed.value) | (s.c.outcome.in_(problems)))
+    if search:
+        t = search.strip().replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_")
+        pat = f"%{t}%"
+        base = base.where(
+            EventRegistrationsLink.full_name.ilike(pat)
+            | EventRegistrationsLink.email.ilike(pat)
+            | EventRegistrationsLink.ticket_id.ilike(pat)
+        )
+    return s, base
+
+
+def _log_order(s, asc: bool):
+    """Sent first (newest or oldest), the unsent last; created_at, then id, break ties."""
+    if asc:
+        return (s.c.sent_at.asc().nulls_last(), s.c.created_at.asc(), s.c.id.asc())
+    return (s.c.sent_at.desc().nulls_last(), s.c.created_at.desc(), s.c.id.desc())
+
+
+def _log_cursor(row, asc: bool) -> str:
+    from app.api.discover import cursor as cursors
+
+    return cursors.encode(f"{LOG_CURSOR}-{'asc' if asc else 'desc'}", [row.sent_at, row.created_at, row.id])
+
+
+def _log_cursor_decode(after: Optional[str], asc: bool):
+    from app.api.discover import cursor as cursors
+
+    if not after:
+        return None
+    # sent_at may be null (not sent yet): decoded by hand around it.
+    import base64 as _b64
+    import json as _json
+    import uuid as _uuid
+    from datetime import datetime as _dt
+
+    kind = f"{LOG_CURSOR}-{'asc' if asc else 'desc'}"
+    try:
+        raw = _json.loads(_b64.urlsafe_b64decode(after + "=" * (-len(after) % 4)))
+        if raw[0] != kind or len(raw) != 4:
+            raise ValueError
+        sent = None if raw[1] is None else _dt.fromisoformat(raw[1]["t"])
+        return [sent, _dt.fromisoformat(raw[2]["t"]), _uuid.UUID(raw[3]["u"])]
+    except Exception:
+        return cursors.decode("x", kind, ["int"])  # raises the list's 422
+
+
+def _log_after(s, asc: bool, start):
+    """Rows past the cursor in `_log_order`: the unsent (null sent_at) sort last."""
+    from sqlalchemy import and_, or_
+
+    sent, created, rid = start
+    tail = (or_(s.c.created_at > created, and_(s.c.created_at == created, s.c.id > rid)) if asc
+            else or_(s.c.created_at < created, and_(s.c.created_at == created, s.c.id < rid)))
+    if sent is None:
+        return and_(s.c.sent_at.is_(None), tail)
+    past = s.c.sent_at > sent if asc else s.c.sent_at < sent
+    return or_(past, and_(s.c.sent_at == sent, tail), s.c.sent_at.is_(None))
+
+
 async def log(
     session,
     event: Events,
@@ -1417,6 +1490,7 @@ async def log(
     page: int = 1,
     page_size: int = 50,
     order: Optional[str] = None,
+    after: Optional[str] = None,
 ) -> dict:
     """Every send to every guest, newest first (`order=asc`: oldest first): tickets, certificates and
     messages together. The tally is always the whole event's, so narrowing
@@ -1429,35 +1503,21 @@ async def log(
     than a page is its own total."""
     from app.api import hot_reads
 
-    s = _sends(event.id)
-    problems = [o.value for o in PROBLEM_OUTCOMES]
-    base = select(s, EventRegistrationsLink).join(EventRegistrationsLink, EventRegistrationsLink.id == s.c.registration_id)
-    if kind is not None:
-        base = base.where(s.c.kind == kind)
-    if channel is not None:
-        base = base.where(s.c.channel == channel.value)
-    if problem:
-        base = base.where((s.c.status == DeliveryStatus.failed.value) | (s.c.outcome.in_(problems)))
-    if search:
-        pat = f"%{search}%"
-        base = base.where(
-            EventRegistrationsLink.full_name.ilike(pat)
-            | EventRegistrationsLink.email.ilike(pat)
-            | EventRegistrationsLink.ticket_id.ilike(pat)
-        )
+    s, base = _log_query(event.id, kind=kind, channel=channel, problem=problem, search=search)
     page = max(1, page)
     page_size = max(1, min(page_size, 200))
-    rows = (
-        await session.execute(
-            base.order_by(
-                *((s.c.sent_at.asc().nulls_last(), s.c.created_at.asc()) if order == "asc"
-                  else (s.c.sent_at.desc().nulls_last(), s.c.created_at.desc()))
-            )
-            .limit(page_size)
-            .offset((page - 1) * page_size)
-        )
-    ).all()
-    if page == 1 and len(rows) < page_size:
+    asc = order == "asc"
+    start = _log_cursor_decode(after, asc)
+    q = base.order_by(*_log_order(s, asc)).limit(page_size + 1)
+    if start is not None:
+        q = q.where(_log_after(s, asc, start))
+    else:
+        q = q.offset((page - 1) * page_size)
+    rows = (await session.execute(q)).all()
+    more = len(rows) > page_size
+    rows = rows[:page_size]
+    next_after = _log_cursor(rows[-1], asc) if more and rows else None
+    if page == 1 and start is None and not more:
         total = len(rows)
     else:
         async def count() -> int:
@@ -1491,9 +1551,28 @@ async def log(
             "fallback_reason": row.fallback_reason,
         })
 
-    return {"items": items, "total": total, "page": page, "page_size": page_size, "tally": await hot_reads.kept(
+    return {"items": items, "total": total, "page": page, "page_size": page_size, "next_after": next_after, "tally": await hot_reads.kept(
         ("deliveries-tally", event.id, kind), hot_reads.DELIVERIES_SECONDS, lambda: _tally(session, event.id, kind),
     )}
+
+
+LOG_EXPORT_HEADERS = ["name", "ticket_id", "address", "kind", "what", "channel", "status", "outcome", "reason", "attempts", "sent_at", "outcome_at", "via"]
+
+
+async def log_export_rows(session, event: Events, *, kind=None, channel=None, problem: bool = False, search: Optional[str] = None):
+    """Every row of the log for the filters, newest first, off a server-side
+    cursor a batch at a time (the CSV export)."""
+    s, base = _log_query(event.id, kind=kind, channel=channel, problem=problem, search=search)
+    q = base.order_by(*_log_order(s, False)).execution_options(yield_per=2000)
+    result = await session.stream(q)
+    async for batch in result.partitions(2000):
+        for row in batch:
+            reg = row.EventRegistrationsLink
+            yield [
+                reg.full_name or "", reg.ticket_id, reg.email if row.channel == DeliveryChannel.email.value else reg.phone,
+                row.kind, row.what, row.channel, row.status, row.outcome, row.reason or row.error, row.attempts or 0,
+                row.sent_at, row.outcome_at, row.via,
+            ]
 
 
 async def _tally(session, event_id: int, kind: Optional[str]) -> dict:

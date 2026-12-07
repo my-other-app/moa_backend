@@ -133,6 +133,8 @@ class MessageDeliveries(AbstractSQLModel, TimestampsMixin):
         sa.Index("ix_message_deliveries_provider_id", "provider_id", postgresql_where=sa.text("provider_id IS NOT NULL")),
         # A message's workers claim from what is left of it, not from all of it.
         sa.Index("ix_message_deliveries_unfinished", "message_id", postgresql_where=sa.text("status IN ('pending', 'sending')")),
+        # The event's delivery log, in its order, a page at a time (keyset).
+        sa.Index("ix_message_deliveries_log", "message_id", sa.text("sent_at DESC NULLS LAST"), sa.text("created_at DESC"), sa.text("id DESC")),
     )
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()"), default=uuid.uuid4)

@@ -121,14 +121,35 @@ async def deliveries_log(
     page: int = Query(1, ge=1),
     page_size: int = Query(50, ge=1, le=200),
     order: Optional[str] = Query(None, pattern="^(asc|desc)$", description="unset: newest first"),
+    after: Optional[str] = Query(None, max_length=300, description="From `next_after`: the page after that row (page is then ignored)"),
 ) -> DeliveryLog:
     event = await service.event_for_club(session, user, event_id)
     return DeliveryLog(
         **await service.log(
             session, event, kind=kind, channel=channel, problem=problem, search=search, page=page, page_size=page_size,
-            order=order,
+            order=order, after=after,
         )
     )
+
+
+@router.get("/deliveries/export.csv", summary="The delivery log for the filters, every row, as a CSV streamed from the server")
+async def deliveries_export(
+    session: SessionDep,
+    user: ClubAuth,
+    event_id: int,
+    kind: Optional[str] = Query(None, pattern="^(ticket|certificate|reminder|message)$"),
+    channel: Optional[DeliveryChannel] = Query(None),
+    problem: bool = Query(False),
+    search: Optional[str] = Query(None, max_length=100),
+):
+    from app.core.utils import csv_export
+
+    event = await service.event_for_club(session, user, event_id)
+    path = await csv_export.write_csv(
+        service.log_export_rows(session, event, kind=kind, channel=channel, problem=problem, search=search),
+        headers=service.LOG_EXPORT_HEADERS, prefix="deliveries-",
+    )
+    return csv_export.csv_response(path, f"deliveries-{event.id}.csv")
 
 
 async def _channels_state(session, event) -> DeliveryChannelsState:

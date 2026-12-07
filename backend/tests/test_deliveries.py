@@ -283,3 +283,34 @@ async def test_sends_are_claimed_oldest_queued_first(client, session, world, out
     [second] = await service._claim(db, [Deliveries.event_id == world["event"].id], 1)
     assert first.id in {d.id for d in await _rows_of(session, world["b"].id)}
     assert second.id in {d.id for d in await _rows_of(session, world["a"].id)}
+
+
+async def test_the_log_pages_by_cursor_and_exports_every_row(client, world, outbox, background):
+    """`next_after` walks the whole log once, unsent rows last, in the same
+    order as one big page; the CSV export streams every row for the filters."""
+    await _send(client, world)
+    url = f"/api/v1/events/{world['event'].id}/deliveries"
+    whole = (await client.get(url, params={"page_size": 200}, headers=world["club"])).json()
+    assert whole["total"] == 3 and whole["next_after"] is None
+    seen, after = [], None
+    while True:
+        params = {"page_size": 1} | ({"after": after} if after else {})
+        page = (await client.get(url, params=params, headers=world["club"])).json()
+        assert len(page["items"]) <= 1
+        seen += [i["id"] for i in page["items"]]
+        after = page["next_after"]
+        if not after:
+            break
+    assert seen == [i["id"] for i in whole["items"]] and len(set(seen)) == 3
+    assert whole["items"][-1]["sent_at"] is None  # the skipped ones, never sent, come last
+    # The other order's cursor is refused.
+    first = (await client.get(url, params={"page_size": 1}, headers=world["club"])).json()
+    assert (await client.get(url, params={"order": "asc", "after": first["next_after"]}, headers=world["club"])).status_code == 422
+
+    csv = await client.get(f"{url}/export.csv", headers=world["club"])
+    assert csv.status_code == 200 and csv.headers["content-type"].startswith("text/csv")
+    lines = csv.text.lstrip("﻿").splitlines()
+    assert lines[0].startswith("name,ticket_id,address") and len(lines) == 4
+    only = (await client.get(f"{url}/export.csv", params={"search": "Ananya"}, headers=world["club"])).text.lstrip("﻿").splitlines()
+    assert len(only) == 2 and all("Ananya" in line for line in only[1:])
+    assert (await client.get(f"{url}/export.csv", headers=world["other"])).status_code in (403, 404)

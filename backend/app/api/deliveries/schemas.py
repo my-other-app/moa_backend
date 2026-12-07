@@ -132,3 +132,5 @@ class DeliveryLog(BaseModel):
     page: int
     page_size: int
     tally: DeliveryTally
+    #: The cursor for the next page: send it back as `after` (no deep OFFSET).
+    next_after: Optional[str] = None

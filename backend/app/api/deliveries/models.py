@@ -83,6 +83,8 @@ class Deliveries(AbstractSQLModel, TimestampsMixin):
         sa.Index("ix_deliveries_provider_id", "provider_id", postgresql_where=sa.text("provider_id IS NOT NULL")),
         # The resumer's minute look at what is waiting or stuck.
         sa.Index("ix_deliveries_unfinished", "event_id", "kind", postgresql_where=sa.text("status IN ('pending', 'sending')")),
+        # The event's delivery log, in its order, a page at a time (keyset).
+        sa.Index("ix_deliveries_event_log", "event_id", sa.text("sent_at DESC NULLS LAST"), sa.text("created_at DESC"), sa.text("id DESC")),
     )
 
     id = Column(
