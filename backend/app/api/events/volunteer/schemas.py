@@ -16,6 +16,8 @@ class VolunteerCreateRemove(CustomBaseModel):
 class ListVolunteersResponse(CustomBaseModel):
     email: str
     is_approved: bool
+    # When they confirmed they will be at the door (club O5); null: not yet.
+    confirmed_at: datetime | None = None
     user_id: int | None = None
     profile_pic: str | None = None
     full_name: str | None = None

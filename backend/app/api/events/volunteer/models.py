@@ -25,6 +25,10 @@ class Volunteer(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     can_check_in = Column(Boolean, nullable=False, default=True)
     can_walkup = Column(Boolean, nullable=False, default=False)
     can_merch = Column(Boolean, nullable=False, default=False)
+    # When the volunteer said they will be at the door for this event (club
+    # O5 "X of Y door volunteers confirmed"); null: not yet. Event-scoped rows
+    # only: a club-wide volunteer has no single event to confirm.
+    confirmed_at = Column(sa.DateTime(timezone=True), nullable=True)
     door_id = Column(UUID(as_uuid=True), ForeignKey("doors.id", ondelete="SET NULL"), nullable=True)
 
     event = relationship("Events")

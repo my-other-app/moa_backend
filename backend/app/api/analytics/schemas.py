@@ -142,6 +142,12 @@ class EventSummary(BaseModel):
     merch: list[MerchFigures]
     tickets: TicketFigures
     app: AppUse = AppUse()
+    #: Club O5: the event's door volunteers and how many confirmed; null when
+    #: it has none.
+    volunteers: Optional[dict] = None
+    #: Club O5: the next reminder email waiting to go ({scheduled_at}); null
+    #: when none is scheduled.
+    reminder: Optional[dict] = None
     #: Registration requests waiting for the club (docs/APPROVALS.md).
     requests_pending: int = 0
     #: Every request's figure for the funnel; null for an event that never

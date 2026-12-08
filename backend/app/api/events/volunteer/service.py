@@ -222,6 +222,7 @@ async def list_volunteers(
         {
             "email": volunteer.email,
             "is_approved": volunteer.is_approved,
+            "confirmed_at": volunteer.confirmed_at,
             "user_id": volunteer.user_id,
             "full_name": profile.full_name if profile else None,
             "profile_pic": _photo_link(profile.profile_pic) if profile else None,
@@ -435,3 +436,44 @@ async def get_volunteer_events(session: AsyncSession, user_id: int):
         .order_by(Events.event_datetime.desc(), Events.id.desc())
     )
     return list(await session.scalars(query))
+
+
+# ─── Door volunteers confirming (club O5) ───────────────────────────────────
+
+
+async def set_confirmed(session, event_id: int, user_id: int, confirmed: bool) -> int:
+    """The signed-in person confirms (or withdraws) being at the door for this
+    event: their own event-scoped volunteer rows only. Returns rows changed;
+    0 means they are not a volunteer on it (the caller answers 404)."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy import update as sa_update
+
+    from app.api.events.volunteer.models import Volunteer
+
+    result = await session.execute(
+        sa_update(Volunteer)
+        .where(
+            Volunteer.event_id == event_id, Volunteer.user_id == user_id,
+            Volunteer.is_deleted == False, Volunteer.is_approved == True,  # noqa: E712
+        )
+        .values(confirmed_at=datetime.now(timezone.utc) if confirmed else None)
+        .execution_options(synchronize_session=False)
+    )
+    return int(result.rowcount or 0)
+
+
+async def door_volunteer_counts(session, event_id: int) -> dict | None:
+    """{needed, confirmed}: the event's own door volunteers (may check people
+    in) and how many confirmed. None when it has none. One aggregate."""
+    from sqlalchemy import func, select
+
+    from app.api.events.volunteer.models import Volunteer
+
+    needed, confirmed = (await session.execute(
+        select(func.count(), func.count(Volunteer.confirmed_at)).where(
+            Volunteer.event_id == event_id, Volunteer.is_deleted == False,  # noqa: E712
+            Volunteer.is_approved == True, Volunteer.can_check_in == True,  # noqa: E712
+        )
+    )).one()
+    return {"needed": int(needed), "confirmed": int(confirmed)} if needed else None

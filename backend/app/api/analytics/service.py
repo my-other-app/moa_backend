@@ -348,7 +348,25 @@ async def _with_app(session, event_id: int) -> int:
     return await session.scalar(select(func.count()).select_from(_regs(event_id).where(on_app(EventRegistrationsLink.user_id)).subquery())) or 0
 
 
+async def _next_reminder(session, event: Events, now: datetime) -> Optional[dict]:
+    """The next timed email waiting to go to guests before the event starts
+    (club O5 "Reminder email scheduled"): an enabled template of this event
+    whose due time is still ahead and not later than the start, that has not
+    been sent. None when there is none. One indexed query."""
+    from app.api.emails.models import EmailTemplates, Messages
+
+    sent = select(Messages.id).where(Messages.template_id == EmailTemplates.id).correlate(EmailTemplates).exists()
+    due = await session.scalar(
+        select(func.min(EmailTemplates.due_at)).where(
+            EmailTemplates.event_id == event.id, EmailTemplates.enabled == True,  # noqa: E712
+            EmailTemplates.due_at > now, EmailTemplates.due_at <= event.event_datetime, ~sent,
+        )
+    )
+    return {"scheduled_at": _iso(due)} if due is not None else None
+
+
 async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
+    from app.api.events.volunteer import service as volunteer_service
     from app.api.ticketing import places as ticket_places
 
     now = _now(now)
@@ -382,6 +400,10 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
         "retention": {"mode": (event.retention_mode or RetentionMode.keep).value, "state": job.state.value if job else None, "run_at": _iso(job.run_at) if job else None},
         "analytics": frozen if frozen is not None else await figures(session, event, now),
         "from_report": frozen is not None,
+        # Club O5 to-dos: door volunteers confirmed (null: none on the event),
+        # and the next reminder email waiting to go (null: none scheduled).
+        "volunteers": await volunteer_service.door_volunteer_counts(session, event.id),
+        "reminder": await _next_reminder(session, event, now),
         "generated_at": _iso(now),
     }
 

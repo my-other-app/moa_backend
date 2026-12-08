@@ -1,5 +1,5 @@
 from typing import List
-from fastapi import APIRouter, BackgroundTasks
+from fastapi import APIRouter, BackgroundTasks, Request
 
 from app.api.events.volunteer.schemas import (
     CheckinRequest,
@@ -11,6 +11,7 @@ from app.core.auth.dependencies import ClubAuth, DependsAuth
 from app.db.core import SessionDep
 from app.api.events.volunteer import service
 from app.response import CustomHTTPException
+from app.core.rate_limit import account_or_address, limiter
 
 router = APIRouter(prefix="/volunteer")
 
@@ -104,3 +105,30 @@ async def my_events(
     session: SessionDep, user: DependsAuth
 ) -> List[MyEventEventDetails]:
     return await service.get_volunteer_events(session, user.id)
+
+
+def _forget_overview(event_id: int) -> None:
+    """The overview's shared 5 s copy (app/api/hot_reads): the count moves now."""
+    from app.api import hot_reads
+
+    hot_reads.forget(("console", event_id))
+
+
+@router.post("/confirm/{event_id}", summary="A volunteer confirms they will be at the door for this event")
+@limiter.limit("20/minute", key_func=account_or_address)
+async def confirm_volunteering(request: Request, session: SessionDep, event_id: int, user: DependsAuth) -> dict:
+    if not await service.set_confirmed(session, event_id, user.id, True):
+        raise CustomHTTPException(404, message="You are not a volunteer on this event", error_code="NOT_A_VOLUNTEER")
+    await session.commit()
+    _forget_overview(event_id)
+    return {"confirmed": True}
+
+
+@router.delete("/confirm/{event_id}", summary="A volunteer withdraws their confirmation")
+@limiter.limit("20/minute", key_func=account_or_address)
+async def unconfirm_volunteering(request: Request, session: SessionDep, event_id: int, user: DependsAuth) -> dict:
+    if not await service.set_confirmed(session, event_id, user.id, False):
+        raise CustomHTTPException(404, message="You are not a volunteer on this event", error_code="NOT_A_VOLUNTEER")
+    await session.commit()
+    _forget_overview(event_id)
+    return {"confirmed": False}
