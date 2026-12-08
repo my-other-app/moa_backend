@@ -269,10 +269,22 @@ async def test_the_old_history_is_the_one_python_grouped(client, session, pushes
         assert [{**i, "created_at": datetime.fromisoformat(i["created_at"])} for i in got["items"]] == want["items"], (limit, offset)
 
 
-async def test_the_admins_every_announcement_looks_back_90_days_in_one_statement(client, session, pushes, make_admin, mint_token):
+async def test_the_admins_every_announcement_looks_back_90_days_in_one_statement(client, session, pushes, make_admin, mint_token, monkeypatch):
+    from types import SimpleNamespace
+
     from sqlalchemy import func
 
     from app.api.audit import notifications as audit
+    from app.api.subscriptions import gates
+
+    # Batch 4 E: each club's plan once (here: no announcements cap, so no count of the month).
+    plans_read: list[int] = []
+
+    async def entitlements(_session, club_id):
+        plans_read.append(club_id)
+        return SimpleNamespace(limit=lambda key: None)
+
+    monkeypatch.setattr(gates, "entitlements", entitlements)
 
     async def old_total(days):
         # As it was counted: the groups of a second statement.
@@ -286,7 +298,9 @@ async def test_the_admins_every_announcement_looks_back_90_days_in_one_statement
     h = auth_header(await mint_token(admin))
     with statements(session) as seen:
         items, total = await audit.list_sent_announcements(session, limit=3, offset=0)
-    assert len(seen) == 3  # the page with its total, then the page's events and clubs by id
+    # The page with its total, the page's events and clubs by id, and the clubs' open reports (batch 4 E).
+    assert len(seen) == 4
+    assert sorted(plans_read) == sorted({i["club_id"] for i in items} - {None})
     assert total == await old_total(90) and len(items) == 3
     _, everything = await audit.list_sent_announcements(session, limit=3, offset=0, days=365)
     assert everything == await old_total(365) == total + 1  # the one from 120 days ago

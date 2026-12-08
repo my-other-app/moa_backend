@@ -80,6 +80,9 @@ class ContentReports(AbstractSQLModel, TimestampsMixin):
         sa.Index("ix_content_reports_reason_queue", "reason", "status", sa.text("created_at DESC")),
         sa.Index("ix_content_reports_author", "target_author_id", "created_at",
                  postgresql_where=sa.text("target_author_id IS NOT NULL")),
+        # A club's open reports (the admin's announcements list, batch 4 E).
+        sa.Index("ix_content_reports_club_open", "club_id",
+                 postgresql_where=sa.text("status = 'open' AND club_id IS NOT NULL")),
     )
 
 

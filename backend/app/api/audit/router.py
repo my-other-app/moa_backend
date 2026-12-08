@@ -165,9 +165,18 @@ class AdminNotificationResponse(CustomBaseModel):
     description: str | None = Field(None)
     event_id: int | None = Field(None)
     event_name: str | None = Field(None)
+    #: Batch 4 E (CA1, D32).
+    club_id: int | None = Field(None)
     club_name: str | None = Field(None)
     sent_count: int = Field(0)
     read_count: int = Field(0)
+    opened_pct: float | None = Field(None)
+    #: Sent to BIG_SEND (1,000) phones or more.
+    big: bool = Field(False)
+    #: Open reports on the club or what it posted, now.
+    reported: int = Field(0)
+    #: The club has used its plan's announcements this month.
+    at_limit: bool = Field(False)
     created_at: datetime | None = Field(None)
 
 
@@ -179,6 +188,7 @@ async def list_all_notifications(
     user: AdminAuth,
     club_id: Optional[int] = Query(None),
     days: int = Query(90, ge=1, le=3650, description="How far back to look, in days"),
+    big: Optional[bool] = Query(None, description="Only sends to 1,000 phones or more (true), or fewer (false)"),
 ) -> PaginatedResponse[AdminNotificationResponse]:
     """
     Announcements could be sent and never reviewed: the only history endpoint
@@ -188,7 +198,7 @@ async def list_all_notifications(
     from app.api.audit import notifications
 
     items, total = await notifications.list_sent_announcements(
-        session, club_id=club_id, limit=pagination.limit, offset=pagination.offset, days=days
+        session, club_id=club_id, limit=pagination.limit, offset=pagination.offset, days=days, big=big
     )
     return paginated_response(
         [AdminNotificationResponse(**item) for item in items],
