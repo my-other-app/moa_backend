@@ -948,6 +948,8 @@ class EventDetailResponse(CustomBaseModel):
     #: or its time after the end has come). Null otherwise, and when signed out.
     feedback_url: str | None = Field(None)
     user_rating: float | None = Field(None)
+    #: Batch 8: when the event was first published (null for a draft).
+    published_at: datetime | None = Field(None)
     #: Batch 8 (D11): the "What stood out?" chips to offer with a rating, once the event is over.
     rating_chips: list[str] | None = Field(None)
     #: Batch 8 (D9): for a guest of an event that is over -- when they were

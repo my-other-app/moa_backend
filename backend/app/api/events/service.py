@@ -794,6 +794,8 @@ async def get_event(session: AsyncSession, event_id: str | int, user_id: int | N
     from app.api.cohosts import access as cohost_access
 
     data["cohosts"] = await cohost_access.refs_for(session, event.id)
+    # Batch 8: when it was first published (null for a draft), as on event cards.
+    data["published_at"] = event.published_at
 
     # User-specific data (only if user is authenticated)
     if user_id:

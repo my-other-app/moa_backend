@@ -45,6 +45,7 @@ async def test_d9_recap_and_d11_chips_on_a_past_event(client, session, past):
     recap = body["recap"]
     assert recap["checked_in_at"] and recap["team"] == {"id": past["bots"].id, "name": "Bots"} and recap["show_ups"] == 2
     assert [(w["position"], w["team"]["name"], w["yours"]) for w in recap["winners"]] == [(1, "Owls", False), (2, "Bots", True)]
+    assert "published_at" in body  # batch 8, item 11
     assert body["rating_chips"][:3] == ["Problem statements", "Mentors", "Judging"]  # a competition: the hackathon list
     assert (await client.get(f"{API}/events/info/{past['event'].id}")).json()["recap"] is None  # nobody signed in
 
@@ -81,3 +82,12 @@ async def test_the_app_reads_and_answers_its_own_feedback_form(client, session, 
     assert row.answers == {"overall": 5, "nps": 9, "liked": ["Talks"], "said": "Great"} and row.show_name is False
     again = (await client.get(f"{API}/events/{eid}/my-feedback", headers=past["h"])).json()
     assert again["submitted"] is True and again["answers"]["liked"] == ["Talks"]
+
+
+async def test_events_info_carries_published_at(client, session, make_club, make_event):
+    owner, club = await make_club(name="Pub Club", email="b8-pub@example.com")
+    event = await make_event(club=club, created_by=owner, name="Pub Night")
+    await session.commit()
+    await session.refresh(event)
+    body = (await client.get(f"{API}/events/info/{event.id}")).json()
+    assert body["published_at"] and body["published_at"][:10] == event.published_at.isoformat()[:10]
