@@ -825,6 +825,10 @@ class EventDetailResponse(CustomBaseModel):
     rescheduled_at: datetime | None = Field(None)
     # The short address to share (O25): {PUBLIC_API_URL}/e/{slug}, 301 to the page.
     short_url: str | None = Field(None)
+    # Paid tickets may be given back for a refund by the guest (app/api/ticket_cancel),
+    # until this time (null: until the event starts). The app's ticket sheet reads them.
+    paid_self_cancel: bool = Field(False)
+    paid_self_cancel_until: datetime | None = Field(None)
     # The venue's pin for the dashboard's map, and where it came from:
     # 'manual', 'link' or 'geocoded' (null when there is no point yet).
     lat: float | None = Field(None)

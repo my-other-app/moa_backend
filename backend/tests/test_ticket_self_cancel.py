@@ -366,3 +366,14 @@ async def test_a_paid_ticket_is_given_back_less_the_fee_through_the_clubs_razorp
     await session.commit()
     third = await captured(session, make_user, make_registration, world.event, amount=500.0, gateway_id=gateway.id)
     assert (await client.get(f"{API}/tickets/cancel/{cancelling.token_for(third.reg.id)}")).json()["reason"] == "deadline"
+
+
+async def test_event_info_carries_the_paid_self_cancel_switch(client, session, world):
+    info = (await client.get(f"{API}/events/info/{world.event.id}")).json()
+    assert (info["paid_self_cancel"], info["paid_self_cancel_until"]) == (False, None)
+    until = datetime.now(timezone.utc) + timedelta(days=2)
+    world.event.paid_self_cancel, world.event.paid_self_cancel_until = True, until
+    await session.commit()
+    info = (await client.get(f"{API}/events/info/{world.event.id}")).json()
+    assert info["paid_self_cancel"] is True
+    assert datetime.fromisoformat(info["paid_self_cancel_until"].replace("Z", "+00:00")) == until.replace(microsecond=until.microsecond)

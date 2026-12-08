@@ -366,6 +366,10 @@ async def get_event(
     from app.core import public_urls
 
     data["short_url"] = public_urls.short_event_url(data["slug"]) if data.get("slug") else None
+    # The paid self-cancel switch and its last moment (the app's ticket sheet).
+    data["paid_self_cancel"] = bool(getattr(row, "paid_self_cancel", False)) if row is not None else False
+    until = getattr(row, "paid_self_cancel_until", None) if row is not None and data["paid_self_cancel"] else None
+    data["paid_self_cancel_until"] = until.isoformat() if until is not None else None
     # Whether there is a quest card to ask for (app/api/quests): one cached read.
     from app.api.quests import public as quests_public
 
