@@ -165,9 +165,11 @@ async def list_threads(
     q: Optional[str] = Query(None, max_length=100, description="Words in the subject, the sender or the mail"),
     unread: bool = Query(False), offset: int = Query(0, ge=0), limit: int = Query(30, ge=1, le=100),
     waiting: bool = Query(False, description="Only conversations waiting for the club: mail came in after its last reply"),
+    speaker_id: Optional[int] = Query(None, ge=1, description="Only messages for this speaker (batch 8, ix_club_mail_threads_speaker)"),
 ) -> ThreadList:
     club, _mailbox = await _reading(session, request, user)
-    rows, total = await mail.list_threads(session, club.id, folder=folder, q=q, unread=unread, offset=offset, limit=limit, waiting=waiting)
+    rows, total = await mail.list_threads(session, club.id, folder=folder, q=q, unread=unread, offset=offset, limit=limit, waiting=waiting,
+                                          speaker_id=speaker_id)
     return {"items": [mail.thread_out(t) for t in rows], "total": total, "counts": await mail.counts(session, club.id)}
 
 

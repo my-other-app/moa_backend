@@ -67,9 +67,12 @@ def waiting_sql(T):
 
 
 async def list_threads(session, club_id: int, *, folder: str = "inbox", q: Optional[str] = None, unread: bool = False,
-                       offset: int = 0, limit: int = 30, waiting: bool = False) -> tuple[list[ClubMailThreads], int]:
+                       offset: int = 0, limit: int = 30, waiting: bool = False,
+                       speaker_id: Optional[int] = None) -> tuple[list[ClubMailThreads], int]:
     T, M = ClubMailThreads, ClubMailMessages
     where = [T.club_id == club_id]
+    if speaker_id is not None:
+        where.append(T.speaker_profile_id == speaker_id)
     order = [T.last_message_at.desc().nulls_last(), T.id.desc()]
     if folder == "sent":
         where += [T.last_outbound_at.isnot(None), T.folder != SPAM]
@@ -246,6 +249,8 @@ def thread_out(t: ClubMailThreads) -> dict:
         "last_from": t.last_from,
         "snippet": t.snippet or "",
         "has_attachments": bool(t.has_attachments),
+        # Batch 8: a message for one of the club's speakers, sent from the app.
+        "speaker_profile_id": t.speaker_profile_id,
     }
 
 

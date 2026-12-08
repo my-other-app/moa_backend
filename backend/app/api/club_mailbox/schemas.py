@@ -100,6 +100,7 @@ class ThreadOut(BaseModel):
     last_from: Optional[str] = None
     snippet: str = ""
     has_attachments: bool = False
+    speaker_profile_id: Optional[int] = None
 
 
 class ThreadList(BaseModel):

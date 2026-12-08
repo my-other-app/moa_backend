@@ -147,12 +147,17 @@ class ClubMailThreads(AbstractSQLModel, TimestampsMixin):
     last_from = Column(String(200), nullable=True)
     snippet = Column(String(200), nullable=True)
     has_attachments = Column(Boolean, nullable=False, default=False, server_default="false")
+    #: "Message the speaker" from the app (batch 8): the speaker it is for.
+    speaker_profile_id = Column(Integer, ForeignKey("speaker_profiles.id", ondelete="SET NULL", name="fk_club_mail_threads_speaker"),
+                                nullable=True)
 
     __table_args__ = (
         CheckConstraint("folder IN ('inbox', 'sent', 'archive', 'spam')", name="ck_club_mail_threads_folder"),
         Index("ix_club_mail_threads_club_folder_last", "club_id", "folder", text("last_message_at DESC NULLS LAST"), text("id DESC")),
         Index("ix_club_mail_threads_club_sent", "club_id", text("last_outbound_at DESC"), postgresql_where=text("last_outbound_at IS NOT NULL")),
         Index("ix_club_mail_threads_club_subject", "club_id", "subject_key"),
+        Index("ix_club_mail_threads_speaker", "club_id", "speaker_profile_id", text("last_message_at DESC"), text("id DESC"),
+              postgresql_where=text("speaker_profile_id IS NOT NULL")),
     )
 
 

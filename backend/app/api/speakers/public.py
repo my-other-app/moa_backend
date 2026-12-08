@@ -16,6 +16,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, File, Request, UploadFile
+from pydantic import BaseModel, Field
 from sqlalchemy import and_, func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
@@ -26,7 +27,7 @@ from app.api.speakers.admin import token_hash
 from app.api.speakers.models import ACTIVE, MERGED, SpeakerClaims, SpeakerFollows, SpeakerProfiles
 from app.api.speakers.schemas import ProfilePatch, mask_email
 from app.core.auth.dependencies import OptionalUserAuth, UserAuth
-from app.core.rate_limit import limiter
+from app.core.rate_limit import account_or_address, limiter
 from app.db.core import SessionDep
 from app.response import CustomHTTPException
 
@@ -69,12 +70,18 @@ async def page_of(session, profile: SpeakerProfiles, user=None) -> dict:
             select(func.count()).select_from(SpeakerFollows).where(SpeakerFollows.profile_id == profile.id, SpeakerFollows.user_id == user.id)
         ))
     catalogue = await sp.topic_catalogue(session, profile.topics or [])
+    from app.api.speakers import engage
+
     return {
         "slug": profile.slug, "name": profile.name, "headline": profile.headline, "bio": profile.bio,
         "photo": sp.photo_out(profile.photo), "links": dict(profile.links or {}), "city": profile.city,
         "topics": sp.topics_out(profile.topics, catalogue), "claimed": profile.claimed_by_user_id is not None,
         "followers_count": followers, "following": following, "talks": split_talks(rows),
         "updated_at": sp.iso(profile.updated_at),
+        # Batch 8: from session feedback (else event ratings); null under 3 ratings.
+        "rating": await engage.rating(session, profile, rows),
+        # Batch 8: "Message the speaker" goes to the hosting club's inbox.
+        "can_message": bool(rows),
     }
 
 
@@ -236,6 +243,28 @@ async def speaker_page(session: SessionDep, user: OptionalUserAuth, slug: str) -
     if profile is None or profile.status != ACTIVE:
         raise CustomHTTPException(**NOT_FOUND)
     return await page_of(session, profile, user)
+
+
+class MessageIn(BaseModel):
+    message: str = Field(..., min_length=5, max_length=4000)
+    subject: Optional[str] = Field(None, max_length=120)
+    #: The event the message is about; left out, the speaker's latest. Its club gets it.
+    event_id: Optional[int] = Field(None, ge=1)
+
+
+@router.post("/{slug}/message", summary="Message a speaker: it goes to the hosting club's inbox, tagged with them (signed in)")
+@limiter.limit("5/hour;20/day", key_func=account_or_address)
+async def message_speaker(request: Request, session: SessionDep, user: UserAuth, slug: str, body: MessageIn) -> dict:
+    """Batch 8 (owner, 8 Dec). The speaker's own address is never used: the
+    club reads it in Mail (filter `speaker_id`) and answers the sender."""
+    from app.api.speakers import engage
+
+    _app_user(user)
+    profile = await _public_profile(session, slug)
+    rows = (await sp.talks(session, [profile.id], public_only=True)).get(profile.id, [])
+    if not rows:
+        raise CustomHTTPException(**NOT_FOUND)
+    return await engage.message(session, profile, rows, user, body=body.message, subject=body.subject, event_id=body.event_id)
 
 
 @router.post("/{slug}/follow", summary="Follow a speaker: a push when they are on a newly published event")
