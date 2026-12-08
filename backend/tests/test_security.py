@@ -36,7 +36,7 @@ async def _login(client, ip, ua, password="Password123!"):
     return await client.post("/api/v1/auth/token", data={"username": "security@example.com", "password": password}, headers=_from(ip, ua))
 
 
-def test_user_agents_become_device_names():
+async def test_user_agents_become_device_names(session):
     assert security.parse_agent(WINDOWS) == ("Chrome on Windows", "computer")
     assert security.parse_agent(IPHONE) == ("Safari on iPhone", "phone")
     assert security.parse_agent(LINUX) == ("Unknown browser on Linux", "computer")
@@ -55,7 +55,7 @@ async def test_the_page_shows_this_device_its_place_and_the_history(client, worl
     assert s["counts"]["active_sessions"] == 1 and s["counts"]["sessions_30d"] == 1 and s["counts"]["places_30d"] == 1 and s["counts"]["failed_30d"] == 0
     assert s["by_place"] == [{"place": "Pune, Maharashtra", "total": 1, "failed": 0}]
     assert s["history"][0]["result"] == "signed_in" and s["history"][0]["method"] == "password" and s["history"][0]["device"] == "Chrome on Windows"
-    assert s["two_factor"] == {"enabled": False, "recovery_codes_remaining": 0} and s["notify_new_device"] is True
+    assert s["two_factor"] == {"enabled": False, "recovery_codes_remaining": 0, "two_factor_enabled_at": None} and s["notify_new_device"] is True
     assert s["lockout"] == {"max_failed": 5, "window_minutes": 15}
     # The first sign-in from a device earns an email; the same device again does not.
     assert len(world["sent"]) == 1 and world["sent"][0]["recipients"] == ["security@example.com"] and "Chrome on Windows" in world["sent"][0]["text"] and "Pune, Maharashtra" in world["sent"][0]["text"]

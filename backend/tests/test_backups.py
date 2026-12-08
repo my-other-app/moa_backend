@@ -24,7 +24,7 @@ from app.api.backups import service
         "",
     ],
 )
-def test_a_name_that_is_not_ours_is_refused(name, tmp_path, monkeypatch):
+async def test_a_name_that_is_not_ours_is_refused(session, name, tmp_path, monkeypatch):
     """
     The name comes from the URL and is joined onto a directory, so this is the
     one place a traversal would land. Rejected on the pattern, before the
@@ -37,7 +37,7 @@ def test_a_name_that_is_not_ours_is_refused(name, tmp_path, monkeypatch):
     assert getattr(caught.value, "status_code", None) in (400, 404)
 
 
-def test_a_symlink_out_of_the_directory_is_refused(tmp_path, monkeypatch):
+async def test_a_symlink_out_of_the_directory_is_refused(session, tmp_path, monkeypatch):
     """
     The pattern alone cannot see this: the name is perfectly well-formed and
     the file exists. Resolving the path and checking containment is what
@@ -53,7 +53,7 @@ def test_a_symlink_out_of_the_directory_is_refused(tmp_path, monkeypatch):
     assert getattr(caught.value, "status_code", None) == 400
 
 
-def test_listing_ignores_partial_and_foreign_files(tmp_path, monkeypatch):
+async def test_listing_ignores_partial_and_foreign_files(session, tmp_path, monkeypatch):
     """
     A dump is written under a dotted temporary name and moved into place, so a
     crashed one must not appear in the listing as though it were restorable.
@@ -67,7 +67,7 @@ def test_listing_ignores_partial_and_foreign_files(tmp_path, monkeypatch):
     assert names == ["backup-20260101-000000.dump"]
 
 
-def test_listing_is_newest_first(tmp_path, monkeypatch):
+async def test_listing_is_newest_first(session, tmp_path, monkeypatch):
     import os, time
 
     monkeypatch.setattr(service.settings, "BACKUP_DIR", str(tmp_path), raising=False)
@@ -80,7 +80,7 @@ def test_listing_is_newest_first(tmp_path, monkeypatch):
     assert [b.name for b in service.list_backups()][0] == newer.name
 
 
-def test_a_missing_directory_lists_as_empty_rather_than_failing(tmp_path, monkeypatch):
+async def test_a_missing_directory_lists_as_empty_rather_than_failing(session, tmp_path, monkeypatch):
     # Before the first snapshot the mount point may exist with nothing in it,
     # or not yet exist at all. Neither is an error worth showing an admin.
     monkeypatch.setattr(

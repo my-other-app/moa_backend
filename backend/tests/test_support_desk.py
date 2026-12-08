@@ -484,7 +484,11 @@ async def test_my_day_the_badge_and_the_reports(client, session, desk):
     badge = (await client.get(f"{API}/admin/teamwork/badge", headers=desk.h["sup"])).json()
     assert badge["overdue"] == 1 and badge["cases"] == 1
     await reply(client, made["id"], desk.h["sup"])
-    rep = (await client.get(f"{API}/admin/teamwork/reports", headers=desk.h["outsider"])).json()
+    # A Support-role admin in no team is refused Team reports (owner, 8 Dec: Support
+    # does not see Sales/System); a member of the support team keeps them.
+    refused = await client.get(f"{API}/admin/teamwork/reports", headers=desk.h["outsider"])
+    assert refused.status_code == 403 and refused.json()["error_code"] == "INSUFFICIENT_ADMIN_ROLE"
+    rep = (await client.get(f"{API}/admin/teamwork/reports", headers=desk.h["sup"])).json()
     assert rep["support"]["cases"] == 1 and rep["support"]["first_reply_median_h"] is not None
     assert rep["leads"]["pipeline"]["club"]["new"] == 0
     sheet = workbook_of(await client.get(f"{API}/admin/teamwork/reports?format=xlsx", headers=desk.h["owner"])).active

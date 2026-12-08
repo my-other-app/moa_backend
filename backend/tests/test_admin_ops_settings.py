@@ -7,7 +7,9 @@ from app.api.admin_ops import runtime
 from app.api.audit.models import AdminAuditLogs
 from app.config import settings
 from sqlalchemy import select
+from app.api.users.models import AdminRoles
 from tests.admin_ops_support import role_headers
+from tests.conftest import auth_header
 
 API = "/api/v1"
 
@@ -22,7 +24,12 @@ def _clean_runtime():
 async def test_every_admin_reads_the_settings_and_no_secret_value_leaves(client, make_admin, mint_token, monkeypatch):
     monkeypatch.setattr(settings, "RESEND_API_KEY", "re_supersecretvalue123")
     h = await role_headers(make_admin, mint_token)
-    r = await client.get(f"{API}/admin/settings", headers=h["support"])
+    # Viewer and Support do not open System (owner, 8 Dec); Finance and Content do.
+    for role in ("viewer", "support"):
+        refused = await client.get(f"{API}/admin/settings", headers=h[role])
+        assert refused.status_code == 403 and refused.json()["error_code"] == "INSUFFICIENT_ADMIN_ROLE"
+    finance = await make_admin(email="finance-settings@example.com", role=AdminRoles.finance)
+    r = await client.get(f"{API}/admin/settings", headers=auth_header(await mint_token(finance)))
     assert r.status_code == 200, r.text
     body = r.json()
     keys = {s["key"] for s in body["settings"]}

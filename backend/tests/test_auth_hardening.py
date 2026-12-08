@@ -16,11 +16,13 @@ PASSWORD = "Password123!"
 # ─── The caller's address ────────────────────────────────────────────────
 
 
-def test_a_public_connection_cannot_claim_another_address():
+async def test_a_public_connection_cannot_claim_another_address(session):
+    # Takes the suite's session loop: a plain test first in a file left the
+    # next async test on another loop (pytest-asyncio with the session loop).
     assert real_client("49.37.10.2", "1.2.3.4", "5.6.7.8") == "49.37.10.2"
 
 
-def test_behind_our_proxy_the_client_is_the_first_public_hop_from_the_right():
+async def test_behind_our_proxy_the_client_is_the_first_public_hop_from_the_right(session):
     # nginx appends what it saw; anything the client wrote sits to its left.
     assert real_client("172.18.0.1", "1.2.3.4, 49.37.10.9") == "49.37.10.9"
     # A chain of internal hops in front of the client.

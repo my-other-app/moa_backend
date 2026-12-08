@@ -170,7 +170,7 @@ async def test_an_announcement_with_nobody_to_reach_says_so(client, session, hal
     await session.commit()
     r = await _send(client, hall, "all", event=hall.other)
     assert r["success"] is False and r["notifications_sent"] == 0
-    assert "Found 2 registrants" in r["message"] and "none have active push notifications" in r["message"]
+    assert "Found 2 registrants" in r["message"] and "none is signed in to the app on a phone" in r["message"]
     assert sorted(n.user_id for n in await _rows(session, event_id=hall.other.id)) == sorted([hall.elsewhere.id, lone.id])
 
 
