@@ -82,7 +82,7 @@ from app.api.sites.models import ClubSites
 from app.api.slugs.service import club_slug_matches, event_slug_matches
 from app.api.threads import service as threads
 from app.api.threads.models import ClubThreads
-from app.core import public_urls
+from app.core import cities, public_urls
 from app.response import CustomHTTPException
 
 IST = ZoneInfo("Asia/Kolkata")
@@ -667,6 +667,8 @@ def card(
         starts_at=_aware(e.event_datetime).isoformat(),
         ends_at=_ends_at(e).isoformat(),
         location_name=e.location_name,
+        # The city for the breadcrumb and the card (app/core/cities.py; batch 5).
+        city=cities.of_event(e),
         is_online=bool(e.is_online),
         lat=e.lat,
         lng=e.lng,
@@ -1517,6 +1519,8 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         duration_hours=float(e.duration) if e.duration is not None else None, timezone=EVENT_TIMEZONE,
         is_online=bool(e.is_online), location_name=e.location_name,
         location_link=venue[0], lat=venue[1], lng=venue[2],
+        # The breadcrumb's city (app/core/cities.py; batch 5): typed by the club, else from the venue.
+        city=cities.of_event(e),
         has_fee=bool(e.has_fee), fee=float(e.reg_fee) if e.has_fee and e.reg_fee is not None else None,
         has_prize=bool(e.has_prize), prize_amount=float(e.prize_amount) if e.has_prize and e.prize_amount is not None else None,
         capacity=e.max_participants, going=going,

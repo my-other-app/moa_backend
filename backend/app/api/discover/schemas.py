@@ -31,6 +31,16 @@ class EventClub(BaseModel):
     logo: Optional[str] = None
 
 
+class CityRef(BaseModel):
+    """The city an event is in (app/core/cities.py). `known`: the site has a
+    city page for it (/events/in/{slug}); a city the club typed outside the
+    list has none."""
+    slug: str
+    name: str
+    state: Optional[str] = None
+    known: bool = True
+
+
 class EventCard(BaseModel):
     id: int
     name: str
@@ -39,6 +49,7 @@ class EventCard(BaseModel):
     starts_at: str
     ends_at: str
     location_name: Optional[str] = None
+    city: Optional[CityRef] = None
     is_online: bool
     lat: Optional[float] = None
     lng: Optional[float] = None
@@ -260,6 +271,7 @@ class PageEvent(BaseModel):
     location_link: Optional[str] = None
     lat: Optional[float] = None
     lng: Optional[float] = None
+    city: Optional[CityRef] = None
     has_fee: bool
     fee: Optional[float] = None
     has_prize: bool

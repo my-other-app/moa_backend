@@ -355,6 +355,10 @@ async def get_event(
 
     row = await session.get(Events, int(data["id"])) if data.get("id") is not None else None
     data["share_image_url"] = await social_posters.share_image_url(session, row) if row is not None else None
+    # The city for the breadcrumb (app/core/cities.py; batch 5).
+    from app.core import cities
+
+    data["city"] = cities.of_event(row) if row is not None else None
     # Whether there is a quest card to ask for (app/api/quests): one cached read.
     from app.api.quests import public as quests_public
 
