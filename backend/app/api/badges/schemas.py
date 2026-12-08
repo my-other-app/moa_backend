@@ -21,6 +21,9 @@ class AwardedBadgeResponse(BaseModel):
     id: int
     badge: BadgeDefinitionResponse
     awarded_at: datetime
+    # Why an admin gave it by hand (D27): on /badges/me only, to the person
+    # who has it; null for one earned automatically and on public lists.
+    reason: Optional[str] = None
 
     class Config:
         from_attributes = True
@@ -59,6 +62,9 @@ class BadgeDefinitionUpdate(BaseModel):
 
 class BadgeAdminResponse(BadgeDefinitionResponse):
     claimed_count: int = 0
+    # Given in the last 7 / 30 days (D27, BL1 + B1).
+    given_last_7_days: int = 0
+    given_last_30_days: int = 0
 
 
 class BadgeRecipientResponse(BaseModel):

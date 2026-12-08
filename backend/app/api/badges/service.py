@@ -233,23 +233,34 @@ async def get_admin_badges(session: AsyncSession) -> list[dict]:
     definitions = result.scalars().all()
 
     # Pre-calculate counts
-    user_counts_result = await session.execute(
-        select(UserBadges.badge_id, func.count()).group_by(UserBadges.badge_id)
-    )
-    user_counts = dict(user_counts_result.all())
+    from datetime import datetime, timedelta, timezone
 
-    club_counts_result = await session.execute(
-        select(ClubBadges.badge_id, func.count()).group_by(ClubBadges.badge_id)
-    )
-    club_counts = dict(club_counts_result.all())
+    now = datetime.now(timezone.utc)
+    d7, d30 = now - timedelta(days=7), now - timedelta(days=30)
+
+    def _counts(model):
+        return select(
+            model.badge_id,
+            func.count(),
+            func.count().filter(model.awarded_at >= d7),
+            func.count().filter(model.awarded_at >= d30),
+        ).group_by(model.badge_id)
+
+    user_counts, club_counts, recent = {}, {}, {}
+    for model, into in ((UserBadges, user_counts), (ClubBadges, club_counts)):
+        for badge_id, total, last7, last30 in (await session.execute(_counts(model))).all():
+            into[badge_id] = total
+            recent[(model.__tablename__, badge_id)] = (last7, last30)
 
     admin_badges = []
     for badge in definitions:
-        claimed_count = 0
+        claimed_count, last7, last30 = 0, 0, 0
         if badge.badge_type == BadgeType.user:
             claimed_count = user_counts.get(badge.id, 0)
+            last7, last30 = recent.get((UserBadges.__tablename__, badge.id), (0, 0))
         elif badge.badge_type == BadgeType.club:
             claimed_count = club_counts.get(badge.id, 0)
+            last7, last30 = recent.get((ClubBadges.__tablename__, badge.id), (0, 0))
 
         admin_badges.append({
             "id": badge.id,
@@ -261,6 +272,8 @@ async def get_admin_badges(session: AsyncSession) -> list[dict]:
             "trigger_metric": badge.trigger_metric,
             "threshold": badge.threshold,
             "claimed_count": claimed_count,
+            "given_last_7_days": last7,
+            "given_last_30_days": last30,
         })
     return admin_badges
 

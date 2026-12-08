@@ -1,6 +1,7 @@
 """
 Badge API endpoints.
 """
+from app.response import CustomHTTPException
 import logging
 from fastapi import APIRouter, Query, Request
 from app.db.core import SessionDep
@@ -68,6 +69,7 @@ async def get_my_badges(
                     threshold=b.badge.threshold,
                 ),
                 awarded_at=b.awarded_at,
+                reason=b.reason,
             )
             for b in badges
         ],
@@ -166,6 +168,8 @@ async def admin_list_badges(
             trigger_metric=b["trigger_metric"],
             threshold=b["threshold"],
             claimed_count=b["claimed_count"],
+            given_last_7_days=b["given_last_7_days"],
+            given_last_30_days=b["given_last_30_days"],
         )
         for b in admin_badges
     ]
@@ -267,7 +271,10 @@ async def admin_award_badge(
     admin: ModerateAuth,
     request: Request = None,
 ) -> BadgeRecipientResponse:
-    """Manually award a badge to a specific user or club."""
+    """Manually award a badge to a specific user or club. `reason` is
+    required (owner, batch 6): 422 REASON_REQUIRED when blank."""
+    if not (body.reason or "").strip():
+        raise CustomHTTPException(422, "Say why this badge is given.", error_code="REASON_REQUIRED")
     result = await service.manual_award_badge(session, badge_id, body.entity_id, reason=body.reason, awarded_by=admin.id)
     await audit.record(
         session, actor=admin, action="badge.award", entity_type="badge",
