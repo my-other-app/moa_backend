@@ -41,6 +41,7 @@ class Backup:
     name: str
     size_bytes: int
     created_at: datetime
+    pinned: bool = False
 
 
 def backup_dir() -> Path:
@@ -81,6 +82,7 @@ def list_backups() -> list[Backup]:
                 name=path.name,
                 size_bytes=stat.st_size,
                 created_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
+                pinned=_pin_path(path.name).exists(),
             )
         )
     # Newest first: the one you just took is the one you want.
@@ -176,7 +178,118 @@ def path_for_download(name: str) -> Path:
 
 
 def delete_backup(name: str) -> None:
-    _resolve(name).unlink()
+    path = _resolve(name)
+    if _pin_path(name).exists():
+        raise CustomHTTPException(
+            409,
+            message="That snapshot is pinned. Unpin it before deleting it.",
+            error_code="BACKUP_PINNED",
+        )
+    path.unlink()
+
+
+# --- Pins -------------------------------------------------------------------
+# A pinned snapshot is kept by the nightly prune and refused by DELETE. The pin
+# is a hidden sidecar file beside the dump (".{name}.pin"), so it needs no
+# table, survives a restore of the database it copies, and the listing glob
+# ("*.dump") never sees it.
+
+
+def _pin_path(name: str) -> Path:
+    return backup_dir() / f".{name}.pin"
+
+
+def set_pin(name: str, pinned: bool) -> Backup:
+    path = _resolve(name)
+    pin = _pin_path(name)
+    if pinned:
+        pin.touch(exist_ok=True)
+    else:
+        pin.unlink(missing_ok=True)
+    stat = path.stat()
+    return Backup(
+        name=name,
+        size_bytes=stat.st_size,
+        created_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
+        pinned=pinned,
+    )
+
+
+def is_pinned(name: str) -> bool:
+    return _pin_path(name).exists()
+
+
+# --- Nightly status ---------------------------------------------------------
+# scripts/backup.py (the systemd timer, 03:00 IST) writes one small JSON file
+# after every run, good or bad, so the dashboard can say "last night's backup:
+# 412 MB, OK" or "late" without reading journald.
+
+NIGHTLY_FILE = ".last-nightly.json"
+#: A nightly run older than this is late (a day plus the timer's slack).
+NIGHTLY_LATE_AFTER_HOURS = 26
+
+
+def record_nightly(*, ok: bool, name: str | None = None, size_bytes: int | None = None,
+                   error: str | None = None, offsite_key: str | None = None) -> None:
+    import json
+
+    directory = backup_dir()
+    path = directory / NIGHTLY_FILE
+    try:
+        previous = json.loads(path.read_text()) if path.is_file() else {}
+    except (OSError, ValueError):
+        previous = {}
+    now = datetime.now(timezone.utc).isoformat()
+    row = {
+        "last_run_at": now,
+        "ok": ok,
+        "name": name,
+        "size_bytes": size_bytes,
+        "error": (error or None) and offsite.scrub(error)[:400],
+        "offsite_key": offsite_key,
+        "last_ok_at": now if ok else previous.get("last_ok_at"),
+        "last_ok_size_bytes": size_bytes if ok else previous.get("last_ok_size_bytes"),
+    }
+    try:
+        directory.mkdir(parents=True, exist_ok=True)
+        partial = directory / f".{NIGHTLY_FILE}.partial"
+        partial.write_text(json.dumps(row))
+        partial.replace(path)
+    except OSError as err:
+        logger.warning("could not record the nightly backup status: %s", err)
+
+
+def nightly_status(now: datetime | None = None) -> dict:
+    """The last scheduled run: when, OK or not, size; `state` is ok, failed,
+    late (no good run within NIGHTLY_LATE_AFTER_HOURS) or never."""
+    import json
+
+    now = now or datetime.now(timezone.utc)
+    path = backup_dir() / NIGHTLY_FILE
+    try:
+        row = json.loads(path.read_text()) if path.is_file() else None
+    except (OSError, ValueError):
+        row = None
+    if not row:
+        return {"state": "never", "last_run_at": None, "last_ok_at": None, "ok": None,
+                "name": None, "size_bytes": None, "last_ok_size_bytes": None, "error": None}
+    last_ok = row.get("last_ok_at")
+    if not row.get("ok"):
+        state = "failed"
+    elif not last_ok or (now - datetime.fromisoformat(last_ok)).total_seconds() > NIGHTLY_LATE_AFTER_HOURS * 3600:
+        state = "late"
+    else:
+        state = "ok"
+    return {
+        "state": state,
+        "last_run_at": row.get("last_run_at"),
+        "last_ok_at": last_ok,
+        "ok": row.get("ok"),
+        "name": row.get("name"),
+        "size_bytes": row.get("size_bytes"),
+        "last_ok_size_bytes": row.get("last_ok_size_bytes"),
+        "error": row.get("error"),
+    }
 
 
 #: Seconds an off-site upload may take before the caller stops waiting.

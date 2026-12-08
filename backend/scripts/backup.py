@@ -47,6 +47,8 @@ def prune(keep: int) -> list[str]:
         return []
     gone = []
     for backup in service.list_backups()[keep:]:
+        if backup.pinned:
+            continue
         try:
             (service.backup_dir() / backup.name).unlink()
             gone.append(backup.name)
@@ -102,6 +104,7 @@ async def run(*, s3=None, keep: int | None = None, notify: bool = True) -> int:
     except Exception as error:  # noqa: BLE001 -- reported, then exit 1
         reason = getattr(error, "message", None) or f"{type(error).__name__}: {error}"
         _say(f"backup FAILED: the dump: {reason}")
+        service.record_nightly(ok=False, error=f"The dump: {reason}")
         if notify:
             await alert("The daily database backup failed", f"The dump could not be taken: {reason}")
         return 1
@@ -112,6 +115,8 @@ async def run(*, s3=None, keep: int | None = None, notify: bool = True) -> int:
         _say("off-site copy: off (APP_BACKUP_S3_BUCKET is not set) -- this dump is on the database's own disk only")
     elif copy.error:
         _say(f"backup FAILED: the off-site copy: {copy.error}")
+        service.record_nightly(ok=False, name=backup.name, size_bytes=backup.size_bytes,
+                               error=f"The off-site copy: {copy.error}")
         if notify:
             await alert(
                 "The daily database backup was not copied off-site",
@@ -121,6 +126,8 @@ async def run(*, s3=None, keep: int | None = None, notify: bool = True) -> int:
     else:
         _say(f"off-site copy: s3://{settings.BACKUP_S3_BUCKET}/{copy.key} ({copy.tier}) sha256 {copy.sha256}")
 
+    service.record_nightly(ok=True, name=backup.name, size_bytes=backup.size_bytes,
+                           offsite_key=copy.key if copy else None)
     gone = prune(keep)
     if gone:
         _say(f"pruned {len(gone)} older local dump(s), kept the newest {keep}")

@@ -162,3 +162,56 @@ def test_an_unrelated_file_inside_the_directory_is_still_refused(tmp_path, monke
         with pytest.raises(Exception) as caught:
             service.path_for_download(name)
         assert getattr(caught.value, "status_code", None) == 400
+
+
+@pytest.mark.asyncio
+async def test_a_pinned_snapshot_survives_prune_and_delete(
+    session, client, make_admin, mint_token, tmp_path, monkeypatch
+):
+    import os
+    from scripts import backup as script
+
+    monkeypatch.setattr(service.settings, "BACKUP_DIR", str(tmp_path), raising=False)
+    names = [f"backup-2026010{i}-000000.dump" for i in range(1, 4)]
+    for i, name in enumerate(names):
+        (tmp_path / name).write_bytes(b"x" * (i + 1))
+        os.utime(tmp_path / name, (1_700_000_000 + i, 1_700_000_000 + i))
+    admin = await make_admin(email="pinbackup@example.com", role="owner")
+    headers = auth_header(await mint_token(admin))
+
+    pinned = await client.post(f"/api/v1/admin/backups/{names[0]}/pin", headers=headers)
+    assert pinned.status_code == 200, pinned.text
+    assert pinned.json()["pinned"] is True
+
+    refused = await client.delete(f"/api/v1/admin/backups/{names[0]}", headers=headers)
+    assert refused.status_code == 409 and refused.json()["error_code"] == "BACKUP_PINNED"
+
+    gone = script.prune(1)
+    assert gone == [names[1]]
+    assert (tmp_path / names[0]).exists()
+
+    listed = (await client.get("/api/v1/admin/backups", headers=headers)).json()
+    assert [(b["name"], b["pinned"]) for b in listed["items"]] == [(names[2], False), (names[0], True)]
+    assert listed["nightly"]["state"] == "never"
+
+    unpinned = await client.delete(f"/api/v1/admin/backups/{names[0]}/pin", headers=headers)
+    assert unpinned.json()["pinned"] is False
+    assert (await client.delete(f"/api/v1/admin/backups/{names[0]}", headers=headers)).status_code == 200
+
+
+@pytest.mark.asyncio
+async def test_the_nightly_status_says_ok_failed_or_late(session, tmp_path, monkeypatch):
+    from datetime import datetime, timedelta, timezone
+
+    monkeypatch.setattr(service.settings, "BACKUP_DIR", str(tmp_path), raising=False)
+    service.record_nightly(ok=True, name="backup-20260101-000000.dump", size_bytes=42)
+    status = service.nightly_status()
+    assert status["state"] == "ok" and status["last_ok_size_bytes"] == 42
+
+    service.record_nightly(ok=False, error="The dump: boom")
+    status = service.nightly_status()
+    assert status["state"] == "failed" and status["last_ok_size_bytes"] == 42
+
+    service.record_nightly(ok=True, name="backup-20260102-000000.dump", size_bytes=7)
+    later = datetime.now(timezone.utc) + timedelta(hours=30)
+    assert service.nightly_status(later)["state"] == "late"
