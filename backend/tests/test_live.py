@@ -455,3 +455,58 @@ async def test_the_qa_board_caps_each_list_and_counts_in_sql(client, session, wo
     assert [q["text"] for q in capped["board"]] == ["board 5", "board 4"]  # most votes first
     assert len(capped["to_review"]) == 2
     assert capped["counts"] == {"to_review": 3, "board": 6, "answered": 0, "rejected": 1}
+
+
+async def test_choice_questions_quotes_club_reviews_and_export(client, session, world):
+    """Batch 3: choice questions counted per option; quotes carry the name and
+    session; a club shows chosen reviews on its page; results as CSV / XLSX."""
+    from app.api.agenda.models import AgendaItems
+
+    h, event = world["h"], world["event"]
+    talk = AgendaItems(event_id=event.id, starts_at=START, title="Keynote")
+    session.add(talk)
+    await session.commit()
+    questions = [
+        {"key": "overall", "kind": "rating", "label": "How was it?"},
+        {"key": "track", "kind": "choice", "label": "Best track?", "options": ["Web", "AI", "Cloud"]},
+        {"key": "liked", "kind": "choice", "label": "What did you like?", "options": ["Food", "Talks", "Swag"], "multiple": True},
+        {"key": "keynote", "kind": "text", "label": "The keynote?", "session_id": str(talk.id)},
+    ]
+    bad = await client.put(_u(world, "/feedback"), json={"questions": [{"key": "x", "kind": "choice", "label": "One?", "options": ["only"]}]}, headers=h)
+    assert bad.status_code == 422
+    stray = [dict(questions[3], session_id="00000000-0000-0000-0000-000000000001")]
+    assert (await client.put(_u(world, "/feedback"), json={"questions": stray}, headers=h)).status_code == 422
+    assert (await client.put(_u(world, "/feedback"), json={"questions": questions}, headers=h)).status_code == 200
+
+    for reg, answers in ((world["a"], {"overall": 5, "track": "AI", "liked": ["Food", "Talks", "Nope"], "keynote": "Loved it"}),
+                         (world["b"], {"overall": 4, "track": "Nope", "liked": ["Talks"], "keynote": "Too long"})):
+        token = service._survey_token(reg.id)
+        r = await client.post(f"/api/v1/events/{event.id}/feedback/{reg.id}?k={token}", json={"answers": answers})
+        assert r.status_code == 200, r.text
+
+    res = (await client.get(_u(world, "/feedback"), headers=h)).json()["results"]
+    by = {c["key"]: c for c in res["choices"]}
+    assert by["track"]["options"] == [{"option": "Web", "count": 0}, {"option": "AI", "count": 1}, {"option": "Cloud", "count": 0}]
+    assert by["track"]["answered"] == 1  # "Nope" is not an option: dropped
+    assert {o["option"]: o["count"] for o in by["liked"]["options"]} == {"Food": 1, "Talks": 2, "Swag": 0} and by["liked"]["answered"] == 2
+    quote = next(q for q in res["quotes"] if q["text"] == "Loved it")
+    assert quote["name"] == "Sneha J" and quote["session"] == {"id": str(talk.id), "title": "Keynote"}
+    texts = (await client.get(_u(world, "/feedback/texts"), params={"key": "keynote"}, headers=h)).json()["items"]
+    assert {t["text"]: t["name"] for t in texts} == {"Loved it": "Sneha J", "Too long": "Rohan P"}
+
+    show = await client.put(_u(world, f"/feedback/responses/{quote['response_id']}/show"), json={"show": True}, headers=h)
+    assert show.status_code == 200 and show.json()["key"] == "keynote"
+    assert (await client.put(_u(world, f"/feedback/responses/{quote['response_id']}/show"), json={"show": True}, headers=world["other"])).status_code in (403, 404)
+    page = (await client.get(f"/api/v1/clubs/{world['club'].id}/reviews")).json()
+    assert [(i["quote"], i["name"], i["rating"]) for i in page["items"]] == [("Loved it", "Sneha J.", 5)]
+    assert page["items"][0]["session"]["title"] == "Keynote" and page["next_before"] is None
+    await client.put(_u(world, f"/feedback/responses/{quote['response_id']}/show"), json={"show": False}, headers=h)
+    assert (await client.get(f"/api/v1/clubs/{world['club'].id}/reviews")).json()["items"] == []
+
+    csv = await client.get(_u(world, "/feedback/export.csv"), headers=h)
+    assert csv.status_code == 200 and "text/csv" in csv.headers["content-type"]
+    lines = csv.content.decode("utf-8-sig").splitlines()
+    assert lines[0].startswith("Submitted at,Name,Email,How was it?,Best track?,What did you like?,The keynote? (Keynote)")
+    assert any("Food; Talks" in ln and "Sneha J" in ln for ln in lines[1:]) and len(lines) == 3
+    xlsx = await client.get(_u(world, "/feedback/export.csv"), params={"format": "xlsx"}, headers=h)
+    assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"

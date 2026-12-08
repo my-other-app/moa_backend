@@ -7,6 +7,7 @@ from uuid import UUID
 
 import orjson
 
+from pydantic import BaseModel, Field
 from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
@@ -555,6 +556,32 @@ async def feedback_texts(
     return await service.feedback_texts(session, event, key, limit=limit, offset=offset)
 
 
+@router.get("/feedback/export.csv", summary="Every response, one row each (CSV, or format=xlsx), streamed")
+async def feedback_export(session: SessionDep, user: ClubAuth, event_id: int, fmt: FormatQuery = "csv"):
+    from app.api.live import feedback_more
+    from app.core.utils import csv_export, spreadsheet
+
+    event = await deliveries.event_for_club(session, user, event_id)
+    path, name, kind = await feedback_more.export(session, event, fmt)
+    if kind == "xlsx":
+        return spreadsheet.xlsx_response(path, name, cache_control="no-store")
+    return csv_export.csv_response(path, name, cache_control="no-store")
+
+
+class _ShowIn(BaseModel):
+    show: bool
+    # The written answer to quote; omitted: the response's first one.
+    key: Optional[str] = Field(None, max_length=40)
+
+
+@router.put("/feedback/responses/{response_id}/show", summary="Show (or stop showing) a review on the club's page")
+async def feedback_show(session: SessionDep, user: ClubAuth, event_id: int, response_id: UUID, body: _ShowIn) -> dict:
+    from app.api.live import feedback_more
+
+    event = await deliveries.event_for_club(session, user, event_id)
+    return await feedback_more.set_shown(session, event, response_id, show=body.show, key=body.key)
+
+
 @router.put("/feedback", summary="The survey's questions and timing")
 async def put_feedback(session: SessionDep, user: ClubAuth, event_id: int, body: SurveyPatch) -> SurveyOut:
     event = await deliveries.event_for_club(session, user, event_id)
@@ -566,6 +593,15 @@ async def put_feedback(session: SessionDep, user: ClubAuth, event_id: int, body:
 async def send_feedback(request: Request, session: SessionDep, user: ClubAuth, event_id: int) -> SendOut:
     event = await deliveries.event_for_club(session, user, event_id)
     return SendOut(**await service.send_survey(session, event))
+
+
+@public_router.get("/clubs/{club_id}/reviews", summary="The reviews a club chose to show on its page, newest chosen first")
+@limiter.limit("120/minute", key_func=account_or_address)
+async def club_reviews(request: Request, session: SessionDep, club_id: int,
+                       before: Optional[str] = Query(None, max_length=80), limit: int = Query(12, ge=1, le=50)) -> dict:
+    from app.api.live import feedback_more
+
+    return await feedback_more.club_reviews(session, club_id, before=before, limit=limit)
 
 
 @public_router.get("/events/{event_id}/feedback/{registration_id}", summary="The survey, for the guest the link was sent to")

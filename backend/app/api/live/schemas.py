@@ -351,8 +351,13 @@ class PollModerateIn(BaseModel):
 
 class SurveyQuestion(BaseModel):
     key: str = Field(..., min_length=1, max_length=40)
-    kind: Literal["rating", "nps", "text"]
+    # "choice" (batch 3): pick one of `options`, or several with `multiple`.
+    kind: Literal["rating", "nps", "text", "choice"]
     label: str = Field(..., min_length=1, max_length=200)
+    options: Optional[list[str]] = Field(None, max_length=10)
+    multiple: bool = False
+    # The agenda session the question is about (batch 3): shown beside its quotes.
+    session_id: Optional[UUID] = None
 
 
 class SurveyPatch(BaseModel):

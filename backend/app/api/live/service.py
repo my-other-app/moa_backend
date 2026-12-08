@@ -1682,10 +1682,19 @@ def _check_questions(questions: list) -> list:
     out, seen = [], set()
     for q in questions:
         key, kind, label = (q.key or "").strip(), q.kind, " ".join((q.label or "").split())[:200]
-        if not key or key in seen or kind not in ("rating", "nps", "text") or not label:
+        if not key or key in seen or kind not in ("rating", "nps", "text", "choice") or not label:
             raise CustomHTTPException(422, message="Every question needs a kind and some wording, and keys must differ.")
         seen.add(key)
-        out.append({"key": key, "kind": kind, "label": label})
+        item = {"key": key, "kind": kind, "label": label}
+        if kind == "choice":
+            opts = [" ".join(str(o).split())[:80] for o in (getattr(q, "options", None) or [])]
+            opts = [o for o in opts if o]
+            if len(opts) < 2 or len(set(opts)) != len(opts):
+                raise CustomHTTPException(422, message="A choice question needs 2 to 10 different options.", error_code="CHOICE_OPTIONS")
+            item["options"], item["multiple"] = opts, bool(getattr(q, "multiple", False))
+        if getattr(q, "session_id", None):
+            item["session_id"] = str(q.session_id)
+        out.append(item)
     if not out:
         raise CustomHTTPException(422, message="Keep at least one question.")
     return out
@@ -1809,7 +1818,11 @@ async def update_survey(session, event: Events, body) -> dict:
     survey = await survey_of(session, event)
     data = body.model_dump(exclude_unset=True)
     if "questions" in data and body.questions is not None:
-        survey.questions = _check_questions(body.questions)
+        questions = _check_questions(body.questions)
+        from app.api.live import feedback_more
+
+        await feedback_more.check_sessions(session, event, questions)
+        survey.questions = questions
     if data.get("auto_send") is not None:
         survey.auto_send = data["auto_send"]
     if data.get("delay_minutes") is not None:
@@ -2196,6 +2209,11 @@ async def _results(session, survey: FeedbackSurveys, invited: int) -> dict:
         cols += [func.count().filter(ok), func.count().filter(ok & (n >= 9)), func.count().filter(ok & (n <= 6))]
     row = (await session.execute(select(*cols).where(FeedbackResponses.survey_id == survey.id))).one()
     out: dict = {"responses": int(row[0]), "invited": invited, "nps": None, "averages": [], "texts": []}
+    from app.api.live import feedback_more
+
+    # Batch 3, additive: per-option counts, and the latest quotes with who and which session.
+    out["choices"] = [await feedback_more.choice_counts(session, survey.id, q) for q in questions if q.get("kind") == "choice"]
+    out["quotes"] = await feedback_more.latest_quotes(session, survey, TEXTS_SHOWN)
     by_key = {q["key"]: i for _, q, i in plan}
     for q in questions:
         kind = q.get("kind")
@@ -2237,7 +2255,13 @@ async def feedback_texts(session, event: Events, key: str, *, limit: int = 50, o
         select(func.left(v, 2000), FeedbackResponses.submitted_at).where(*where)
         .order_by(FeedbackResponses.submitted_at.desc(), FeedbackResponses.id.desc()).offset(offset).limit(limit)
     )).all()
-    return {"key": key, "total": total, "limit": limit, "offset": offset, "items": [{"text": t, "submitted_at": at} for t, at in rows]}
+    from app.api.live import feedback_more
+
+    # Batch 3, additive: each item also says who, which session, and whether it is on the club page.
+    quotes = await feedback_more.latest_quotes(session, survey, limit, offset, key=key)
+    return {"key": key, "total": total, "limit": limit, "offset": offset, "items": [
+        {"text": t, "submitted_at": at, **({k: q[k] for k in ("response_id", "name", "session", "show_on_club_page")} if q else {})}
+        for (t, at), q in zip(rows, quotes + [None] * (len(rows) - len(quotes)))]}
 
 
 async def feedback_for_club(session, event: Events) -> dict:
@@ -2298,6 +2322,14 @@ async def submit_survey(session, event: Events, reg_id: UUID, token: str, answer
             clean[q["key"]] = int(v)
         elif q["kind"] == "text":
             clean[q["key"]] = " ".join(str(v).split())[:1000]
+        elif q["kind"] == "choice":
+            opts = q.get("options") or []
+            if q.get("multiple"):
+                picked = [o for o in opts if o in (v if isinstance(v, list) else [v])]
+                if picked:
+                    clean[q["key"]] = picked
+            elif isinstance(v, str) and v in opts:
+                clean[q["key"]] = v
     if not clean:
         raise CustomHTTPException(422, message="Answer at least one question.")
     stmt = pg_insert(FeedbackResponses).values(survey_id=survey.id, registration_id=reg.id, answers=clean)

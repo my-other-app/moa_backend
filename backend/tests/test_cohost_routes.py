@@ -92,6 +92,8 @@ ROUTES = {
     "POST /api/v1/events/{event_id}/live/polls/{poll_id}/status": ALLOW,
     "DELETE /api/v1/events/{event_id}/live/polls/{poll_id}": ALLOW,
     "GET /api/v1/events/{event_id}/live/feedback": ALLOW,
+    "GET /api/v1/events/{event_id}/live/feedback/export.csv": ALLOW,  # batch 3
+    "PUT /api/v1/events/{event_id}/live/feedback/responses/{response_id}/show": ALLOW,  # batch 3
     "PUT /api/v1/events/{event_id}/live/feedback": ALLOW,
     "POST /api/v1/events/{event_id}/live/feedback/send": ALLOW,
     "GET /api/v1/events/{event_id}/live/updates": ALLOW,

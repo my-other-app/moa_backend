@@ -363,13 +363,21 @@ class FeedbackSends(AbstractSQLModel):
 
 class FeedbackResponses(AbstractSQLModel):
     __tablename__ = "feedback_responses"
-    __table_args__ = (UniqueConstraint("survey_id", "registration_id", name="uq_feedback_responses_once"),)
+    __table_args__ = (
+        UniqueConstraint("survey_id", "registration_id", name="uq_feedback_responses_once"),
+        # A club's chosen reviews (batch 3, live/feedback_more.club_reviews).
+        sa.Index("ix_feedback_responses_shown", "survey_id", "shown_at", postgresql_where=sa.text("show_on_club_page")),
+    )
 
     id = _uuid_pk()
     survey_id = Column(UUID(as_uuid=True), ForeignKey("feedback_surveys.id", ondelete="CASCADE"), nullable=False, index=True)
     registration_id = Column(UUID(as_uuid=True), ForeignKey("event_registrations_link.id", ondelete="CASCADE"), nullable=False)
     answers = Column(JSON, nullable=False, default=dict)
     submitted_at = Column(TZAwareDateTime(timezone=True), server_default=sa.func.now(), nullable=False)
+    # Shown on the club's page (batch 3): which written answer is quoted, and when it was chosen.
+    show_on_club_page = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    shown_key = Column(String(40), nullable=True)
+    shown_at = Column(TZAwareDateTime(timezone=True), nullable=True)
 
 
 # --- live updates ----------------------------------------------------------------------
