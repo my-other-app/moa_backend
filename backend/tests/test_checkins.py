@@ -397,3 +397,24 @@ async def test_the_check_in_log_exports_every_row_from_the_server(client, sessio
     one = (await client.get(_url(world, "/check-ins/export.csv"), params={"q": "Ananya"}, headers=h)).text.lstrip("﻿").splitlines()
     assert len(one) == 2 and one[1].startswith("Ananya Iyer")
     assert (await client.get(_url(world, "/check-ins/export.csv"), params={"q": "100%"}, headers=h)).text.lstrip("﻿").splitlines()[1:] == []
+
+
+async def test_the_auto_door_opens_at_the_events_own_time(client, session, world):
+    """Batch 3: an `auto` door opens `open_before_minutes` before the start
+    (30 for a new event; events from before keep a day, set by the migration)."""
+    from app.api.checkins.models import DoorMode
+
+    event, h = world["event"], world["club"]
+    got = await client.patch(_url(world, "/gate-settings"), json={"door_mode": "auto"}, headers=h)
+    assert got.status_code == 200 and got.json()["open_before_minutes"] == 30
+    start = event.event_datetime
+    assert event.door_mode is DoorMode.auto
+    assert service.door_open(event, start - timedelta(minutes=29))
+    assert not service.door_open(event, start - timedelta(minutes=31))
+
+    got = await client.patch(_url(world, "/gate-settings"), json={"open_before_minutes": 1440}, headers=h)
+    assert got.json()["open_before_minutes"] == 1440 and got.json()["door_mode"] == "auto"
+    assert service.door_open(event, start - timedelta(hours=23))
+    assert not service.door_open(event, start - timedelta(hours=25))
+    assert (await client.patch(_url(world, "/gate-settings"), json={"open_before_minutes": -1}, headers=h)).status_code == 422
+    assert (await client.patch(_url(world, "/gate-settings"), json={"open_before_minutes": 60 * 24 * 8}, headers=h)).status_code == 422

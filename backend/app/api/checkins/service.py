@@ -48,7 +48,13 @@ def door_open(event: Events, now: Optional[datetime] = None) -> bool:
     now = now or datetime.now(timezone.utc)
     start = event.event_datetime
     end = start + timedelta(hours=event.duration or 0)
-    return start - timedelta(hours=24) <= now <= end + timedelta(minutes=event.close_after_minutes or 240)
+    return start - timedelta(minutes=opens_before(event)) <= now <= end + timedelta(minutes=event.close_after_minutes or 240)
+
+
+def opens_before(event: Events) -> int:
+    """Minutes before the start an `auto` door opens (0 is "at the start")."""
+    v = getattr(event, "open_before_minutes", None)
+    return 30 if v is None else int(v)
 
 
 def _code_filters(code: str) -> list:
@@ -568,6 +574,7 @@ async def counters(session, event_id: int) -> dict:
 def gate_settings(event: Events) -> dict:
     return {
         "door_mode": (event.door_mode or DoorMode.open).value, "close_after_minutes": event.close_after_minutes or 240,
+        "open_before_minutes": opens_before(event),
         "spot_registration_checks_in": bool(event.spot_registration_checks_in), "capture_contact_at_gate": bool(event.capture_contact_at_gate),
         "require_contact_at_gate": bool(event.require_contact_at_gate),
     }
@@ -577,7 +584,7 @@ async def update_gate_settings(session, event: Events, body) -> dict:
     changes = body.model_dump(exclude_unset=True)
     if "door_mode" in changes and changes["door_mode"] is not None:
         event.door_mode = DoorMode(changes["door_mode"])
-    for key in ("close_after_minutes", "spot_registration_checks_in", "capture_contact_at_gate", "require_contact_at_gate"):
+    for key in ("close_after_minutes", "open_before_minutes", "spot_registration_checks_in", "capture_contact_at_gate", "require_contact_at_gate"):
         if changes.get(key) is not None:
             setattr(event, key, changes[key])
     await session.commit()

@@ -165,7 +165,7 @@ def test_the_hint_order():
     assert row_hint(full, 3, 0, 0, 2, now) == {"kind": "requests_waiting", "at": None, "count": 2, "of": None, "missing": None}
     from app.api.checkins.models import DoorMode
 
-    soon = Events(**base, event_datetime=now + timedelta(hours=5))
+    soon = Events(**base, event_datetime=now + timedelta(minutes=20))  # a new event's door opens 30 min before (batch 3)
     assert row_hint(soon, 1, 0, 0, 0, now) == {"kind": "doors_open", "at": None, "count": 0, "of": 1, "missing": None}
     soon.door_mode = DoorMode.closed
     assert row_hint(soon, 1, 0, 0, 0, now)["kind"] == "starts_soon"

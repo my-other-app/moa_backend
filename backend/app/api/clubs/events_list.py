@@ -14,7 +14,7 @@ from sqlalchemy.dialects.postgresql import INTERVAL
 from sqlalchemy.orm import joinedload
 
 from app.api.checkins.models import CheckIns
-from app.api.checkins.service import door_open
+from app.api.checkins.service import door_open, opens_before
 from app.api.closeout.models import EventStatus
 from app.api.events.models import EventRegistrationsLink, Events
 from app.api.finance.service import _per_event
@@ -33,10 +33,11 @@ def ends_at(event: Events) -> datetime:
 
 
 def door_is_open(event: Events, now: datetime) -> bool:
-    """The gate admits now: its switch says so, and the event is within a day either side."""
+    """The gate admits now: its switch says so, and the event is within its
+    opening time before the start and its closing time after the end."""
     if not door_open(event, now):
         return False
-    return event.event_datetime - timedelta(hours=24) <= now <= ends_at(event) + timedelta(minutes=event.close_after_minutes or 240)
+    return event.event_datetime - timedelta(minutes=opens_before(event)) <= now <= ends_at(event) + timedelta(minutes=event.close_after_minutes or 240)
 
 
 def registration_open(event: Events, regs: int, now: datetime) -> bool:

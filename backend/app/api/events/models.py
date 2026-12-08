@@ -142,10 +142,12 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     club_id = Column(Integer, ForeignKey("clubs.id"), nullable=True)
     ticket_template_id = Column(Integer, ForeignKey("ticket_templates.id"), nullable=True)
     certificate_template_id = Column(Integer, ForeignKey("certificate_templates.id"), nullable=True)
-    # The door. `open` admits anyone with a ticket at any time; `auto` opens a
-    # day before the start and closes `close_after_minutes` past the end.
+    # The door. `open` admits anyone with a ticket at any time; `auto` opens
+    # `open_before_minutes` before the start (30 for new events; events from
+    # before batch 3 keep 1440, a day) and closes `close_after_minutes` past the end.
     door_mode = Column(Enum(DoorMode), nullable=False, default=DoorMode.open)
     close_after_minutes = Column(Integer, nullable=False, default=240)
+    open_before_minutes = Column(Integer, nullable=False, default=30, server_default=sa.text("30"))
     # Whether a guest registered at the desk is admitted by the same stroke.
     spot_registration_checks_in = Column(Boolean, nullable=False, default=True)
     capture_contact_at_gate = Column(Boolean, nullable=False, default=False)

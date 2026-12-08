@@ -28,7 +28,7 @@ class DoorMode(enum.Enum):
     """Whether the door admits anyone right now."""
 
     open = "open"
-    # Open from a day before the start until `close_after_minutes` past the end.
+    # Open from `open_before_minutes` before the start until `close_after_minutes` past the end.
     auto = "auto"
     closed = "closed"
 

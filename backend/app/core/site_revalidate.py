@@ -81,7 +81,7 @@ EVENT_QUIET = _STAMPS | frozenset({
     "page_views", "going_count",
     "admission_seq", "admission_prefix", "admission_digits", "admission_include_code",
     "ticket_template_id", "certificate_template_id",
-    "door_mode", "close_after_minutes", "spot_registration_checks_in",
+    "door_mode", "close_after_minutes", "open_before_minutes", "spot_registration_checks_in",
     "capture_contact_at_gate", "require_contact_at_gate",
     "reprint_policy", "auto_print_badges", "preprinted_carries",
     "self_check_in_enabled", "self_check_in_verify", "self_check_in_print", "kiosk_pin",
