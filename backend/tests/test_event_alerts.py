@@ -72,9 +72,13 @@ async def test_a_stranger_confirms_by_mail_gets_a_digest_once_and_unsubscribes(c
     await make_event(club=club, created_by=owner, name="Pottery Night", event_datetime=now + timedelta(days=4), lifecycle=EventStatus.published)
     await session.commit()
     await _due(session, row.id)
-    digest = [m for m in mails if m["subject"].startswith("1 new event")]
+    digest = [m for m in mails if m["subject"].startswith("This week: 1 new event")]
     assert len(digest) == 1 and "Robotics Night" in digest[0]["text"] and "Pottery" not in digest[0]["text"]
     assert digest[0]["headers"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
+    # Batch 7: the digest is weekly -- the next one a week on.
+    await session.refresh(row)
+    assert row.next_run_at - row.last_sent_at == timedelta(days=7)
+    assert service.out(row)["frequency"] == "weekly"
     # Nothing newer: no second mail.
     await session.refresh(row)
     row.next_run_at = now - timedelta(minutes=1)
@@ -83,7 +87,7 @@ async def test_a_stranger_confirms_by_mail_gets_a_digest_once_and_unsubscribes(c
     from app.core import jobs
 
     await jobs.settle()
-    assert len([m for m in mails if m["subject"].startswith("1 new event")]) == 1
+    assert len([m for m in mails if m["subject"].startswith("This week: 1 new event")]) == 1
     path, a, t = _link(digest[0], "unsubscribe")
     assert "stopped" in (await client.post(path, params={"a": a, "t": t})).text
     await session.refresh(row)

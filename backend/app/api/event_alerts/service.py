@@ -36,13 +36,16 @@ MAX_PER_EMAIL = 20
 CONFIRM_DAYS = 7
 #: A confirmation mail is sent again for the same alert at most this often.
 RESEND_AFTER = timedelta(minutes=10)
-#: A search digest at most this often; a club's next event is looked for this often.
-DIGEST_EVERY = timedelta(hours=24)
+#: A search digest at most this often (weekly since batch 7: the owner's
+#: decision, as Figma's box says); a club's next event is looked for this
+#: often and told in a single mail of its own.
+DIGEST_EVERY = timedelta(days=7)
+FREQUENCY = "weekly"
 CLUB_NEXT_EVERY = timedelta(hours=1)
 #: "Tell me about the next one" gives up after a year without one.
 CLUB_NEXT_LIFETIME = timedelta(days=365)
-#: Events in one digest.
-DIGEST_MAX = 8
+#: Events in one digest (a week's worth).
+DIGEST_MAX = 12
 
 FILTER_KEYS = {"q": str, "category": int, "topic": str, "interest": int, "type": str, "price": str, "lat": float, "lng": float, "radius_km": float}
 TYPES, PRICES = ("any", "in_person", "online"), ("any", "free", "paid")
@@ -116,6 +119,9 @@ def out(a: EventAlerts) -> dict:
         "source_event_id": a.source_event_id, "status": "active" if a.confirmed_at else "confirm_sent",
         "created_at": a.created_at.isoformat() if a.created_at else None,
         "last_sent_at": a.last_sent_at.isoformat() if a.last_sent_at else None,
+        # Batch 7: a search alert is a weekly digest; "Tell me about the next one" is one mail.
+        "frequency": FREQUENCY if a.kind == "search" else "once",
+        "next_run_at": a.next_run_at.isoformat() if a.next_run_at and a.confirmed_at and not a.ended_at else None,
     }
 
 
@@ -333,11 +339,12 @@ async def digest(session, alert_id) -> dict:
         return {"sent": 0}
     unsubscribe_link = link(row.id, "unsubscribe")
     if row.kind == "search":
-        subject = f"{len(hits)} new event{'s' if len(hits) != 1 else ''}: {_what(row)}"[:150]
+        subject = f"This week: {len(hits)} new event{'s' if len(hits) != 1 else ''} for {_what(row)}"[:150]
     else:
         subject = f"{hits[0]['club']['name'] if hits[0].get('club') else 'The club'} announced its next event"[:150]
     lines = [f"{c['name']} · {_when(c['starts_at'])}" + (f" · {c['club']['name']}" if c.get("club") else "") + f"\n{c['url']}" for c in hits]
-    paragraphs = [f"New since we last wrote, for {_what(row)}:", *lines]
+    intro = f"New this week, for {_what(row)}:" if row.kind == "search" else f"New since we last wrote, for {_what(row)}:"
+    paragraphs = [intro, *lines]
     footer = "You asked for these emails. Stop them with the link: " + unsubscribe_link
     button = ("See it" if len(hits) == 1 else "See them all", hits[0]["url"] if len(hits) == 1 else _list_url(row))
     await asyncio.to_thread(
