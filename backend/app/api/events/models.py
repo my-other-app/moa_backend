@@ -559,6 +559,9 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
     admission_no = Column(String(40), nullable=True)
     # The tracking link whose code this sign-up carried, when it came through one.
     tracking_link_id = Column(UUID(as_uuid=True), ForeignKey("tracking_links.id", ondelete="SET NULL"), nullable=True)
+    #: The UTM tags the page carried when no tracking link matched (E3):
+    #: {source, medium, campaign, content}, each at most 80 characters.
+    utm = Column(sa.JSON, nullable=True)
     volunteer_id = Column(Integer, ForeignKey("volunteers.id"), nullable=True)
 
     is_won = Column(Boolean, nullable=False, default=False)

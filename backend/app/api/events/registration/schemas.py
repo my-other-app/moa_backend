@@ -42,6 +42,18 @@ class EventRegistrationResponse(CustomBaseModel):
 from app.api.store.schemas import StorePick  # noqa: E402
 
 
+class UtmIn(CustomBaseModel):
+    source: str | None = Field(None, max_length=80)
+    medium: str | None = Field(None, max_length=80)
+    campaign: str | None = Field(None, max_length=80)
+    content: str | None = Field(None, max_length=80)
+
+    def kept(self) -> dict | None:
+        """The tags given, trimmed; None when there are none."""
+        out = {k: v.strip() for k, v in self.model_dump().items() if isinstance(v, str) and v.strip()}
+        return out or None
+
+
 class EventRegistrationRequest(CustomBaseModel):
     full_name: str = Field(..., max_length=100, min_length=3)
     email: EmailStr = Field(...)
@@ -53,6 +65,9 @@ class EventRegistrationRequest(CustomBaseModel):
     organization: str | None = Field(None, max_length=200)
     #: The tracking link's code the page carried, so the sign-up is credited to it.
     ref: str | None = Field(None, max_length=16)
+    #: The UTM tags on the page's address (E3), kept when no tracking link
+    #: matched so the guest list can say where they came from.
+    utm: UtmIn | None = Field(None)
     #: What they picked from the event's shelf; paid with the ticket.
     store: list[StorePick] | None = Field(None, max_length=20)
     #: "Send my ticket and event reminders on WhatsApp", ticked: the consent
@@ -190,6 +205,9 @@ class EventRegistrationPublicMin(CustomBaseModel):
     #: The required questions they haven't validly answered, keys in form
     #: order; [] when none (app/api/missing_answers).
     missing_answers: list[str] = Field(default_factory=list)
+    #: Where they came from, one line (E3): the tracking link's name and tags,
+    #: else the page's UTM tags, else "Walk-up at the door"; null for none.
+    source: str | None = Field(None)
 
 
 class SetWinnerRequest(CustomBaseModel):

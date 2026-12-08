@@ -328,6 +328,7 @@ async def add_registration(
     by_organiser: bool = False,
     now: datetime | None = None,
     from_request=None,
+    utm: dict | None = None,
 ) -> EventRegistrationsLink:
     """A new registration, priced (`priced`: ticketing.quote's answer), its
     place taken and the row inserted, in the caller's transaction: flushed,
@@ -383,6 +384,8 @@ async def add_registration(
         from app.api.links import service as links
 
         await links.attribute_registration(session, registration, db_event, tracking_ref)
+    if registration.tracking_link_id is None and utm:
+        registration.utm = utm
 
     # Now the event's row, and the place, in one statement. On a free
     # event the cap is the lower of the organiser's and the plan's; a paid
@@ -431,6 +434,7 @@ async def register_event(
     notify: bool = True,
     relaxed_fields: bool = False,
     tracking_ref: str | None = None,
+    utm: dict | None = None,
     store_picks: list | None = None,
     claim_existing: bool = True,
     by_organiser: bool = False,
@@ -630,7 +634,7 @@ async def register_event(
         registration = await add_registration(
             session, db_event, priced, full_name=full_name, email=email, phone=phone, user_id=user_id,
             additional_details=additional_details, whatsapp_opt_in=whatsapp_opt_in, role=role,
-            tracking_ref=tracking_ref, by_organiser=by_organiser, now=now,
+            tracking_ref=tracking_ref, by_organiser=by_organiser, now=now, utm=utm,
         )
 
         if store_picks:
@@ -874,6 +878,9 @@ async def list_event_registrations(
     from app.api.ticketing import types as ticket_types
 
     type_names = await ticket_types.names(session, [r.ticket_type_id for r in registrations])
+    from app.api.links import source as sources
+
+    came_from = await sources.lines(session, registrations)
     
     # Manually serialize to avoid Pydantic validation errors with nested SQLAlchemy models
     serialized_results = []
@@ -967,6 +974,7 @@ async def list_event_registrations(
                 "admission_no": reg.admission_no,
                 "ticket_type_id": reg.ticket_type_id,
                 "ticket_type_name": type_names.get(reg.ticket_type_id),
+                "source": came_from.get(reg.id),
                 # The required questions they haven't validly answered, in form
                 # order; none for a revoked ticket, which nobody asks.
                 "missing_answers": [] if reg.ticket_revoked_at is not None else form.missing(reg.additional_details),

@@ -842,3 +842,14 @@ async def test_the_team_note_is_private_and_audited(client, session, shop):
     assert [r.summary for r in rows] == ["Added the team note", "Cleared the team note"]
     long = await client.put(url, json={"note": "x" * 1001}, headers=shop.h)
     assert long.status_code == 422
+
+
+async def test_a_request_keeps_its_utm_tags_and_the_registration_gets_them(client, session, shop):
+    from app.api.events.models import EventRegistrationsLink
+
+    req = (await ask(client, shop.event, 91, utm={"source": "whatsapp", "medium": "group"})).json()["approval"]
+    page = (await listing(client, shop)).json()
+    assert next(i for i in page["items"] if i["id"] == req["id"])["source"] == "whatsapp / group"
+    assert (await approve(client, shop, ids=[req["id"]])).status_code == 200
+    kept = await session.scalar(select(EventRegistrationsLink.utm).where(EventRegistrationsLink.email == "asker91@example.com"))
+    assert kept == {"source": "whatsapp", "medium": "group"}

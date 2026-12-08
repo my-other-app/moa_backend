@@ -106,6 +106,8 @@ class RequestClubItem(CustomBaseModel):
     #: (approve, decline or decline_quiet), and its note.
     decision: Optional[str] = None
     decision_note: Optional[str] = None
+    #: Where they came from, one line (E3; app/api/links/source.py).
+    source: Optional[str] = None
     #: The team's private note (E2): never shown to the guest.
     team_note: Optional[str] = None
     team_note_at: Optional[datetime] = None

@@ -239,7 +239,7 @@ async def submit(
     session, event, *, full_name: str, email: str, phone: Optional[str], user, answers: Optional[dict],
     ticket_type_id: Optional[int] = None, discount_code: Optional[str] = None, whatsapp_opt_in: bool = False,
     club_updates_whatsapp: bool = False, tracking_ref: Optional[str] = None, ticket_key: Optional[str] = None,
-    any_type: bool = False,
+    any_type: bool = False, utm: Optional[dict] = None,
 ) -> Submitted:
     """The form's request: the open one this person already has, or a new one.
 
@@ -310,6 +310,8 @@ async def submit(
         tracking_link_id=await _tracking_link(session, event, tracking_ref), status=PENDING, token=new_token(),
         submitted_at=now, created_at=now, updated_at=now,
     )
+    if req.tracking_link_id is None and utm:
+        req.utm = utm
     try:
         async with session.begin_nested():
             session.add(req)
@@ -408,7 +410,10 @@ async def _context(session, reqs: list) -> dict:
     if entry_ids:
         entries = {w.id: w for w in (await session.scalars(select(WaitlistEntries).where(WaitlistEntries.id.in_(entry_ids)))).all()}
     names = await types_mod.names(session, [r.ticket_type_id for r in reqs if r.ticket_type_id is not None])
-    return {"events": events, "regs": regs, "entries": entries, "names": names}
+    from app.api.links import source as sources
+
+    return {"events": events, "regs": regs, "entries": entries, "names": names,
+            "sources": await sources.lines(session, reqs)}
 
 
 def _pay(req, ctx: dict, now: datetime) -> Optional[dict]:
@@ -815,6 +820,7 @@ def _club_item(r: RegistrationRequests, ctx: dict, form, now: datetime) -> dict:
         # Decide-then-send: the decision kept, not sent yet.
         "decision": r.decision if r.status == PENDING else None,
         "decision_note": r.decision_note if r.status == PENDING else None,
+        "source": ctx.get("sources", {}).get(r.id),
         "team_note": r.team_note,
         "team_note_at": r.team_note_at,
         "team_note_by_name": r.team_note_by_name,
@@ -998,6 +1004,7 @@ class _Snap:
     whatsapp_opt_in: bool
     tracking_link_id: Optional[uuid.UUID]
     registration_id: Optional[uuid.UUID]
+    utm: Optional[dict] = None
 
     @classmethod
     def of(cls, r: RegistrationRequests) -> "_Snap":
@@ -1005,6 +1012,7 @@ class _Snap:
             id=r.id, user_id=r.user_id, full_name=r.full_name, email=r.email, phone=r.phone,
             ticket_type_id=r.ticket_type_id, discount_code=r.discount_code, answers=r.answers,
             whatsapp_opt_in=bool(r.whatsapp_opt_in), tracking_link_id=r.tracking_link_id, registration_id=r.registration_id,
+            utm=r.utm,
         )
 
 
@@ -1270,7 +1278,7 @@ async def _confirm_one(session, event, req: RegistrationRequests, snap: _Snap, r
             reg = await registration.add_registration(
                 session, event, priced, full_name=snap.full_name, email=snap.email, phone=snap.phone, user_id=user_id,
                 additional_details=snap.answers, whatsapp_opt_in=snap.whatsapp_opt_in,
-                tracking_link_id=snap.tracking_link_id, by_organiser=True, now=now, from_request=snap.id,
+                tracking_link_id=snap.tracking_link_id, by_organiser=True, now=now, from_request=snap.id, utm=snap.utm,
             )
             req.registration_id = reg.id
             from app.api.guidelines import service as guidelines

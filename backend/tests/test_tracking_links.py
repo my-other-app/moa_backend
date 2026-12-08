@@ -187,3 +187,27 @@ async def test_the_page_reads_every_link_of_the_club_with_its_days_channels_and_
     assert (await client.get(f"/api/v1/clubs/links/{poster['id']}/detail", headers=world["rival"])).status_code == 404
     assert (await client.get(_event_url(world, f"/{bio['id']}/detail"), headers=h)).status_code == 404
     assert (await client.get(_event_url(world, f"/{unshared['id']}/detail"), headers=h)).json()["clicks"] == 0
+
+
+async def test_the_guest_list_says_where_each_guest_came_from(client, session, world):
+    h, event = world["h"], world["event"]
+    link = (await client.post(_event_url(world), json={"name": "Freshers fair QR", "utm_source": "poster_qr", "utm_medium": "print"}, headers=h)).json()
+    await _register(client, event.id, ref=link["code"], email="via-link@example.com")
+    tagged = {"full_name": "Tagged Guest", "email": "via-utm@example.com", "phone": "9123400001",
+              "utm": {"source": " newsletter ", "medium": "email", "campaign": "dec-drop", "content": ""}}
+    assert (await client.post(f"/api/v1/events/registration/{event.id}/register", json=tagged)).status_code == 200
+    # A link matched wins over the tags; tags are not kept then.
+    both = {"full_name": "Both Guest", "email": "via-both@example.com", "phone": "9123400002", "ref": link["code"],
+            "utm": {"source": "ignored"}}
+    assert (await client.post(f"/api/v1/events/registration/{event.id}/register", json=both)).status_code == 200
+    await _register(client, event.id, email="plain-source@example.com")
+
+    rows = (await client.get(f"/api/v1/events/registration/{event.id}/list?limit=50", headers=h)).json()
+    items = rows.get("items") or rows.get("data") or rows.get("results")
+    got = {i["email"]: i["source"] for i in items}
+    assert got["via-link@example.com"] == "Freshers fair QR · poster_qr / print"
+    assert got["via-utm@example.com"] == "newsletter / email · dec-drop"
+    assert got["via-both@example.com"] == "Freshers fair QR · poster_qr / print"
+    assert got["plain-source@example.com"] is None
+    kept = await session.scalar(select(EventRegistrationsLink.utm).where(EventRegistrationsLink.email == "via-both@example.com"))
+    assert kept is None

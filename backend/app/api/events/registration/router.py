@@ -143,6 +143,7 @@ async def register_event(
         event_id=event_id,
         additional_details=additional_details if additional_details else None,
         tracking_ref=registration.ref or ref,
+        utm=registration.utm.kept() if registration.utm else None,
         store_picks=registration.store,
         claim_existing=claim_existing,
         # Only when the form said either way: a client that never shows the
@@ -226,6 +227,7 @@ async def _request_instead(session, background_tasks, event: Events, registratio
         ticket_key=registration.ticket_key,
         discount_code=registration.discount_code, whatsapp_opt_in=bool(registration.whatsapp_opt_in),
         club_updates_whatsapp=bool(registration.club_updates_whatsapp), tracking_ref=registration.ref or ref,
+        utm=registration.utm.kept() if registration.utm else None,
     )
     req = done.request
     from app.api.guidelines import service as guidelines

@@ -70,6 +70,8 @@ class RegistrationRequests(AbstractSQLModel, TimestampsMixin):
     club_updates_whatsapp = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     #: The club's tracking link the page carried; credited on confirmation.
     tracking_link_id = Column(UUID(as_uuid=True), ForeignKey("tracking_links.id", ondelete="SET NULL"), nullable=True)
+    #: UTM tags when no tracking link matched (E3); copied to the registration.
+    utm = Column(sa.JSON, nullable=True)
     status = Column(String(12), nullable=False, default=PENDING, server_default=PENDING)
     #: The guest's status link's secret (url-safe).
     token = Column(String(64), nullable=False)
