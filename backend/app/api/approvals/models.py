@@ -22,6 +22,7 @@ A request's life (`status`), forward only but for the club's reopen:
 import uuid
 
 import sqlalchemy as sa
+from app.core.utils import answer_search
 from sqlalchemy import Boolean, CheckConstraint, Column, ForeignKey, Integer, Numeric, String
 from sqlalchemy.dialects.postgresql import JSONB, UUID
 
@@ -139,6 +140,11 @@ class RegistrationRequests(AbstractSQLModel, TimestampsMixin):
         # status tab: walked in order from the cursor, with no sort of the event's requests.
         sa.Index("ix_registration_requests_event_name", "event_id", "status", sa.func.lower(full_name), "id"),
         sa.Index("ix_registration_requests_event_email", "event_id", "status", sa.func.lower(email), "id"),
+        # Search by name, email, phone or answer (app/core/utils/answer_search.py).
+        sa.Index(
+            "ix_registration_requests_search_trgm", sa.text(f"({answer_search.REQUESTS_SQL}) gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
         # The outcomes not sent yet: the Review list's count and the send.
         sa.Index(
             "ix_registration_requests_unsent", "event_id", "submitted_at", "id",

@@ -256,3 +256,17 @@ def test_a_workbook_with_too_many_parts_is_refused():
         excel.check_workbook(many)
     assert refused.value.status_code == 413
     excel.check_workbook(b"not a zip at all")  # left to the parser
+
+
+async def test_the_guest_list_search_matches_answers_but_not_question_keys(client, session, world):
+    """3b: `search` also finds a guest by what they answered (the values,
+    through the trigram index), never by a question's key."""
+    world["a"].additional_details = {"college": "Govt Engineering College, Thrissur", "tshirt": ["M"]}
+    await session.commit()
+    e = _base(world)
+    names = lambda r: [row["full_name"] for row in r.json()["items"]]  # noqa: E731
+    assert names(await client.get(f"{e}/list", params={"search": "thrissur"}, headers=world["club"])) == ["Ananya Iyer"]
+    assert names(await client.get(f"{e}/list", params={"search": "tshirt"}, headers=world["club"])) == []
+    assert names(await client.get(f"{e}/list", params={"search": "sita"}, headers=world["club"])) == ["Sita Raman"]
+    # LIKE's own characters are typed, not wildcards.
+    assert names(await client.get(f"{e}/list", params={"search": "%"}, headers=world["club"])) == []

@@ -768,3 +768,14 @@ async def test_decide_then_send_keeps_decisions_private_until_the_club_sends_the
     # Off again: a decision goes out at once, as before.
     await client.put(f"{API}/events/registration/{shop.event.id}/requests/settings", json={"hold_outcomes": False}, headers=shop.h)
     assert (await approve(client, shop, ids=[later["id"]])).json()["approved"][0]["id"] == later["id"]
+
+
+
+async def test_the_review_queue_search_matches_answers(client, shop):
+    """3b: `q` also matches what they answered (values only), paged as ever."""
+    a = (await ask(client, shop.event, 130, additional_details={"college": "CET Trivandrum"})).json()["approval"]["id"]
+    await ask(client, shop.event, 131, additional_details={"college": "NIT Calicut"})
+    found = (await listing(client, shop, q="trivandrum")).json()
+    assert [i["id"] for i in found["items"]] == [a]
+    assert (await listing(client, shop, q="college")).json()["items"] == []
+    assert len((await listing(client, shop, q="asker13", limit=1)).json()["items"]) == 1

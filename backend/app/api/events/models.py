@@ -15,6 +15,7 @@ from sqlalchemy import (
     UniqueConstraint,
 )
 from sqlalchemy.orm import deferred, relationship
+from app.core.utils import answer_search
 import sqlalchemy as sa
 from sqlalchemy import DDL, event as sa_event
 
@@ -559,6 +560,11 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
     volunteer = relationship("Volunteer")
 
     __table_args__ = (
+        # Search by name, email, phone, ticket id or answer (app/core/utils/answer_search.py).
+        sa.Index(
+            "ix_registrations_search_trgm", sa.text(f"({answer_search.REGISTRATIONS_SQL}) gin_trgm_ops"),
+            postgresql_using="gin",
+        ),
         # One live registration per account per event. Only the live one:
         # the old UNIQUE(event_id, user_id, is_deleted) allowed a single
         # retired row too, so a second removal of the same guest was a 500.

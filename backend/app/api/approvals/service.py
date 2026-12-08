@@ -640,7 +640,7 @@ def decode_cursor(value: Optional[str], sort: str = "submitted") -> Optional[tup
 
 
 def _search(q: Optional[str], *, whole_codes: bool = False):
-    """Name, email or phone contains `q`. `whole_codes` (door staff, who read
+    """Name, email, phone or an answer contains `q`. `whole_codes` (door staff, who read
     the list masked: club_access.door): an email or a phone only typed whole,
     so the search cannot spell out what the mask hides a character at a time."""
     q = (q or "").strip()[:100]
@@ -649,7 +649,10 @@ def _search(q: Optional[str], *, whole_codes: bool = False):
     pattern = "%" + q.replace("\\", "\\\\").replace("%", "\\%").replace("_", "\\_") + "%"
     if whole_codes:
         return or_(R.full_name.ilike(pattern, escape="\\"), func.lower(R.email) == q.lower(), R.phone == q)
-    return or_(R.full_name.ilike(pattern, escape="\\"), R.email.ilike(pattern, escape="\\"), R.phone.ilike(pattern, escape="\\"))
+    # Name, email, phone or any answer, through the trigram index (app/core/utils/answer_search.py).
+    from app.core.utils import answer_search
+
+    return answer_search.requests_match(q)
 
 
 def descending_by_default(sort: str, status: Optional[str]) -> bool:

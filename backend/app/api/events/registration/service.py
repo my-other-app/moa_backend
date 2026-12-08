@@ -800,14 +800,12 @@ async def list_event_registrations(
             | (EventRegistrationsLink.ticket_id == term.upper())
             | (EventRegistrationsLink.ticket_id == term)
         )
-    elif search:
-        search_pattern = f"%{search}%"
-        conditions.append(
-            (EventRegistrationsLink.full_name.ilike(search_pattern))
-            | (EventRegistrationsLink.email.ilike(search_pattern))
-            | (EventRegistrationsLink.phone.ilike(search_pattern))
-            | (EventRegistrationsLink.ticket_id.ilike(search_pattern))
-        )
+    elif search and search.strip():
+        # Name, email, phone, ticket id or any answer, through the trigram
+        # index (app/core/utils/answer_search.py).
+        from app.core.utils import answer_search
+
+        conditions.append(answer_search.registrations_match(search))
     if delivery == "not_delivered":
         # Nothing sent, nothing that worked, or something that came back. A
         # guest reached on any channel is not here.
