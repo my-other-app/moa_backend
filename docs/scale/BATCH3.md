@@ -6,10 +6,11 @@ Tests: one file at a time on a private DB (`moa_backend_test_b3`). Access: batch
 | # | Change | Endpoints / fields | Migration | Tests | Status |
 |---|---|---|---|---|---|
 | 1 | G1/D4/D5 what needs you | `GET /admin/needs-you` (any admin; cached 30 s, hot_reads) → {total, counts{key:n}, queues:[{key,label,count,oldest_at\|due_at, extras}], generated_at, cache_seconds}. Keys: support (+late), club_applications, flagged_content, disputes (+due_at, due_soon 48 h), refunds_failed, mail_unanswered, whatsapp_unanswered, jobs_stuck (+dead_today), duplicate_speakers. One SQL statement of partial-index counts. "Failed payouts": payouts are manual records with no failed state, so failed club refunds stand in | `b3_queue_ix`: 2 partial indexes CONCURRENTLY | test_admin_console.py | done |
+| 2 | G2/D3 platform health + G29/D22 job figures | `GET /admin/health` (any admin; cached 15 s) → {status, api{revision}, database{latency_ms}, redis, queue{waiting, running, stuck, failed_today, oldest_waiting_seconds, queues[], runners, mode}, mail{provider, last_24h{attempted, sent, failed, bounced, delivered, confirmed, delivered_pct}}, whatsapp{templates{approved,total,missing,checked_at}\|null}, push{topics}, payments{mode, disputes_open, refunds_failed}, webhooks{failing}, generated_at}; each part status ok·warn·down·off. `GET /admin/jobs-summary` (SEE_INTERNAL) → the queue figures alone. No outside call on the request path (WhatsApp from the templates cache; Firebase init is cached) | `b3_delivery_health_ix`: (created_at) INCLUDE (status, outcome) WHERE channel='email' on deliveries + message_deliveries, CONCURRENTLY | test_admin_console.py | done |
 
 ## Migrations
 
-Chain after `admin_password_resets`: `b3_queue_ix` → …
+Chain after `admin_password_resets`: `b3_queue_ix` → `b3_delivery_health_ix` → …
 
 ## Frontend notes
 

@@ -35,3 +35,25 @@ async def test_needs_you_is_for_admins(client, make_user, mint_token):
     user = await make_user(email="ny-nope@example.com")
     r = await client.get("/api/v1/admin/needs-you", headers=auth_header(await mint_token(user)))
     assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_health_panel_and_jobs_summary(client, make_admin, mint_token):
+    admin = await make_admin(email="hl-admin@example.com", role=AdminRoles.support)
+    h = auth_header(await mint_token(admin))
+    r = await client.get("/api/v1/admin/health", headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    for part in ("api", "database", "queue", "mail", "whatsapp", "push", "payments", "webhooks"):
+        assert body[part]["status"] in ("ok", "warn", "down", "off"), part
+    assert body["database"]["status"] in ("ok", "warn")
+    assert body["mail"]["last_24h"]["attempted"] == 0 and body["mail"]["last_24h"]["delivered_pct"] is None
+    jobs = (await client.get("/api/v1/admin/jobs-summary", headers=h)).json()
+    assert {"waiting", "running", "stuck", "failed_today", "queues"} <= set(jobs)
+
+
+@pytest.mark.asyncio
+async def test_jobs_summary_refuses_a_viewer(client, make_admin, mint_token):
+    viewer = await make_admin(email="hl-viewer@example.com", role=AdminRoles.viewer)
+    r = await client.get("/api/v1/admin/jobs-summary", headers=auth_header(await mint_token(viewer)))
+    assert r.status_code == 403

@@ -85,6 +85,8 @@ class Deliveries(AbstractSQLModel, TimestampsMixin):
         sa.Index("ix_deliveries_unfinished", "event_id", "kind", postgresql_where=sa.text("status IN ('pending', 'sending')")),
         # The event's delivery log, in its order, a page at a time (keyset).
         sa.Index("ix_deliveries_event_log", "event_id", sa.text("sent_at DESC NULLS LAST"), sa.text("created_at DESC"), sa.text("id DESC")),
+        # Delivery health: email outcomes over a window (migration b3_delivery_health_ix).
+        sa.Index("ix_deliveries_email_created", "created_at", postgresql_include=["status", "outcome"], postgresql_where=sa.text("channel = 'email'")),
     )
 
     id = Column(
