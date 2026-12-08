@@ -195,6 +195,7 @@ def thread_out(t: PlatformMailThreads) -> dict:
         "last_from": t.last_from,
         "snippet": t.snippet or "",
         "has_attachments": bool(t.has_attachments),
+        "support_case_id": getattr(t, "support_case_id", None),
     }
 
 

@@ -3,7 +3,7 @@ from __future__ import annotations
 
 from typing import Optional
 
-from fastapi import APIRouter, Query
+from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.admin_console import needs_you as needs_you_mod
@@ -113,3 +113,37 @@ async def my_week(session: SessionDep, user: AdminAuth) -> dict:
     from app.api.admin_console import my_week as week
 
     return await week.my_week(session, user.id)
+
+
+# ─── Mail / WhatsApp into a support case (G6) ────────────────────────────────
+
+
+class ToCaseIn(BaseModel):
+    topic: Optional[str] = Field(None, max_length=30)
+    priority: Optional[str] = Field(None, pattern="^(low|normal|high|urgent)$")
+
+
+async def _case_answer(session, case, created: bool) -> dict:
+    return {"created": created, "case": {"id": case.id, "number": case.number, "subject": case.subject, "status": case.status,
+                                         "assignee_id": case.assignee_id}}
+
+
+@router.post("/mail/threads/{thread_id}/to-case", summary="Turn a shared-inbox thread into a support case (once)")
+async def mail_to_case(thread_id: int, request: Request, session: SessionDep, user: AdminAuth, body: Optional[ToCaseIn] = None) -> dict:
+    from app.api.admin_console import to_case
+
+    body = body or ToCaseIn()
+    case, created = await to_case.from_mail(session, user, thread_id, topic=body.topic, priority=body.priority, request=request)
+    await session.commit()
+    return await _case_answer(session, case, created)
+
+
+@router.post("/whatsapp/inbox/{conversation_id}/to-case", summary="Turn a WhatsApp chat into a support case (once)")
+async def whatsapp_to_case(conversation_id: int, request: Request, session: SessionDep, user: AdminAuth,
+                           body: Optional[ToCaseIn] = None) -> dict:
+    from app.api.admin_console import to_case
+
+    body = body or ToCaseIn()
+    case, created = await to_case.from_whatsapp(session, user, conversation_id, topic=body.topic, priority=body.priority, request=request)
+    await session.commit()
+    return await _case_answer(session, case, created)

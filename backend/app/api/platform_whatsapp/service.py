@@ -342,6 +342,7 @@ def conversation_out(conv: PlatformWaConversations, events: dict, clubs: dict, n
         "last_preview": conv.last_preview,
         "last_direction": conv.last_direction,
         "unread_count": conv.unread_count or 0,
+        "support_case_id": conv.support_case_id,
         "about": {"event_id": conv.about_event_id, "event_name": events.get(conv.about_event_id),
                   "club_id": conv.about_club_id, "club_name": clubs.get(conv.about_club_id)},
         "opted_out": conv.opted_out_at is not None,

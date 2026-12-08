@@ -29,6 +29,8 @@ class InboxOut(BaseModel):
 
 class ThreadOut(ClubThreadOut):
     mailbox: str
+    #: The support case it was turned into (POST /admin/mail/threads/{id}/to-case), or null.
+    support_case_id: int | None = None
 
 
 class ThreadList(BaseModel):

@@ -50,6 +50,8 @@ class PlatformMailThreads(AbstractSQLModel, TimestampsMixin):
     last_from = Column(String(200), nullable=True)
     snippet = Column(String(200), nullable=True)
     has_attachments = Column(Boolean, nullable=False, default=False, server_default="false")
+    #: The support case this thread was turned into (batch 3, G6); null when none.
+    support_case_id = Column(Integer, ForeignKey("support_cases.id", ondelete="SET NULL"), nullable=True)
 
     __table_args__ = (
         CheckConstraint("folder IN ('inbox', 'sent', 'archive', 'spam')", name="ck_platform_mail_threads_folder"),

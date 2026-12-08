@@ -51,6 +51,8 @@ class PlatformWaConversations(AbstractSQLModel):
     about_club_id = Column(Integer, ForeignKey("clubs.id", ondelete="SET NULL"), nullable=True, index=True)
     #: They wrote STOP (START clears it): no reply goes to them from the inbox.
     opted_out_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: The support case this chat was turned into (batch 3, G6); null when none.
+    support_case_id = Column(Integer, ForeignKey("support_cases.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=text("now()"))
 
     __table_args__ = (

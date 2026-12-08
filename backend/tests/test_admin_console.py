@@ -146,3 +146,57 @@ async def test_my_week_counts_my_own_work(client, session, make_admin, mint_toke
     assert week["cases_solved"] == 1 and week["first_reply_median_h"] == 0.5
     assert week["follow_ups"] == {"done": 1, "of": 2} and week["leads_moved"] == 0
     assert body["last_week"]["cases_solved"] == 0
+
+
+@pytest.mark.asyncio
+async def test_mail_and_whatsapp_into_a_case_once(client, session, make_admin, make_user, mint_token):
+    from app.api.platform_mail.models import PlatformMailMessages, PlatformMailThreads
+    from app.api.platform_whatsapp.models import PlatformWaConversations, PlatformWaMessages
+    from app.api.support.models import AdminTeamMembers, AdminTeams
+
+    admin = await make_admin(email="tc-admin@example.com", role=AdminRoles.support)
+    person = await make_user(email="tc-person@example.com")
+    if await session.get(AdminTeams, "support") is None:
+        session.add(AdminTeams(key="support", label="Support"))
+        await session.flush()
+    session.add(AdminTeamMembers(user_id=admin.id, team="support"))
+    thread = PlatformMailThreads(mailbox="info", subject="Refund please")
+    conv = PlatformWaConversations(wa_id="919999999999", profile_name="Asha")
+    session.add_all([thread, conv])
+    await session.flush()
+    session.add_all([
+        PlatformMailMessages(thread_id=thread.id, mailbox="info", direction="in", status="received",
+                             from_address="TC-Person@example.com", from_name="Tee", text_body="I paid twice"),
+        PlatformWaMessages(conversation_id=conv.id, direction="in", type="text", body="hello", status="received"),
+    ])
+    await session.commit()
+    h = auth_header(await mint_token(admin))
+
+    r = await client.post(f"/api/v1/admin/mail/threads/{thread.id}/to-case", json={"priority": "high"}, headers=h)
+    assert r.status_code == 200, r.text
+    first = r.json()
+    assert first["created"] is True and first["case"]["assignee_id"] == admin.id
+    again = (await client.post(f"/api/v1/admin/mail/threads/{thread.id}/to-case", headers=h)).json()
+    assert again["created"] is False and again["case"]["id"] == first["case"]["id"]
+    from app.api.support.models import SupportCases
+
+    case = await session.get(SupportCases, first["case"]["id"])
+    await session.refresh(case)
+    assert case.requester_user_id == person.id and case.priority == "high" and case.context["source"] == "platform_mail"
+
+    r = await client.post(f"/api/v1/admin/whatsapp/inbox/{conv.id}/to-case", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["case"]["subject"] == "WhatsApp from Asha"
+    assert (await client.post("/api/v1/admin/whatsapp/inbox/999999/to-case", headers=h)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_to_case_needs_the_support_team(client, session, make_admin, mint_token):
+    from app.api.platform_mail.models import PlatformMailThreads
+
+    viewer = await make_admin(email="tc-viewer@example.com", role=AdminRoles.viewer)
+    thread = PlatformMailThreads(mailbox="info", subject="x")
+    session.add(thread)
+    await session.commit()
+    r = await client.post(f"/api/v1/admin/mail/threads/{thread.id}/to-case", headers=auth_header(await mint_token(viewer)))
+    assert r.status_code == 403
