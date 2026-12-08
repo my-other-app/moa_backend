@@ -52,6 +52,7 @@ from __future__ import annotations
 import heapq
 import html
 import re
+import logging
 from datetime import date, datetime, time, timedelta, timezone
 from typing import Optional
 from zoneinfo import ZoneInfo
@@ -1483,6 +1484,49 @@ async def _event_team(session, e: Events) -> tuple[list[dict], str]:
     return [_team_member(m, m.role) for m in members], ("club" if members else "none")
 
 
+ORGANISER_TTL = 300.0
+
+
+async def organiser_card(session, club, now: datetime) -> dict:
+    """The organiser card's lines (batch 5, item 6): how many public events
+    the club has run or has coming (`events_count`), how many it held in the
+    last twelve months (`events_last_year`, for "runs about one event a
+    month"), and where "Message the club" writes: the club's own
+    @myotherapp.in mailbox when its plan has one, else its contact address,
+    else null. The counts are one aggregate over the club's events
+    (ix_events_club_start), kept five minutes per club."""
+    async def counts(s, n) -> tuple[int, int]:
+        end = _end_expr()
+        row = (await s.execute(
+            select(
+                func.count(Events.id),
+                func.count(Events.id).filter(and_(_in(Events.lifecycle, HELD), end < n, Events.event_datetime >= n - timedelta(days=365))),
+            ).where(Events.club_id == club.id, Events.is_deleted == False, Events.hidden_from_discovery == False,  # noqa: E712
+                    or_(and_(_in(Events.lifecycle, SHOWN), end >= n), and_(_in(Events.lifecycle, HELD), end < n)))
+        )).first()
+        return int(row[0] or 0), int(row[1] or 0)
+
+    total, last_year = await cache.kept(cache.shared, ("organiser-counts", club.id), counts, session, now, ttl=ORGANISER_TTL)
+    return dict(
+        events_count=total, events_last_year=last_year, events_per_month=round(last_year / 12, 1),
+        message=await message_route(session, club),
+    )
+
+
+async def message_route(session, club) -> Optional[dict]:
+    """{kind: "mailbox" | "email", address} for "Message the club", or None."""
+    from app.api.club_mailbox import service as mailbox
+
+    try:
+        if mailbox.on():
+            current = await mailbox.current_address(session, club.id)
+            if current is not None and await mailbox.club_plan_allows(session, club.id):
+                return {"kind": "mailbox", "address": mailbox.address_of(current.handle)}
+    except Exception:  # noqa: BLE001 - the card falls back to the contact address
+        logging.getLogger(__name__).exception("organiser card: mailbox lookup failed for club %s", club.id)
+    return {"kind": "email", "address": club.contact_email} if club.contact_email else None
+
+
 async def public_event_ids(session, ref: str, now: Optional[datetime] = None) -> Optional[tuple[int, Optional[int]]]:
     """(event id, club id) of an event whose page the public may open (as
     event_page: public, or cancelled), else None. Two columns, no rows loaded."""
@@ -1587,6 +1631,8 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
             tagline=club.tagline, followers=(await follower_counts(session, [club.id])).get(club.id, 0), location_name=club.location_name,
             verified=bool(club.verified_badge),
             whatsapp_updates=await club_consent.offered(session, club.id),
+            # The organiser card (batch 5, item 6).
+            **await organiser_card(session, club, now),
         ),
         speakers=speakers,
         agenda=dict(timezone=EVENT_TIMEZONE, items=await agenda.list_items(session, e.id)),

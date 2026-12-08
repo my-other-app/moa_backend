@@ -169,7 +169,11 @@ async def test_the_page_by_slug(client, session, world):
     assert ev["url"] == f"{SITE}/events/{main.slug}"
 
     assert page["club"] == {"id": a.id, "name": "Circuit Society", "slug": a.slug, "logo": None, "tagline": "Build things that think.", "followers": 2, "location_name": "Bengaluru",
-                            "whatsapp_updates": False, "verified": False}
+                            "whatsapp_updates": False, "verified": False,
+                            # The organiser card (batch 5): a club with no contact address has no "Message" route.
+                            "events_count": page["club"]["events_count"], "events_last_year": page["club"]["events_last_year"],
+                            "events_per_month": page["club"]["events_per_month"], "message": None}
+    assert page["club"]["events_count"] >= 2
     assert page["speakers"] == [
         {"id": world["meera"].id, "name": "Meera", "designation": None, "photo": None, "bio": None, "link": None, "profile_slug": None, "talk_title": None},
         {"id": world["rao"].id, "name": "Dr. Rao", "designation": "Professor", "photo": None, "bio": "Builds robots.", "link": "https://rao.example",

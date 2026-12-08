@@ -321,6 +321,15 @@ class PageClub(BaseModel):
     #: The public "Verified" tag an admin gives (batch 5).
     verified: bool = False
     location_name: Optional[str] = None
+    #: The organiser card (batch 5): public events run or coming; held in the
+    #: last 12 months, and that over 12 ("runs about one event a month").
+    events_count: int = 0
+    events_last_year: int = 0
+    events_per_month: float = 0.0
+    #: "Message the club": {kind: "mailbox" | "email", address}, or null. Follow
+    #: is POST /clubs/follow/{id} (unfollow: /clubs/unfollow/{id}); whether the
+    #: reader follows is on GET /discover/events/{ref}/viewer.
+    message: Optional[dict] = None
     # As ClubDetail's: the registration form offers the club's updates on WhatsApp.
     whatsapp_updates: bool = False
 

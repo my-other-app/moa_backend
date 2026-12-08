@@ -187,3 +187,19 @@ async def test_the_venue_address_note_and_city_are_saved_shown_and_cleared(clien
     assert r.json()["venue_notes"] is None and r.json()["city_name"] is None
     page = (await client.get(f"{API}/events/{slug}")).json()["event"]
     assert page["city"] is None  # "Thuruthu Coworks" names no city and has no point
+
+
+# ─── 6. Organiser card ───────────────────────────────────────────────────
+
+
+async def test_the_organiser_card_counts_public_events_and_says_where_to_write(client, session, page_world, make_event):
+    club, owner, now = page_world["club"], page_world["owner"], page_world["now"]
+    for i in range(3):
+        await make_event(club=club, created_by=owner, name=f"B5 Past {i}", event_datetime=now - timedelta(days=30 * (i + 1)), lifecycle=EventStatus.closed)
+    await make_event(club=club, created_by=owner, name="B5 Draft", event_datetime=now + timedelta(days=9), lifecycle=EventStatus.draft)
+    club.contact_email = "hello@b5circuit.example"
+    await session.commit()
+    c = (await client.get(f"{API}/events/{page_world['event'].slug}")).json()["club"]
+    assert c["events_count"] == 4  # the coming one and three held; never the draft
+    assert c["events_last_year"] == 3 and c["events_per_month"] == 0.2
+    assert c["message"] == {"kind": "email", "address": "hello@b5circuit.example"}
