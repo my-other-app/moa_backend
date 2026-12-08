@@ -206,3 +206,26 @@ async def test_the_overview_filters_by_name_and_by_owing(client, make_admin, min
     assert none["items"] == [] and none["total"] == 0
     owing = (await client.get(f"{API}/admin/payouts", params={"owing": "true"}, headers=h["viewer"])).json()
     assert owing["owing_clubs"] >= 1
+
+
+async def test_the_statement_pages_on_the_server_and_finds_a_payment(client, make_admin, mint_token, shop):
+    """MS1 (batch 6): payments a keyset page at a time, newest first; the
+    total counts the whole period; an exact payment id or the event's words."""
+    h = await role_headers(make_admin, mint_token)
+    url = f"{API}/admin/payouts/clubs/{shop['club'].id}"
+    whole = (await client.get(url, headers=h["viewer"])).json()
+    assert whole["payments_next_cursor"] is None
+    seen, after = [], None
+    while True:
+        page = (await client.get(url, params={"limit": 2} | ({"after": after} if after else {}), headers=h["viewer"])).json()
+        assert page["payments_total"] == 3 and len(page["payments"]) <= 2
+        seen += [p["razorpay_payment_id"] for p in page["payments"]]
+        after = page["payments_next_cursor"]
+        if not after:
+            break
+    assert seen == [p["razorpay_payment_id"] for p in whole["payments"]]
+    one = shop["known"].razorpay_payment_id
+    found = (await client.get(url, params={"q": one}, headers=h["viewer"])).json()
+    assert [p["razorpay_payment_id"] for p in found["payments"]] == [one] and found["payments_total"] == 1
+    assert (await client.get(url, params={"q": "zz"}, headers=h["viewer"])).status_code == 422
+    assert (await client.get(url, params={"after": "junk"}, headers=h["viewer"])).status_code == 422

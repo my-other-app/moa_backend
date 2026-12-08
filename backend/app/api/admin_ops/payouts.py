@@ -342,14 +342,36 @@ def _payment_out(r) -> dict:
 async def club_statement(
     club_id: int, session: SessionDep, user: AdminAuth,
     frm: Optional[date] = Query(None, alias="from"), to: Optional[date] = Query(None),
+    limit: int = Query(STATEMENT_ROWS, ge=1, le=STATEMENT_ROWS, description="Payments per page (batch 6; default the old 500)"),
+    after: Optional[str] = Query(None, max_length=300, description="payments_next_cursor of the page before"),
+    q: Optional[str] = Query(None, max_length=100, description="A Razorpay payment id (exact), or words in the event's name (3+ letters)"),
 ) -> dict:
+    """MS1. `payments` is one keyset page, newest first (created_at, id);
+    `payments_total` counts every payment the period (and `q`) holds."""
+    from app.api.admin_console.search import _like, _words
+    from app.api.discover import cursor as cursors
+    from app.api.search import text as stext
+
     if frm and to and frm > to:
         raise CustomHTTPException(422, message="The period ends before it starts")
     club = await _club(session, club_id)
     totals = (await club_totals(session, [club_id])).get(club_id, _blank())
-    q = payments_query(club_id, frm=frm, to=to)
-    count = int(await session.scalar(select(func.count()).select_from(q.subquery())) or 0)
-    rows = (await session.execute(q.order_by(PaymentLogs.created_at.desc()).limit(STATEMENT_ROWS))).all()
+    query = payments_query(club_id, frm=frm, to=to)
+    words: list[str] = []
+    if q and q.strip():
+        if q.strip().startswith("pay_"):
+            query = query.where(PaymentLogs.razorpay_payment_id == q.strip())
+        else:
+            words = _words(await stext.normalise(session, q))
+            if not words:
+                raise CustomHTTPException(422, message="Search words need 3 letters or more.", error_code="QUERY_TOO_SHORT")
+            query = query.where(*[Events.search_text.like(_like(w), escape="\\") for w in words])
+    count = int(await session.scalar(select(func.count()).select_from(query.subquery())) or 0)
+    if after:
+        start = cursors.decode(after, "payout-statement", ["dt", "uuid"])
+        query = query.where(cursors.after([(PaymentLogs.created_at, True), (PaymentLogs.id, True)], start))
+    got = (await session.execute(query.order_by(PaymentLogs.created_at.desc(), PaymentLogs.id.desc()).limit(limit + 1))).all()
+    rows, more = got[:limit], len(got) > limit
     payouts = await _payouts(session, club_id)
     if frm or to:
         payouts = [p for p in payouts if (frm is None or p.paid_on >= frm) and (to is None or p.paid_on <= to)]
@@ -360,6 +382,7 @@ async def club_statement(
         "period": {"from": _iso(frm), "to": _iso(to)},
         "payments": [_payment_out(r) for r in rows],
         "payments_total": count,
+        "payments_next_cursor": cursors.encode("payout-statement", [rows[-1].paid_at, rows[-1].log_id]) if more and rows else None,
         "payouts": [_payout_out(p, names) for p in payouts],
         "fee_rate_estimate": float(ESTIMATED_FEE_RATE),
     }
