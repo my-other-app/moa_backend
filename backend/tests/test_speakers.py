@@ -818,3 +818,25 @@ async def test_a_claimed_speaker_and_an_admin_change_the_photo(client, session, 
     assert ok.status_code == 200 and ok.json()["photo"]["medium"], ok.text
     # The event's own copy keeps the photo the club gave it (none).
     assert (await _info(client, event_id))["Rao"]["photo"] is None
+
+
+
+async def test_the_admin_page_counts_people_reached_and_the_rating(client, session, world, make_user, make_registration):
+    from app.api.events.models import EventRatingsLink
+
+    one = await _create(client, world, [{"name": "Reach Rao"}], name="Talk One")
+    two = await _create(client, world, [{"name": "Reach Rao"}], name="Talk Two", days=12)
+    pid = (await _info(client, one))["Reach Rao"]["speaker_profile_id"]
+    assert (await _info(client, two))["Reach Rao"]["speaker_profile_id"] == pid
+    e1, e2 = await session.get(Events, one), await session.get(Events, two)
+    a = await make_user(email="reach-a@example.com")
+    b = await make_user(email="reach-b@example.com")
+    await make_registration(event=e1, user=a, is_attended=True)
+    await make_registration(event=e2, user=a, is_attended=True)
+    await make_registration(event=e2, user=b, is_attended=False)
+    session.add_all([EventRatingsLink(event_id=one, user_id=a.id, rating=4.0), EventRatingsLink(event_id=two, user_id=a.id, rating=5.0)])
+    await session.commit()
+
+    detail = (await client.get(f"{API}/admin/speakers/{pid}", headers=world.admin)).json()
+    assert (detail["people_reached"], detail["rating"], detail["ratings_count"]) == (1, 4.5, 2)
+    assert {t["event_id"]: t["people_reached"] for t in detail["talks"]} == {one: 1, two: 1}

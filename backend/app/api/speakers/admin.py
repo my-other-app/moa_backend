@@ -174,6 +174,28 @@ async def _profile(session, profile_id: int) -> SpeakerProfiles:
     return profile
 
 
+async def _reach(session, event_ids: list[int]) -> dict:
+    """People checked in at these events (each once over all of them, and per
+    event) and the events' average rating. Both read by event_id indexes."""
+    from app.api.events.models import EventRatingsLink, EventRegistrationsLink
+
+    ids = sorted(set(event_ids))
+    if not ids:
+        return {"people": 0, "per_event": {}, "rating": None, "ratings": 0}
+    went = (EventRegistrationsLink.event_id.in_(ids), EventRegistrationsLink.is_attended == True,  # noqa: E712
+            EventRegistrationsLink.is_deleted == False)  # noqa: E712
+    people = await session.scalar(select(func.count(func.distinct(EventRegistrationsLink.user_id))).where(*went))
+    per_event = dict((await session.execute(
+        select(EventRegistrationsLink.event_id, func.count()).where(*went).group_by(EventRegistrationsLink.event_id)
+    )).all())
+    avg, n = (await session.execute(
+        select(func.avg(EventRatingsLink.rating), func.count())
+        .where(EventRatingsLink.event_id.in_(ids), EventRatingsLink.is_deleted == False)  # noqa: E712
+    )).one()
+    return {"people": int(people or 0), "per_event": {k: int(v) for k, v in per_event.items()},
+            "rating": round(float(avg), 2) if avg is not None else None, "ratings": int(n or 0)}
+
+
 async def detail(session, profile: SpeakerProfiles) -> dict:
     from app.api.users.models import Users
 
@@ -198,9 +220,14 @@ async def detail(session, profile: SpeakerProfiles) -> dict:
     )).all())
     followers = int(await session.scalar(select(func.count()).select_from(SpeakerFollows).where(SpeakerFollows.profile_id == profile.id)) or 0)
     catalogue = await sp.topic_catalogue(session, profile.topics or [])
+    reach = await _reach(session, [t["event_id"] for t in rows])
     return {
         **sp.summary(profile, catalogue),
-        "talks": [talk_out(t, sessions) for t in rows], "talks_count": len(rows),
+        "talks": [{**talk_out(t, sessions), "people_reached": reach["per_event"].get(t["event_id"], 0)} for t in rows],
+        "talks_count": len(rows),
+        # D29: distinct people checked in at the events they spoke at, and those
+        # events' average rating (there is no per-talk rating; null with none).
+        "people_reached": reach["people"], "rating": reach["rating"], "ratings_count": reach["ratings"],
         # Each club's email and phone; a club's notes are its own (not shown here).
         "contacts": [
             {"club": {"id": c.club_id, "name": name}, "email": c.email, "phone": c.phone, "consent_at": sp.iso(c.consent_at),
