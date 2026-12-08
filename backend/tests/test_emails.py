@@ -694,3 +694,41 @@ async def test_the_message_history_pages_and_filters_by_kind(client, session, wo
     only = (await client.get(url, params={"kind": "TEMPLATE"}, headers=world["club"])).json()
     assert only["total"] == 2 and [m["subject"] for m in only["items"]] == ["m4", "m1"]
     assert (await client.get(url, params={"kind": "TEST"}, headers=world["club"])).status_code == 422
+
+
+async def test_confirmed_and_review_queue_audiences(client, session, world):
+    """Batch 3: CONFIRMED = holding the place (a free event, or paid);
+    WAITING_FOR_REVIEW = pending registration requests: counted, not sent."""
+    import secrets
+
+    from app.api.approvals.models import RegistrationRequests
+
+    event = world["event"]
+    count = await client.post(_url(world, "/audience"), json={"who": "CONFIRMED"}, headers=world["club"])
+    assert count.json() == {"recipients": 3, "withoutEmail": 1}  # free: everyone holds the place
+    event.has_fee = True
+    world["a"].is_paid = True
+    await session.commit()
+    count = await client.post(_url(world, "/audience"), json={"who": "CONFIRMED"}, headers=world["club"])
+    assert count.json() == {"recipients": 1, "withoutEmail": 0}
+
+    for n in range(2):
+        session.add(RegistrationRequests(event_id=event.id, full_name=f"Q{n}", email=f"q{n}@example.com", token=secrets.token_hex(16)))
+    session.add(RegistrationRequests(event_id=event.id, full_name="Done", email="d@example.com", token=secrets.token_hex(16), status="declined"))
+    await session.commit()
+    count = await client.post(_url(world, "/audience"), json={"who": "WAITING_FOR_REVIEW"}, headers=world["club"])
+    assert count.json() == {"recipients": 2, "withoutEmail": 0}
+    send = await client.post(f"/api/v1/events/{event.id}/messages",
+                             json={"subject": "Hi", "body": "Soon.", "audience": {"who": "WAITING_FOR_REVIEW"}}, headers=world["club"])
+    assert send.status_code == 422 and send.json()["error_code"] == "REVIEW_AUDIENCE_NOT_SENDABLE"
+    assert (await client.post(_url(world, "/audience"), json={"who": "SOMEONE"}, headers=world["club"])).status_code == 422
+
+
+def test_a_saved_email_cannot_target_the_review_queue():
+    import pydantic
+
+    from app.core.mail.schema import EmailAudience, EmailTemplateFields
+
+    with pytest.raises(pydantic.ValidationError, match="waiting for review"):
+        EmailTemplateFields.model_validate({"name": "x", "subject": "x", "audience": {"who": "WAITING_FOR_REVIEW"}})
+    assert EmailAudience(who="CONFIRMED").who == "CONFIRMED"

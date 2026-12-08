@@ -719,6 +719,15 @@ def audience_query(event_id: int, audience: EmailAudience):
         q = q.where(EventRegistrationsLink.is_attended == True)
     elif audience.who == "NOT_CHECKED_IN":
         q = q.where(EventRegistrationsLink.is_attended == False)
+    elif audience.who == "CONFIRMED":
+        # Holding the place: paid, or the event is free.
+        free = select(Events.has_fee).where(Events.id == event_id).scalar_subquery()
+        q = q.where(or_(EventRegistrationsLink.is_paid == True, free == False))  # noqa: E712
+    elif audience.who == "WAITING_FOR_REVIEW":
+        raise CustomHTTPException(
+            422, message="Messages to people waiting for review can't be sent yet: confirm them first, or use the review emails.",
+            error_code="REVIEW_AUDIENCE_NOT_SENDABLE",
+        )
     if audience.roles:
         try:
             wanted = [RegistrationRole(r) for r in audience.roles]
@@ -732,6 +741,8 @@ def audience_query(event_id: int, audience: EmailAudience):
 
 async def audience_count(session, event: Events, audience: EmailAudience) -> dict:
     """Counted by the database: it used to load every guest of the audience to count them."""
+    if audience.who == "WAITING_FOR_REVIEW":
+        return await _review_queue_count(session, event)
     no_email = or_(EventRegistrationsLink.email.is_(None), EventRegistrationsLink.email == "")
     total, without = (
         await session.execute(audience_query(event.id, audience).with_only_columns(func.count(), func.count().filter(no_email)))
@@ -740,6 +751,15 @@ async def audience_count(session, event: Events, audience: EmailAudience) -> dic
 
 
 # --- messages -------------------------------------------------------------------
+
+
+async def _review_queue_count(session, event: Events) -> dict:
+    """People in the review queue (pending requests), on ix_registration_requests_queue."""
+    from app.api.approvals.models import PENDING, RegistrationRequests
+
+    total = int(await session.scalar(select(func.count()).select_from(RegistrationRequests).where(
+        RegistrationRequests.event_id == event.id, RegistrationRequests.status == PENDING)) or 0)
+    return {"recipients": total, "without_email": 0}
 
 
 async def existing_message(session, event: Events, client_ref) -> Optional[Messages]:
@@ -770,6 +790,8 @@ async def start_message(
     returns the first's), and a template sent again while its last manual
     send is still going returns that one -- the double click of a page that
     sends no client_ref."""
+    if audience.who == "WAITING_FOR_REVIEW":
+        audience_query(event.id, audience)  # refuses (REVIEW_AUDIENCE_NOT_SENDABLE) before any row is written
     if client_ref is not None:
         existing = await existing_message(session, event, client_ref)
         if existing is not None:
