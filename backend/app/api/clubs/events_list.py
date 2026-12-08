@@ -228,6 +228,17 @@ async def figures(session, club_id: int) -> dict:
     stale_drafts = [e for e, *_ in rows if e.lifecycle is EventStatus.draft and e.event_datetime <= now + timedelta(days=7)]
     from app.api.approvals import service as approvals
 
+    # Batch 8: each open door's name -- the event's first active door (by its
+    # order), all of them in `doors`; one query over ix doors.event_id.
+    door_names: dict = {}
+    if doors_open:
+        from app.api.checkins.models import Doors
+
+        for event_id, name in (await session.execute(
+            select(Doors.event_id, Doors.name).where(Doors.event_id.in_([e.id for e in doors_open]), Doors.active == True)  # noqa: E712
+            .order_by(Doors.event_id, Doors.sort_order, Doors.created_at)
+        )).all():
+            door_names.setdefault(event_id, []).append(name)
     asked = await approvals.totals(session, [e.id for e, *_ in rows])
     waiting = {e: t["pending"] for e, t in asked.items() if t["pending"]}
     return {
@@ -248,7 +259,8 @@ async def figures(session, club_id: int) -> dict:
             # registered with nobody marked, what a draft lacks.
             "closing_soon": [{"id": e.id, "name": e.name, "at": e.reg_enddate, "registered": regs_of[e.id], "places": e.max_participants}
                              for e in sorted(closing_soon, key=lambda e: e.reg_enddate)],
-            "doors_open": [{"id": e.id, "name": e.name, "checked_in": checked_of[e.id], "registered": regs_of[e.id]} for e in doors_open],
+            "doors_open": [{"id": e.id, "name": e.name, "checked_in": checked_of[e.id], "registered": regs_of[e.id],
+                            "door": (door_names.get(e.id) or [None])[0], "doors": door_names.get(e.id, [])} for e in doors_open],
             "unmarked": [{"id": e.id, "name": e.name, "registered": regs_of[e.id]} for e in sorted(unmarked, key=lambda e: e.event_datetime, reverse=True)],
             "stale_drafts": [{"id": e.id, "name": e.name, "at": e.event_datetime, "missing": draft_missing(e)} for e in stale_drafts],
             # Registration requests waiting for the club (app/api/approvals).

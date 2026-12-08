@@ -91,3 +91,16 @@ async def test_events_info_carries_published_at(client, session, make_club, make
     await session.refresh(event)
     body = (await client.get(f"{API}/events/info/{event.id}")).json()
     assert body["published_at"] and body["published_at"][:10] == event.published_at.isoformat()[:10]
+
+
+async def test_season_figures_name_the_open_door(client, session, make_club, make_event, mint_token):
+    from app.api.checkins.models import Doors
+
+    owner, club = await make_club(name="Door Club", email="b8-door@example.com")
+    event = await make_event(club=club, created_by=owner, name="Door Night", event_datetime=datetime.now(timezone.utc) + timedelta(minutes=20))
+    session.add_all([Doors(event_id=event.id, name="Gate B", sort_order=2), Doors(event_id=event.id, name="Gate A", sort_order=1),
+                     Doors(event_id=event.id, name="Old", sort_order=0, active=False)])
+    await session.commit()
+    f = (await client.get(f"{API}/clubs/events/figures", headers=auth_header(await mint_token(owner)))).json()
+    (row,) = [d for d in f["attention"]["doors_open"] if d["id"] == event.id]
+    assert row["door"] == "Gate A" and row["doors"] == ["Gate A", "Gate B"]
