@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.admin_console import needs_you as needs_you_mod
 from app.core.auth.dependencies import AdminAuth, ClubAuth
 from app.api.admin_console.push import PUSH_RATE
-from app.core.auth.permissions import BroadcastAuth, ContentAuth, DestroyAuth, ModerateAuth
+from app.core.auth.permissions import BroadcastAuth, ContentAuth, DestroyAuth, ExportDataAuth, ModerateAuth
 from app.core.rate_limit import account_or_address, limiter
 from app.db.core import SessionDep
 
@@ -388,3 +388,26 @@ async def my_moderation(session: SessionDep, user: ClubAuth) -> dict:
     from app.api.admin_console import club_moderation
 
     return club_moderation.state_out(user.club)
+
+
+# ─── One person's data, for a DPDP request (batch 3) ──────────────────────
+
+
+@router.get("/users/{user_id}/data-export", summary="Everything held about one person, as NDJSON (export_data, audited)")
+@limiter.limit("10/hour", key_func=account_or_address)
+async def person_data_export(request: Request, session: SessionDep, admin: ExportDataAuth, user_id: int,
+                             reason: str = Query(..., min_length=3, max_length=300, description="Why: the request's reference")):
+    from fastapi.responses import FileResponse
+    from starlette.background import BackgroundTask
+
+    from app.api.admin_console import person_export
+    from app.api.audit import service as audit
+    from app.core.utils.csv_export import remove
+
+    path, counts = await person_export.write(session, user_id)
+    await audit.record(session, actor=admin, action="user.data_export", entity_type="user", entity_id=user_id,
+                       summary=f"Exported all data held about user #{user_id}"[:255],
+                       details={"reason": reason, "rows": sum(counts.values()), "tables": counts}, request=request)
+    await session.commit()
+    return FileResponse(path, media_type="application/x-ndjson", background=BackgroundTask(remove, path),
+                        headers={"Content-Disposition": f'attachment; filename="person-{user_id}.ndjson"', "Cache-Control": "no-store"})

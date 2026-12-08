@@ -469,3 +469,43 @@ async def test_club_states_paused_pushes_and_hidden_events(client, session, make
     assert event.is_deleted is False
     await client.put(f"/api/v1/admin/events/{event.id}/discovery", json={"hidden": False}, headers=mod)
     assert event.id in set((await session.scalars(visible)).all())
+
+
+@pytest.mark.asyncio
+async def test_person_data_export_is_complete_secret_free_and_audited(client, session, make_user, make_club, make_event,
+                                                                      make_registration, make_admin, mint_token):
+    import json
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.api.audit.models import AdminAuditLogs
+    from app.api.checkins.models import CheckInVia, CheckIns
+
+    person = await make_user(email="dpdp-person@example.com")
+    other = await make_user(email="dpdp-other@example.com")
+    owner, club = await make_club(name="DPDP Club", email="dpdp-club@example.com")
+    event = await make_event(club=club, created_by=owner, name="DPDP Night", event_datetime=datetime.now(timezone.utc) + timedelta(days=1), duration=2.0)
+    reg = await make_registration(event=event, user=person, full_name="Dee Pee")
+    await make_registration(event=event, user=other, full_name="Someone Else")
+    session.add(CheckIns(event_id=event.id, registration_id=reg.id, via=CheckInVia.gate, checked_in_at=datetime.now(timezone.utc)))
+    await session.commit()
+    viewer = auth_header(await mint_token(await make_admin(email="dpdp-viewer@example.com", role=AdminRoles.viewer)))
+    owner_admin = auth_header(await mint_token(await make_admin(email="dpdp-owner@example.com")))
+    url = f"/api/v1/admin/users/{person.id}/data-export"
+
+    assert (await client.get(url, params={"reason": "DPDP-1"}, headers=viewer)).status_code == 403
+    assert (await client.get(url, headers=owner_admin)).status_code == 422  # a reason is required
+    assert (await client.get(f"/api/v1/admin/users/999999/data-export", params={"reason": "DPDP-1"}, headers=owner_admin)).status_code == 404
+    r = await client.get(url, params={"reason": "DPDP-1"}, headers=owner_admin)
+    assert r.status_code == 200 and "ndjson" in r.headers["content-type"]
+    lines = [json.loads(x) for x in r.content.decode().splitlines()]
+    assert lines[0]["kind"] == "meta" and lines[0]["user_id"] == person.id
+    tables = {ln["table"] for ln in lines[1:]}
+    assert {"users", "event_registrations_link", "check_ins"} <= tables
+    regs = [ln["row"] for ln in lines if ln.get("table") == "event_registrations_link"]
+    assert [x["full_name"] for x in regs] == ["Dee Pee"]  # nobody else's
+    user_row = next(ln["row"] for ln in lines if ln.get("table") == "users")
+    assert user_row["email"] == "dpdp-person@example.com" and not any("password" in k or "token" in k for k in user_row)
+    logged = await session.scalar(select(AdminAuditLogs).where(AdminAuditLogs.action == "user.data_export"))
+    assert logged is not None and logged.details["reason"] == "DPDP-1" and logged.details["tables"]["event_registrations_link"] == 1
