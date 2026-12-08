@@ -197,6 +197,7 @@ async def list_all_clubs_admin(
     sort: Optional[str] = Query(None, description="created, name or followers"),
     order: Optional[str] = Query(None, description="asc or desc"),
     paying: Optional[bool] = Query(None, description="Clubs paying for a plan now (true) or not (false)"),
+    moderation: Optional[str] = Query(None, pattern="^(ok|warned|blocked)$", description="Only clubs in this moderation state"),
 ) -> PaginatedResponse[ClubAdminDetailResponse]:
     """
     List all clubs for an admin.
@@ -217,6 +218,7 @@ async def list_all_clubs_admin(
         order=order,
         with_admin_fields=True,
         paying=paying,
+        moderation=moderation,
     )
     clubs, total = clubs
     page = paginated_response(

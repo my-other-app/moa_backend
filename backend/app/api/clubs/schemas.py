@@ -408,6 +408,10 @@ class ClubAdminDetailResponse(CustomBaseModel):
     requested_cycle: str | None = Field(None)
     #: When it was deleted: set on the Trash's rows, null everywhere else.
     deleted_at: datetime | None = Field(None)
+    #: Admin moderation (batch 3; listed here in batch 4 D): ok, warned or blocked.
+    moderation_state: str = Field("ok")
+    moderation_note: str | None = Field(None)
+    moderation_at: datetime | None = Field(None)
 
 
 class NoteCreateUpdateResponse(CustomBaseModel):

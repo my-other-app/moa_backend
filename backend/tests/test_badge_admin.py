@@ -82,9 +82,10 @@ async def test_award_then_list_recipients(
     award = await client.post(
         f"/api/v1/badges/admin/{badge.id}/award",
         headers=auth_header(token),
-        json={"entity_id": holder.id},
+        json={"entity_id": holder.id, "reason": "  Ran the DevFest help desk  "},
     )
     assert award.status_code == 200, award.text
+    assert award.json()["reason"] == "Ran the DevFest help desk" and award.json()["awarded_by"] == admin.id
 
     recipients = await client.get(
         f"/api/v1/badges/admin/{badge.id}/recipients", headers=auth_header(token)
@@ -93,6 +94,10 @@ async def test_award_then_list_recipients(
     body = recipients.json()
     assert body["total"] == 1
     assert body["recipients"][0]["entity_id"] == holder.id
+    # D27: why it was given, on the list.
+    assert body["recipients"][0]["reason"] == "Ran the DevFest help desk"
+    paged = (await client.get(f"/api/v1/badges/admin/{badge.id}/recipients?offset=1", headers=auth_header(token))).json()
+    assert paged["total"] == 1 and paged["recipients"] == []
 
 
 @pytest.mark.asyncio

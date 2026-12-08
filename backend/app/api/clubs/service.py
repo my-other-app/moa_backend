@@ -601,6 +601,7 @@ async def get_all_clubs(
     order: str | None = None,
     with_admin_fields: bool = False,
     paying: bool | None = None,
+    moderation: str | None = None,
 ):
     """Clubs with optional filters and search, each with its followers and
     whether this person follows it.
@@ -641,6 +642,10 @@ async def get_all_clubs(
         query = query.where(Clubs.is_verified == is_verified)
     if not include_unverified:
         query = query.where(Clubs.listed == True)  # noqa: E712
+    if moderation is not None:
+        # Batch 4 D (D13): ok, warned or blocked. The two rare states read
+        # ix_clubs_moderated; "ok" is nearly every club and needs no index.
+        query = query.where(Clubs.moderation_state == moderation)
     if paying is not None:
         # Batch 3: clubs paying now (subscriptions.service.paying, in SQL:
         # not complimentary, worth something, active or past due).
@@ -721,6 +726,10 @@ async def get_all_clubs(
 
     if with_admin_fields:
         await _attach_admin_fields(session, results_clubs, clubs_response)
+        for club, row in zip(results_clubs, clubs_response):
+            # Batch 4 D: the moderation state on each admin row.
+            row.update(moderation_state=club.moderation_state or "ok", moderation_note=club.moderation_note,
+                       moderation_at=club.moderation_at)
 
     # Returned with the total so callers can paginate. Without it
     # paginated_response falls back to "is there an extra row", which reports

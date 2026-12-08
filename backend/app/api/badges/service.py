@@ -362,8 +362,9 @@ async def delete_badge_definition(session: AsyncSession, badge_id: int) -> dict:
     }
 
 
-async def get_badge_recipients(session: AsyncSession, badge_id: int) -> list[dict]:
-    """Get all users/clubs who have earned a specific badge."""
+async def get_badge_recipients(session: AsyncSession, badge_id: int, *, limit: int = 200, offset: int = 0) -> list[dict]:
+    """A page of the users or clubs who have a badge, newest first
+    (ix_user_badges_badge / ix_club_badges_badge): never every recipient."""
     from app.response import CustomHTTPException
     from app.api.reports.service import avatar, picture_options
     from app.api.users.models import Users
@@ -380,7 +381,8 @@ async def get_badge_recipients(session: AsyncSession, badge_id: int) -> list[dic
             .where(UserBadges.badge_id == badge_id)
             # Each recipient's picture, loaded for the whole list at once.
             .options(*picture_options())
-            .order_by(UserBadges.awarded_at.desc())
+            .order_by(UserBadges.awarded_at.desc(), UserBadges.id.desc())
+            .offset(offset).limit(limit)
         )
         for ub, user in result.all():
             recipients.append({
@@ -390,13 +392,16 @@ async def get_badge_recipients(session: AsyncSession, badge_id: int) -> list[dic
                 "entity_email": user.email,
                 "awarded_at": ub.awarded_at,
                 "avatar": avatar(user),
+                "reason": ub.reason,
+                "awarded_by": ub.awarded_by,
             })
     else:
         result = await session.execute(
             select(ClubBadges, Clubs)
             .join(Clubs, ClubBadges.club_id == Clubs.id)
             .where(ClubBadges.badge_id == badge_id)
-            .order_by(ClubBadges.awarded_at.desc())
+            .order_by(ClubBadges.awarded_at.desc(), ClubBadges.id.desc())
+            .offset(offset).limit(limit)
         )
         for cb, club in result.all():
             recipients.append({
@@ -406,6 +411,8 @@ async def get_badge_recipients(session: AsyncSession, badge_id: int) -> list[dic
                 "entity_email": club.contact_email,
                 "awarded_at": cb.awarded_at,
                 "avatar": club.logo,
+                "reason": cb.reason,
+                "awarded_by": cb.awarded_by,
             })
 
     return recipients
@@ -454,8 +461,10 @@ async def get_badge_stats(session: AsyncSession, badge_id: int) -> dict:
     }
 
 
-async def manual_award_badge(session: AsyncSession, badge_id: int, entity_id: int) -> dict:
-    """Manually award a badge to a user or club."""
+async def manual_award_badge(session: AsyncSession, badge_id: int, entity_id: int, *, reason: str | None = None,
+                             awarded_by: int | None = None) -> dict:
+    """Manually award a badge to a user or club, with why (D27) and by whom."""
+    reason = (reason or "").strip() or None
     from app.response import CustomHTTPException
     from app.api.users.models import Users
 
@@ -479,7 +488,7 @@ async def manual_award_badge(session: AsyncSession, badge_id: int, entity_id: in
         if existing > 0:
             raise CustomHTTPException(400, "Badge already awarded to this user.")
 
-        award = UserBadges(user_id=entity_id, badge_id=badge_id)
+        award = UserBadges(user_id=entity_id, badge_id=badge_id, reason=reason, awarded_by=awarded_by)
         session.add(award)
         await session.commit()
         await session.refresh(award)
@@ -489,6 +498,8 @@ async def manual_award_badge(session: AsyncSession, badge_id: int, entity_id: in
             "entity_name": user.full_name,
             "entity_email": user.email,
             "awarded_at": award.awarded_at,
+            "reason": award.reason,
+            "awarded_by": award.awarded_by,
         }
     else:
         club = await session.get(Clubs, entity_id)
@@ -504,7 +515,7 @@ async def manual_award_badge(session: AsyncSession, badge_id: int, entity_id: in
         if existing > 0:
             raise CustomHTTPException(400, "Badge already awarded to this club.")
 
-        award = ClubBadges(club_id=entity_id, badge_id=badge_id)
+        award = ClubBadges(club_id=entity_id, badge_id=badge_id, reason=reason, awarded_by=awarded_by)
         session.add(award)
         await session.commit()
         await session.refresh(award)
@@ -514,6 +525,8 @@ async def manual_award_badge(session: AsyncSession, badge_id: int, entity_id: in
             "entity_name": club.name,
             "entity_email": club.contact_email,
             "awarded_at": award.awarded_at,
+            "reason": award.reason,
+            "awarded_by": award.awarded_by,
         }
 
 

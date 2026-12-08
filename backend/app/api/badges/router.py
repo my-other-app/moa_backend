@@ -2,7 +2,7 @@
 Badge API endpoints.
 """
 import logging
-from fastapi import APIRouter, Request
+from fastapi import APIRouter, Query, Request
 from app.db.core import SessionDep
 from app.api.auth.router import DependsAuth
 from app.api.badges import service
@@ -225,14 +225,18 @@ async def admin_badge_recipients(
     badge_id: int,
     session: SessionDep,
     admin: AdminAuth,
+    offset: int = Query(0, ge=0),
+    limit: int = Query(200, ge=1, le=500),
 ) -> BadgeRecipientsListResponse:
-    """Get all users or clubs who have earned a specific badge."""
+    """The users or clubs who have a badge, newest first, a page at a time
+    (`total`: all of them)."""
     badge = await service.get_badge_definition(session, badge_id)
-    recipients = await service.get_badge_recipients(session, badge_id)
+    recipients = await service.get_badge_recipients(session, badge_id, limit=limit, offset=offset)
+    stats = await service.get_badge_stats(session, badge_id)
     return BadgeRecipientsListResponse(
         badge=BadgeDefinitionResponse.model_validate(badge),
         recipients=[BadgeRecipientResponse(**r) for r in recipients],
-        total=len(recipients),
+        total=stats["total_awarded"],
     )
 
 
@@ -245,7 +249,7 @@ async def admin_badge_stats(
     """Get analytics stats for a specific badge."""
     badge = await service.get_badge_definition(session, badge_id)
     stats = await service.get_badge_stats(session, badge_id)
-    recent = await service.get_badge_recipients(session, badge_id)
+    recent = await service.get_badge_recipients(session, badge_id, limit=10)
     return BadgeStatsResponse(
         badge=BadgeDefinitionResponse.model_validate(badge),
         total_awarded=stats["total_awarded"],
@@ -264,12 +268,12 @@ async def admin_award_badge(
     request: Request = None,
 ) -> BadgeRecipientResponse:
     """Manually award a badge to a specific user or club."""
-    result = await service.manual_award_badge(session, badge_id, body.entity_id)
+    result = await service.manual_award_badge(session, badge_id, body.entity_id, reason=body.reason, awarded_by=admin.id)
     await audit.record(
         session, actor=admin, action="badge.award", entity_type="badge",
         entity_id=badge_id,
         summary=f"Awarded badge to {result.get('entity_name') or body.entity_id}",
-        details={"entity_id": body.entity_id}, request=request,
+        details={"entity_id": body.entity_id, "reason": result.get("reason")}, request=request,
     )
     await session.commit()
     return BadgeRecipientResponse(**result)

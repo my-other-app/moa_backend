@@ -52,12 +52,18 @@ class UserBadges(AbstractSQLModel, TimestampsMixin):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     badge_id = Column(Integer, ForeignKey("badge_definitions.id"), nullable=False)
     awarded_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    #: Given by hand (batch 4 D, D27): why, and by which admin. Null when the
+    #: badge was earned on its own.
+    reason = Column(String(300), nullable=True)
+    awarded_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_user_badges_awarded_by"), nullable=True)
 
-    user = relationship("Users")
+    user = relationship("Users", foreign_keys=[user_id])
     badge = relationship("BadgeDefinitions")
 
     __table_args__ = (
         UniqueConstraint("user_id", "badge_id", name="uq_user_badge"),
+        # A badge's recipients, newest first, and its counts (batch 4 D).
+        Index("ix_user_badges_badge", "badge_id", text("awarded_at DESC")),
     )
 
 
@@ -68,10 +74,13 @@ class ClubBadges(AbstractSQLModel, TimestampsMixin):
     club_id = Column(Integer, ForeignKey("clubs.id"), nullable=False)
     badge_id = Column(Integer, ForeignKey("badge_definitions.id"), nullable=False)
     awarded_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
+    reason = Column(String(300), nullable=True)
+    awarded_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_club_badges_awarded_by"), nullable=True)
 
     club = relationship("Clubs")
     badge = relationship("BadgeDefinitions")
 
     __table_args__ = (
         UniqueConstraint("club_id", "badge_id", name="uq_club_badge"),
+        Index("ix_club_badges_badge", "badge_id", text("awarded_at DESC")),
     )

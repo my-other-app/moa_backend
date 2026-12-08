@@ -463,8 +463,15 @@ async def test_club_states_paused_pushes_and_hidden_events(client, session, make
     seen = (await client.get("/api/v1/clubs/moderation", headers=club_h)).json()
     assert seen["state"] == "warned" and seen["note"] == "Too many pushes last week"
 
+    listed = (await client.get("/api/v1/clubs/admin/list?moderation=warned", headers=viewer)).json()
+    assert [(c["id"], c["moderation_state"], c["moderation_note"]) for c in listed["items"]] == [(club.id, "warned", "Too many pushes last week")]
+    assert (await client.get("/api/v1/clubs/admin/list?moderation=blocked", headers=viewer)).json()["items"] == []
+    assert (await client.get("/api/v1/clubs/admin/list?moderation=shady", headers=viewer)).status_code == 422
+
     b = (await client.put(url, json={"state": "blocked", "note": "Fraud reports"}, headers=mod)).json()
     assert b["state"] == "blocked" and b["listed"] is False
+    blocked = (await client.get("/api/v1/clubs/admin/list?moderation=blocked", headers=viewer)).json()["items"]
+    assert [c["id"] for c in blocked] == [club.id]
     with pytest.raises(CustomHTTPException) as refused:
         await gates.check_event_create(session, club.id, has_fee=False)
     assert refused.value.error_code == "CLUB_BLOCKED"

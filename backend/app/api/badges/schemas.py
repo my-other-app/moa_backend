@@ -71,6 +71,9 @@ class BadgeRecipientResponse(BaseModel):
     # avatar they picked (reports.service.avatar). An image's links by size
     # ({"thumbnail", "medium", ...}), or null.
     avatar: Optional[dict] = None
+    #: Given by hand (batch 4 D, D27): why, and the admin's id. Null when earned on its own.
+    reason: Optional[str] = None
+    awarded_by: Optional[int] = None
 
     class Config:
         from_attributes = True
@@ -84,6 +87,8 @@ class BadgeRecipientsListResponse(BaseModel):
 
 class ManualAwardRequest(BaseModel):
     entity_id: int  # user_id or club_id
+    #: Why it is given (D27); shown on the recipients list and in the audit log.
+    reason: Optional[str] = Field(None, max_length=300)
 
 
 class BadgeStatsResponse(BaseModel):

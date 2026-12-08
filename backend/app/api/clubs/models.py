@@ -160,6 +160,9 @@ class Clubs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         # The few clubs that are not listed: "not one of these" is a hashed
         # list read from this index, where a join would look up each event's club.
         sa.Index("ix_clubs_unlisted", "id", postgresql_where=sa.text("NOT listed")),
+        # Warned and blocked clubs, newest first (the admin list's filter, batch 4 D).
+        sa.Index("ix_clubs_moderated", "moderation_state", sa.text("created_at DESC"),
+                 postgresql_where=sa.text("moderation_state <> 'ok'")),
     )
 
 
