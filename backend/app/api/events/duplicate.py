@@ -3,7 +3,7 @@
 Everything that is a setting comes across: the fields guests answer, the
 door and card rules, self check-in, retention, the designs (ticket, card,
 certificate, programme), the email journey, the merchandise, the organisers
-its page names. What is a judgement call is asked for: the doors, the team,
+its page names, its FAQ. What is a judgement call is asked for: the doors, the team,
 the agenda. What is never the same is left out: the venue, the
 registrations, every handover, every report. The copy starts as a draft on
 the clock.
@@ -179,6 +179,15 @@ async def duplicate_event(
                 speaker=a.speaker, speaker_photo_key=a.speaker_photo_key, location=a.location, sort_order=a.sort_order,
             ))
             copied["agenda"] += 1
+
+    # The questions and answers (batch 6, A3): the event's own words, not
+    # date-bound, so always copied, in their order (at most 30, the FAQ's cap).
+    from app.api.event_faq.models import EventFaqs
+
+    faq = (await session.scalars(select(EventFaqs).where(EventFaqs.event_id == source.id).order_by(EventFaqs.position, EventFaqs.id))).all()
+    for f in faq:
+        session.add(EventFaqs(event_id=new.id, position=f.position, question=f.question, answer=f.answer))
+    copied["faq"] = len(faq)
 
     # A new event, a draft (app/api/webhooks_out).
     from app.api.webhooks_out import signals as webhooks

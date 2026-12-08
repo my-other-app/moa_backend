@@ -150,6 +150,12 @@ async def test_the_club_saves_an_ordered_faq_and_the_public_reads_it(client, ses
     assert [i["answer"] for i in page["faq"]] == ["Bring one if you can.", "Yes."]
     too_many = {"items": [{"question": f"Q{i}", "answer": "A"} for i in range(31)]}
     assert (await client.put(f"/api/v1/events/{e.id}/faq", json=too_many, headers=h)).status_code == 422
+    # Batch 6, A3: "Duplicate event" copies the FAQ, in order.
+    dup = await client.post(f"/api/v1/events/{e.id}/duplicate", json={"name": "B5 FAQ Copy", "event_datetime": "2027-11-20T03:30:00Z"}, headers=h)
+    assert dup.status_code in (200, 201), dup.text
+    assert dup.json()["copied"]["faq"] == 2
+    copy = (await client.get(f"/api/v1/events/{dup.json()['id']}/faq")).json()
+    assert [i["question"] for i in copy["items"]] == ["Do I need a laptop?", "Is it free?"]
 
 
 # ─── 5. Venue address and notes (and the typed city) ─────────────────────
