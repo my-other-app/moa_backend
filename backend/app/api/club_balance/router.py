@@ -20,7 +20,7 @@ from app.api.discover import cursor as cursors
 from app.api.events.models import Events
 from app.api.users.models import Users
 from app.core.auth.dependencies import AdminAuth, ClubAuth
-from app.core.auth.permissions import MoneyAuth
+from app.core.auth.permissions import ManageAdminsAuth, MoneyAuth
 from app.db.core import SessionDep
 from app.response import CustomHTTPException
 
@@ -87,6 +87,93 @@ async def payouts_summary(session: SessionDep, user: AdminAuth) -> dict:
         "hold_days": service.hold_days(),
         "commission": None,
     }
+
+
+# ─── Admin: the first run review (batch 8) ───────────────────────────────
+
+
+@admin_router.get("/first-run", summary="Before payout runs are switched on: what each club is owed, with its breakdown (admin)")
+async def first_run_review(
+    session: SessionDep, user: AdminAuth,
+    limit: int = Query(50, ge=1, le=200), after: Optional[str] = Query(None, max_length=200),
+) -> dict:
+    """Owner decision (8 Dec): runs deploy OFF. Per club with anything on its
+    balance, by club id (keyset on ix_club_balance_entries_club): each kind of
+    entry summed, what is held / available now, payouts already recorded by
+    hand, and `would_pay_paise` (what the first run would make due). The
+    admin records past manual payments (POST /admin/payouts/clubs/{id}, by
+    reference, idempotent), then turns runs on (POST /admin/payouts/runs)."""
+    q = select(E.club_id).group_by(E.club_id)
+    if after:
+        q = q.where(E.club_id > cursors.decode(after, "first-run", ["int"])[0])
+    ids = [c for c, in (await session.execute(q.order_by(E.club_id).limit(limit + 1))).all()]
+    ids, more = ids[:limit], len(ids) > limit
+    sums: dict = {}
+    if ids:
+        for club_id, kind, origin, total in (await session.execute(
+            select(E.club_id, E.kind, ClubPayouts.origin, func.sum(E.amount_paise))
+            .outerjoin(ClubPayouts, ClubPayouts.id == E.payout_id)
+            .where(E.club_id.in_(ids)).group_by(E.club_id, E.kind, ClubPayouts.origin)
+        )).all():
+            key = f"{kind}_by_hand" if kind == "payout" and origin == "manual" else kind
+            line = sums.setdefault(club_id, {})
+            line[key] = line.get(key, 0) + int(total)
+    clubs = await _clubs(session, set(ids))
+    from app.api.payment_gateways import service as gateways
+
+    items = []
+    for club_id in ids:
+        f = await service.figures(session, club_id)
+        line = sums.get(club_id, {})
+        breakdown = {k: line.get(k, 0) for k in (*KINDS, "payout_by_hand")}
+        club = clubs.get(club_id)
+        items.append({
+            "club": {"id": club_id, "name": club.name if club else None, "slug": club.slug if club else None},
+            "payments_to": await gateways.payments_to(session, club_id),
+            "breakdown_paise": breakdown,
+            "balance": service.figures_out(f),
+            "would_pay_paise": max(f["available_paise"], 0),
+            "would_pay": service.rupees(max(f["available_paise"], 0)),
+        })
+    total = service.figures_out(await service.figures(session))
+    return {
+        "runs_on": service.runs_on(), "hold_days": service.hold_days(),
+        "totals": total, "items": items,
+        "next": cursors.encode("first-run", [ids[-1]]) if more and ids else None, "limit": limit,
+    }
+
+
+class RunsIn(BaseModel):
+    on: bool
+    #: Turning runs on: the admin says the first run review is done.
+    reviewed: bool = False
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@admin_router.post("/runs", summary="Switch the daily payout run on or off (owner), audited with what is owed at that moment")
+async def switch_runs(body: RunsIn, session: SessionDep, user: ManageAdminsAuth, request: Request) -> dict:
+    """The same switch as the settings page's `payout_runs`, with the money
+    snapshot in the audit entry. On needs `reviewed: true` (422
+    FIRST_RUN_NOT_REVIEWED). The same value again answers as before."""
+    from app.api.admin_ops import runtime
+
+    if body.on and not body.reviewed:
+        raise CustomHTTPException(422, message="Check what each club is owed (first run review) before turning runs on",
+                                  error_code="FIRST_RUN_NOT_REVIEWED")
+    before = service.runs_on()
+    if before != body.on:
+        snapshot = await service.figures(session)
+        await runtime.write(session, "payout_runs", body.on, actor_id=user.id)
+        await audit.record(
+            session, actor=user, action="payout.runs_on" if body.on else "payout.runs_off", entity_type="platform_setting",
+            entity_id="payout_runs", summary=f"Payout runs {'on' if body.on else 'off'}"[:255],
+            details={"from": before, "to": body.on, "note": (body.note or "").strip() or None, "at_switch": snapshot},
+            request=request,
+        )
+        await session.commit()
+        await runtime.load(session)
+    nxt = await service.next_run_at(session)
+    return {"runs_on": service.runs_on(), "next_payout_run_at": nxt.isoformat() if nxt else None}
 
 
 # ─── Admin: M4 payouts list ──────────────────────────────────────────────

@@ -122,7 +122,9 @@ SPECS: dict[str, Spec] = {s.key: s for s in (
          "On (batch 7): once a day after 06:00 India time, each club selling through MyOtherApp's Razorpay gets a "
          "payout record for what it is owed (events that ended at least the hold ago, less refunds since). The "
          "record is due until an admin pays it and marks it sent. No money moves by itself.",
-         env=False, default=True, group="Platform"),
+         note="Off until the first run review (owner, 8 Dec): check what each club is owed on Payouts, record the "
+              "payments already made by hand, then turn runs on there.",
+         env=False, default=False, group="Platform"),
     Spec("payout_hold_days", "int", "Days after an event before it is paid out",
          "A club's money from an event is held this many days after the event ends, then paid in the next run.",
          env=False, default=7, min_value=0, max_value=90, group="Platform"),

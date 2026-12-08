@@ -470,8 +470,18 @@ async def record_payout(club_id: int, body: PayoutIn, session: SessionDep, user:
     club = await _club(session, club_id)
     if body.paid_on > _today():
         raise CustomHTTPException(422, message="A payout can't be dated in the future", error_code="PAYOUT_IN_FUTURE")
-    totals = (await club_totals(session, [club_id])).get(club_id, _blank())
     amount = _q(body.amount)
+    # The same payment recorded twice (batch 8, first run review): the first
+    # record answers again; the same reference with another amount is refused.
+    same = await session.scalar(select(ClubPayouts).where(
+        ClubPayouts.club_id == club_id, ClubPayouts.reference == body.reference.strip(), ClubPayouts.voided_at.is_(None)))
+    if same is not None:
+        if _q(same.amount) != amount:
+            raise CustomHTTPException(409, message=f"Reference {same.reference} is already recorded for ₹{same.amount}",
+                                      error_code="PAYOUT_REFERENCE_USED")
+        await session.commit()
+        return _payout_out(same, await _names(session, {same.created_by}))
+    totals = (await club_totals(session, [club_id])).get(club_id, _blank())
     if amount > totals["outstanding"] and not body.force:
         raise CustomHTTPException(
             409, message=f"That is more than the ₹{totals['outstanding']} outstanding. Record it anyway to go ahead.",

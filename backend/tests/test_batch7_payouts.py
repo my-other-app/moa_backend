@@ -27,6 +27,14 @@ API = "/api/v1"
 NOW = datetime.now(timezone.utc) + timedelta(minutes=5)
 
 
+@pytest.fixture(autouse=True)
+def runs_on(monkeypatch):
+    """Runs default off since batch 8 (first run review); these tests are of runs that are on."""
+    from app.api.admin_ops import runtime
+
+    monkeypatch.setitem(runtime._state.values, "payout_runs", True)
+
+
 @pytest.fixture
 async def shop(session, make_user, make_club, make_event, make_registration, mint_token):
     """A club on the platform's Razorpay: an event that ended 10 days before
