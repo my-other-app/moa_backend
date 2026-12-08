@@ -190,15 +190,15 @@ async def test_the_switch_is_on_unless_turned_off_and_round_trips(client, world)
     assert me.status_code == 200 and me.json()["networking_visible"] is True
 
     off = await client.patch("/api/v1/user/preferences", json={"networking_visible": False}, headers=world["h"])
-    assert off.status_code == 200 and off.json() == {"networking_visible": False}
+    assert off.status_code == 200 and off.json() == {"networking_visible": False, "leaderboard_hidden": False}
     assert (await client.get("/api/v1/user/profile/me", headers=world["h"])).json()["networking_visible"] is False
     assert (await _fetch(client, world)).json()["visible"] is False
 
     # Nothing sent, nothing changed.
     same = await client.patch("/api/v1/user/preferences", json={}, headers=world["h"])
-    assert same.json() == {"networking_visible": False}
+    assert same.json() == {"networking_visible": False, "leaderboard_hidden": False}
     on = await client.patch("/api/v1/user/preferences", json={"networking_visible": True}, headers=world["h"])
-    assert on.json() == {"networking_visible": True}
+    assert on.json() == {"networking_visible": True, "leaderboard_hidden": False}
 
 
 async def test_the_switch_needs_an_account(client):
