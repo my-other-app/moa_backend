@@ -62,6 +62,7 @@ from sqlalchemy import ARRAY, DateTime, Integer, and_, bindparam, case, cast, co
 from sqlalchemy.orm import aliased, contains_eager, selectinload
 
 from app.api.agenda import service as agenda
+from app.api.event_faq import service as event_faq
 from app.api.closeout.models import EventStatus
 from app.api.cohosts import access as cohost_access
 from app.api.club_domains.lookup import active_hosts
@@ -1586,6 +1587,8 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         ),
         speakers=speakers,
         agenda=dict(timezone=EVENT_TIMEZONE, items=await agenda.list_items(session, e.id)),
+        # The club's questions and answers, in order (batch 5, app/api/event_faq).
+        faq=await event_faq.list_for(session, e.id),
         team=team, team_source=team_source,
         # The event's own sponsors and partners (app/api/event_partners), each in its order.
         **await event_partners.split(session, e.id, event_partners.page_out),

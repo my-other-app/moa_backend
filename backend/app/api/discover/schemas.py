@@ -339,11 +339,19 @@ class PageAgenda(BaseModel):
     items: list[AgendaItemOut]
 
 
+class FaqItem(BaseModel):
+    id: int
+    question: str
+    answer: str
+
+
 class EventPage(BaseModel):
     event: PageEvent
     club: PageClub
     speakers: list[Speaker]
     agenda: PageAgenda
+    #: The club's questions and answers, in order, at most 30 (batch 5).
+    faq: list[FaqItem] = []
     team: list[TeamMember]
     # The event's own organisers when it names them, else the club's team.
     team_source: Literal["event", "club", "none"]

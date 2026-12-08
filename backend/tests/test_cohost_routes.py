@@ -332,6 +332,8 @@ ROUTES = {
     "PATCH /api/v1/events/{event_id}/agenda/{item_id}": ALLOW,
     "DELETE /api/v1/events/{event_id}/agenda/{item_id}": ALLOW,
     "GET /api/v1/events/{event_id}/agenda/programme.pdf": ALLOW,
+    # FAQ (batch 5)
+    "PUT /api/v1/events/{event_id}/faq": ALLOW,
     # organisers
     "GET /api/v1/events/{event_id}/organisers": ALLOW,
     "PUT /api/v1/events/{event_id}/organisers": ALLOW,

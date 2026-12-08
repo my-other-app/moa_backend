@@ -122,3 +122,31 @@ async def test_from_your_college_counts_confirmed_guests_of_the_readers_college_
     r = await client.get(f"{API}/events/{e.slug}/viewer", headers=auth_header(await mint_token(people[4])))
     assert r.json()["from_your_college"] is None
     assert (await client.get(f"{API}/events/no-such-event/viewer")).status_code == 404
+
+
+# ─── 4. FAQ ──────────────────────────────────────────────────────────────
+
+
+async def test_the_club_saves_an_ordered_faq_and_the_public_reads_it(client, session, page_world, make_user, mint_token):
+    e, owner = page_world["event"], page_world["owner"]
+    stranger = await make_user(email="b5-faq-x@example.com", username="b5faqx")
+    await session.commit()
+    h = auth_header(await mint_token(owner))
+    body = {"items": [
+        {"question": "Is it free?", "answer": "Yes."},
+        {"question": "  ", "answer": "dropped"},
+        {"question": "Do I need a laptop?", "answer": "Bring one if you can."},
+    ]}
+    assert (await client.put(f"/api/v1/events/{e.id}/faq", json=body, headers=auth_header(await mint_token(stranger)))).status_code in (401, 403)
+    r = await client.put(f"/api/v1/events/{e.id}/faq", json=body, headers=h)
+    assert r.status_code == 200, r.text
+    assert [i["question"] for i in r.json()["items"]] == ["Is it free?", "Do I need a laptop?"]
+    # Reordered: the order sticks.
+    r = await client.put(f"/api/v1/events/{e.id}/faq", json={"items": list(reversed([body["items"][0], body["items"][2]]))}, headers=h)
+    assert [i["question"] for i in r.json()["items"]] == ["Do I need a laptop?", "Is it free?"]
+    public = (await client.get(f"/api/v1/events/{e.id}/faq")).json()
+    assert [i["question"] for i in public["items"]] == ["Do I need a laptop?", "Is it free?"]
+    page = (await client.get(f"{API}/events/{e.slug}")).json()
+    assert [i["answer"] for i in page["faq"]] == ["Bring one if you can.", "Yes."]
+    too_many = {"items": [{"question": f"Q{i}", "answer": "A"} for i in range(31)]}
+    assert (await client.put(f"/api/v1/events/{e.id}/faq", json=too_many, headers=h)).status_code == 422
