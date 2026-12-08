@@ -57,3 +57,28 @@ async def test_jobs_summary_refuses_a_viewer(client, make_admin, mint_token):
     viewer = await make_admin(email="hl-viewer@example.com", role=AdminRoles.viewer)
     r = await client.get("/api/v1/admin/jobs-summary", headers=auth_header(await mint_token(viewer)))
     assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_search_groups_and_caps(client, session, make_admin, make_club, make_user, make_event, mint_token):
+    admin = await make_admin(email="sr-admin@example.com", role=AdminRoles.viewer)
+    _, club = await make_club(name="Zephyrine Club", email="sr-club@example.com")
+    for i in range(4):
+        await make_user(email=f"zephyrine{i}@example.com")
+    await make_event(club=club, name="Zephyrine Meetup", created_by=admin)
+    await session.commit()
+    h = auth_header(await mint_token(admin))
+
+    r = await client.get("/api/v1/admin/search", params={"q": "zephyrine", "per_group": 3}, headers=h)
+    assert r.status_code == 200, r.text
+    g = r.json()["groups"]
+    assert len(g["people"]) == 3
+    assert [c["name"] for c in g["clubs"]] == ["Zephyrine Club"]
+    assert [e["name"] for e in g["events"]] == ["Zephyrine Meetup"]
+    assert g["payments"] == []
+
+    short = (await client.get("/api/v1/admin/search", params={"q": "ze"}, headers=h)).json()
+    assert short["short_query"] is True and short["groups"]["clubs"] == []
+
+    only = (await client.get("/api/v1/admin/search", params={"q": "zephyrine", "groups": "clubs"}, headers=h)).json()
+    assert set(only["groups"]) == {"clubs"}

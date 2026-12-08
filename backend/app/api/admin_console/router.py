@@ -1,7 +1,9 @@
 """Routes of the admin redesign's batch 3 (docs/scale/BATCH3.md)."""
 from __future__ import annotations
 
-from fastapi import APIRouter
+from typing import Optional
+
+from fastapi import APIRouter, Query
 
 from app.api.admin_console import needs_you as needs_you_mod
 from app.core.auth.dependencies import AdminAuth
@@ -29,3 +31,17 @@ async def jobs_summary(session: SessionDep, user: AdminAuth) -> dict:
 
     ensure_can(user, SEE_INTERNAL)
     return await health.job_figures(session)
+
+
+@router.get("/search", summary="One search across people, clubs, events, organisations and payments (capped per group)")
+async def admin_search(
+    session: SessionDep,
+    user: AdminAuth,
+    q: str = Query(..., min_length=1, max_length=100),
+    per_group: int = Query(5, ge=1, le=20),
+    groups: Optional[str] = Query(None, description="Comma list of people, clubs, events, orgs, payments; default all"),
+) -> dict:
+    from app.api.admin_console import search as search_mod
+
+    wanted = {g.strip() for g in groups.split(",")} if groups else None
+    return await search_mod.search(session, q, per_group=per_group, groups=wanted)
