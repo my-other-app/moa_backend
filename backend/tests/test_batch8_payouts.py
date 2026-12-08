@@ -156,3 +156,29 @@ async def test_a_negative_balance_carries_and_is_flagged_after_thirty_days(clien
     await session.commit()
     await balance.mark_negative(session, NOW + timedelta(hours=2))
     assert await session.get(ClubBalanceNegative, club_id, populate_existing=True) is None
+
+
+# ─── Batch 6 fixes ───────────────────────────────────────────────────────
+
+
+async def test_the_statement_pages_by_one_key_across_a_tied_boundary(client, session, shop, make_admin, mint_token):  # noqa: F811
+    """The cursor carries the same column the page is ordered and compared on
+    (the payment's created_at, then its id), so a page edge between two
+    payments made the same instant skips or repeats nothing."""
+    from app.api.payments.models import PaymentLogs
+
+    club_id = shop["club"].id
+    same = NOW - timedelta(days=11)
+    await session.execute(PaymentLogs.__table__.update().where(PaymentLogs.id.in_([shop["a"].id, shop["b"].id, shop["c"].id]))
+                          .values(created_at=same))
+    await session.commit()
+    h = await role_headers(make_admin, mint_token)
+    seen, after = [], None
+    for _ in range(10):
+        params = {"limit": 1} | ({"after": after} if after else {})
+        page = (await client.get(f"{API}/admin/payouts/clubs/{club_id}", params=params, headers=h["viewer"])).json()
+        seen += [p["payment_log_id"] for p in page["payments"]]
+        after = page["payments_next_cursor"]
+        if not after:
+            break
+    assert sorted(seen) == sorted(str(x.id) for x in (shop["a"], shop["b"], shop["c"])) and len(seen) == len(set(seen)) == 3

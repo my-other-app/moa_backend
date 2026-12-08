@@ -123,6 +123,8 @@ class AdminReport(CustomBaseModel):
     club_action: Optional[str] = None
     club_action_at: Optional[datetime] = None
     club_action_by: Optional[int] = None
+    #: Batch 8: {id, name} of the club's moderator who acted.
+    club_action_by_user: Optional[dict] = None
 
 
 class AdminReportsPage(CustomBaseModel):

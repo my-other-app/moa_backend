@@ -159,6 +159,8 @@ def payments_query(club_id: Optional[int] = None, *, frm: Optional[date] = None,
             PaymentLogs.razorpay_payment_id.label("razorpay_payment_id"),
             PaymentLogs.status.label("status"),
             PaymentLogs.created_at.label("paid_at"),
+            # The statement's page key (batch 8): the cursor carries this same column.
+            PaymentLogs.created_at.label("created_at"),
             PaymentLogs.updated_at.label("updated_at"),
             amount.label("gross"),
             fee.label("fee"),
@@ -390,7 +392,7 @@ async def club_statement(
         "period": {"from": _iso(frm), "to": _iso(to)},
         "payments": [_payment_out(r) for r in rows],
         "payments_total": count,
-        "payments_next_cursor": cursors.encode("payout-statement", [rows[-1].paid_at, rows[-1].log_id]) if more and rows else None,
+        "payments_next_cursor": cursors.encode("payout-statement", [rows[-1].created_at, rows[-1].log_id]) if more and rows else None,
         "payouts": [_payout_out(p, names) for p in payouts],
         "fee_rate_estimate": float(ESTIMATED_FEE_RATE),
     }

@@ -429,3 +429,4 @@ async def test_the_club_is_told_once_and_its_removal_shows_on_the_reports(client
     items = listing["items"] if isinstance(listing, dict) else listing
     mine = [i for i in items if i["target_id"] == comment["id"]]
     assert mine and all(i["club_action"] == "removed" and i["club_action_by"] == world["owner"].id and i["club_told_at"] for i in mine)
+    assert all(i["club_action_by_user"]["id"] == world["owner"].id and i["club_action_by_user"]["name"] for i in mine)

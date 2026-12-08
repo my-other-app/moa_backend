@@ -56,7 +56,13 @@ async def overview(
     words = _words(await stext.normalise(session, q)) if q and q.strip() else []
     if q and q.strip() and not words:
         raise CustomHTTPException(422, message="Search words need 3 letters or more.", error_code="QUERY_TOO_SHORT")
-    conds += [Events.search_text.like(_like(w), escape="\\") for w in words]
+    # Each word in the event's text or its club's (batch 8): the club side is
+    # a set of club ids found on ix_clubs_search_trgm, so no join is needed.
+    conds += [
+        Events.search_text.like(_like(w), escape="\\")
+        | Events.club_id.in_(select(Clubs.id).where(Clubs.search_text.like(_like(w), escape="\\"), Clubs.is_deleted == False))  # noqa: E712
+        for w in words
+    ]
     paged = limit is not None or after is not None or bool(words)
     page_conds = list(conds)
     if after is not None:

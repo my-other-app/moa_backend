@@ -464,7 +464,8 @@ async def list_reports(session, *, status: str | None, target_type: str | None, 
 
 
 async def items(session, rows: list[ContentReports]) -> list[dict]:
-    found = await people(session, [r.reporter_id for r in rows] + [r.target_author_id for r in rows], include_deleted=True)
+    found = await people(session, [r.reporter_id for r in rows] + [r.target_author_id for r in rows]
+                         + [r.club_action_by for r in rows if r.club_action_by is not None], include_deleted=True)
     club_ids = {r.club_id for r in rows if r.club_id is not None}
     clubs = (
         {c.id: c for c in (await session.scalars(select(Clubs).where(Clubs.id.in_(club_ids)).execution_options(**{INCLUDE_DELETED: True}))).all()}
@@ -516,6 +517,10 @@ async def items(session, rows: list[ContentReports]) -> list[dict]:
                 "club_action": r.club_action,
                 "club_action_at": r.club_action_at,
                 "club_action_by": r.club_action_by,
+                # Batch 8: who that was, by name (the id above stays for older readers).
+                "club_action_by_user": (
+                    {"id": r.club_action_by, "name": display_name(found.get(r.club_action_by))} if r.club_action_by is not None else None
+                ),
             }
         )
     return out

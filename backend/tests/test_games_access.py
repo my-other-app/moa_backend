@@ -430,6 +430,15 @@ async def test_the_admin_overview_pages_and_searches_on_the_server(make_world, m
     assert [r["event_id"] for r in found["rows"]] == [worlds[2].eid] and found["totals"]["events"] == 1
     assert (await client.get(f"{API}/admin/games/overview", params={"q": "ga"}, headers=ah)).status_code == 422
     assert (await client.get(f"{API}/admin/games/overview", params={"after": "junk"}, headers=ah)).status_code == 422
+    # Batch 8: a word of the club's name finds its events too.
+    worlds[1].club.name = "Zephyr Society"
+    await session.commit()
+    await session.refresh(worlds[1].club, attribute_names=["search_text"])
+    if "zephyr" not in (worlds[1].club.search_text or "").lower():
+        worlds[1].club.search_text = "zephyr society"
+        await session.commit()
+    by_club = (await client.get(f"{API}/admin/games/overview", params={"q": "zephyr"}, headers=ah)).json()
+    assert [r["event_id"] for r in by_club["rows"]] == [worlds[1].eid] and by_club["totals"]["events"] == 1
 
 
 async def test_players_are_listed_with_their_opt_outs_and_pin_locks(make_world):
