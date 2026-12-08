@@ -211,6 +211,7 @@ async def _user_list_filters(
     user_type: str | None,
     provider: str | None,
     is_active: bool | None,
+    joined_since=None,
 ):
     """The WHERE clauses for the admin user list, as a list of criteria."""
     from app.api.users.models import Users
@@ -224,6 +225,9 @@ async def _user_list_filters(
         criteria.append(Users.provider == provider)
     if is_active is not None:
         criteria.append(Users.is_active.is_(is_active))
+    if joined_since is not None:
+        # An index range on ix_users_created_id ("Signed up this week").
+        criteria.append(Users.created_at >= joined_since)
     return criteria
 
 
@@ -276,6 +280,41 @@ def _cursor_of(db_user, sort: str | None) -> str:
     return f"{value.isoformat() if isinstance(value, datetime) else value}~{db_user.id}"
 
 
+@router.get("/admin/counts", summary="Every People view's count in one call (admin)")
+async def admin_user_counts(session: SessionDep, user: AdminAuth) -> dict:
+    """D17: the counts beside All / Suspended / Club logins / Admins / Signed
+    up this week (and app users, guests), as one aggregate pass, the same
+    rows as /admin/list with no filter. Kept 60 s for every admin
+    (app/api/hot_reads), so tabs and many open portals cost one query a
+    minute. "This week" is the last 7 days."""
+    from app.api import hot_reads
+
+    return await hot_reads.kept(("admin-user-counts",), 60.0, lambda: _user_counts(session))
+
+
+async def _user_counts(session) -> dict:
+    from datetime import timedelta, timezone
+
+    from sqlalchemy import func, select
+
+    from app.api.users.models import UserTypes, Users
+
+    now = datetime.now(timezone.utc)
+    week = now - timedelta(days=7)
+    kind = Users.user_type
+    row = (await session.execute(select(
+        func.count(),
+        func.count().filter(Users.is_active.is_(False)),
+        func.count().filter(kind == UserTypes.club),
+        func.count().filter(kind == UserTypes.admin),
+        func.count().filter(kind == UserTypes.app_user),
+        func.count().filter(kind == UserTypes.guest),
+        func.count().filter(Users.created_at >= week),
+    ))).one()
+    keys = ("all", "suspended", "clubs", "admins", "app_users", "guests", "joined_this_week")
+    return dict(zip(keys, (int(v) for v in row))) | {"joined_since": week.isoformat(), "generated_at": now.isoformat()}
+
+
 @router.get("/admin/list", summary="List all users (admin)")
 async def list_all_users_admin(
     request: Request,
@@ -292,6 +331,7 @@ async def list_all_users_admin(
         None, description="true for active only, false for suspended only"
     ),
     cursor: str | None = Query(None, description="From `next`: the page after the last row of the one before"),
+    joined_since: datetime | None = Query(None, description="Only accounts made at or after this instant (ISO 8601)"),
 ) -> PaginatedResponse[AdminUserListResponse]:
     """List all users for an admin.
 
@@ -307,7 +347,7 @@ async def list_all_users_admin(
 
     from app.api.users.models import Users, UserProfiles
 
-    criteria = await _user_list_filters(session, search, user_type, provider, is_active)
+    criteria = await _user_list_filters(session, search, user_type, provider, is_active, joined_since)
 
     # The same criteria go on both queries, or the total disagrees with the
     # rows and the pager offers pages that do not exist.
@@ -410,6 +450,7 @@ async def export_users_admin(
         None, description="true for active only, false for suspended only"
     ),
     fmt: FormatQuery = "csv",
+    joined_since: datetime | None = Query(None, description="Only accounts made at or after this instant (ISO 8601)"),
 ) -> Response:
     """
     Stream every row matching the filters, not just the page on screen.
@@ -435,7 +476,7 @@ async def export_users_admin(
     the body. `test_export_pages_past_one_chunk` is what actually holds that
     down -- it reads several chunks, so a session closed early fails it.
     """
-    criteria = await _user_list_filters(session, search, user_type, provider, is_active)
+    criteria = await _user_list_filters(session, search, user_type, provider, is_active, joined_since)
     header = [name for name, _ in _EXPORT_COLUMNS]
     stamp = datetime.now().strftime("%Y%m%d-%H%M%S")
     if fmt == "xlsx":
