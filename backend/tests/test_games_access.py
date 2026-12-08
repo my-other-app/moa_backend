@@ -402,6 +402,36 @@ async def test_the_admin_overview_counts_events_players_and_what_they_did(make_w
     assert quiet.eid not in {r["event_id"] for r in ov["rows"]}
 
 
+async def test_the_admin_overview_pages_and_searches_on_the_server(make_world, make_admin, mint_token, session):
+    """GM1 (batch 6): keyset pages newest first, `q` on the event's words,
+    totals over the whole range whatever the page."""
+    worlds = []
+    for name in ("Pager Alpha", "Pager Beta", "Pager Gamma"):
+        w = await make_world(name)
+        await w.turn_on()
+        worlds.append(w)
+    admin = await make_admin(email="games-pager@example.com")
+    await session.commit()
+    ah = auth_header(await mint_token(admin))
+    client = worlds[0].client
+    whole = (await client.get(f"{API}/admin/games/overview", headers=ah)).json()
+    assert whole["next_cursor"] is None and whole["limit"] is None
+    seen, after = [], None
+    while True:
+        params = {"limit": 2} | ({"after": after} if after else {})
+        page = (await client.get(f"{API}/admin/games/overview", params=params, headers=ah)).json()
+        assert page["totals"] == whole["totals"] and len(page["rows"]) <= 2
+        seen += [r["event_id"] for r in page["rows"]]
+        after = page["next_cursor"]
+        if not after:
+            break
+    assert seen == [r["event_id"] for r in whole["rows"]] and len(seen) == 3
+    found = (await client.get(f"{API}/admin/games/overview", params={"q": "gamma"}, headers=ah)).json()
+    assert [r["event_id"] for r in found["rows"]] == [worlds[2].eid] and found["totals"]["events"] == 1
+    assert (await client.get(f"{API}/admin/games/overview", params={"q": "ga"}, headers=ah)).status_code == 422
+    assert (await client.get(f"{API}/admin/games/overview", params={"after": "junk"}, headers=ah)).status_code == 422
+
+
 async def test_players_are_listed_with_their_opt_outs_and_pin_locks(make_world):
     w = await make_world()
     await w.turn_on()
