@@ -198,7 +198,21 @@ async def list_saved_replies(session: SessionDep, admin: AdminAuth, topic: Optio
     stmt = select(SupportSavedReplies).order_by(SupportSavedReplies.title, SupportSavedReplies.id)
     if topic:
         stmt = stmt.where((SupportSavedReplies.topic == topic) | SupportSavedReplies.topic.is_(None))
-    return [_reply_out(r) for r in (await session.scalars(stmt)).all()]
+    replies = (await session.scalars(stmt)).all()
+    # D33: times each was sent this month (India time), and all time.
+    from datetime import datetime as _dt
+    from app.core.utils.db_fields import IST
+    from app.api.support.models import SupportMessages
+
+    start = _dt.now(IST).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    ids = [r.id for r in replies]
+    used = {}
+    if ids:
+        used = {rid: (int(month), int(total)) for rid, month, total in (await session.execute(
+            select(SupportMessages.saved_reply_id, func.count().filter(SupportMessages.created_at >= start), func.count())
+            .where(SupportMessages.saved_reply_id.in_(ids)).group_by(SupportMessages.saved_reply_id)
+        )).all()}
+    return [{**_reply_out(r), "used_this_month": used.get(r.id, (0, 0))[0], "used_total": used.get(r.id, (0, 0))[1]} for r in replies]
 
 
 @router.post("/support/saved-replies", summary="Add a saved reply (owner)", status_code=201)

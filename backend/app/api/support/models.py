@@ -259,6 +259,8 @@ class SupportMessages(AbstractSQLModel):
         sa.Index("ix_support_messages_provider_id", "provider_message_id", postgresql_where=sa.text("provider_message_id IS NOT NULL")),
         sa.Index("ix_support_messages_email_id", "email_message_id", postgresql_where=sa.text("email_message_id IS NOT NULL")),
         sa.Index("ix_support_messages_alt_id", "alt_message_id", postgresql_where=sa.text("alt_message_id IS NOT NULL")),
+        # Saved-reply usage this month (D33, team settings).
+        sa.Index("ix_support_messages_saved_reply", "saved_reply_id", "created_at", postgresql_where=sa.text("saved_reply_id IS NOT NULL")),
     )
 
 

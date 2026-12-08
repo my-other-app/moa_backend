@@ -463,6 +463,10 @@ async def test_settings_topics_saved_replies_and_help_answers(client, session, d
     case = (await ask(client, email="s@example.org", subject="Saved")).json()
     msg = await reply(client, case["id"], desk.h["sup"], body="", saved_reply_id=saved.json()["id"])
     assert msg.status_code == 200 and msg.json()["body_text"] == f"Hi Gita, resent #{case['number']}."
+    # D33: usage counts on the list.
+    listed = (await client.get(f"{API}/admin/support/saved-replies", headers=desk.h["owner"])).json()
+    row = next(x for x in listed if x["id"] == saved.json()["id"])
+    assert (row["used_this_month"], row["used_total"]) == (1, 1)
     a = await client.post(f"{API}/admin/support/help-answers", json={"question": "Where is my ticket?", "answer": "In the app.",
                                                                      "published": True, "topic": "tickets"}, headers=desk.h["owner"])
     assert a.status_code == 201
