@@ -85,6 +85,8 @@ class ClubRefunds(AbstractSQLModel, TimestampsMixin):
         Index("uq_club_refunds_cancellation_payment", "payment_log_id", unique=True,
               postgresql_where=sa.text("source = 'cancellation'")),
         Index("ix_club_refunds_open", "event_id", postgresql_where=sa.text("status <> 'succeeded'")),
+        # "Refunds this week" on the admin's events page (batch 6, D15).
+        Index("ix_club_refunds_created", "created_at"),
     )
 
 

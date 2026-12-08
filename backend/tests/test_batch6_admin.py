@@ -149,3 +149,27 @@ async def test_a_club_application_keeps_why_and_its_team_for_the_admin(client, s
     assert checks["application"] == {"why": "We run weekly robot builds.", "team": ["asha@example.com", "ravi@example.com"]}
     bad = await client.post("/api/v1/clubs/create", data={**form, "email": "b6-apply2@example.com", "name": "B6 Other", "team_emails": "not-an-address"})
     assert bad.status_code == 422
+
+
+async def test_event_signups_per_day_and_refunds_this_week(client, session, make_admin, make_club, make_event, make_user, make_registration, mint_token):
+    """D15: E2's sign-ups per day; E1's refunds this week."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.events import admin_figures
+    from app.api.events.models import EventRegistrationsLink
+
+    admin_figures.reset_cache()
+    owner, club = await make_club(name="B6 Days Club", email="b6-days@example.com")
+    event = await make_event(club=club, created_by=owner, name="B6 Days")
+    regs = [await make_registration(event=event, user=await make_user(email=f"b6-days-{i}@example.com", username=f"b6days{i}")) for i in range(3)]
+    await session.flush()
+    regs[0].created_at = datetime.now(timezone.utc) - timedelta(days=2)
+    await session.commit()
+    h = auth_header(await mint_token(await make_admin(email="b6-days-admin@example.com", role=AdminRoles.viewer)))
+    body = (await client.get(f"/api/v1/events/admin/{event.id}/signups-by-day", params={"days": 7}, headers=h)).json()
+    assert len(body["series"]) == 7 and body["in_range"] == 3 == body["total"]
+    assert body["series"][-1]["signups"] == 2
+    assert (await client.get("/api/v1/events/admin/999999/signups-by-day", headers=h)).status_code == 404
+    fig = (await client.get("/api/v1/events/admin/refunds-this-week", headers=h)).json()
+    assert fig["refunds_this_week"]["count"] == 0
+    assert EventRegistrationsLink is not None

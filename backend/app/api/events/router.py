@@ -376,6 +376,26 @@ async def get_event(
     return data
 
 
+@router.get("/admin/refunds-this-week", summary="The events page's money figures: refunds this week (admin, D15)")
+async def admin_event_figures(session: SessionDep, user: AdminAuth) -> dict:
+    """E1 "Refunds this week" (batch 6, D15): club refunds asked for in the
+    last 7 days (any state but failed) and refunds the platform made, each
+    a count on its created_at index; kept 60 s."""
+    from app.api.events import admin_figures
+
+    return await admin_figures.figures(session)
+
+
+@router.get("/admin/{event_id}/signups-by-day", summary="Sign-ups per day for one event (admin, D15)")
+async def admin_event_signups_by_day(session: SessionDep, user: AdminAuth, event_id: int,
+                                     days: int = Query(30, ge=1, le=180, description="Days back from today (India)")) -> dict:
+    """E2's chart: registrations made per India day, the event's live ones
+    (not removed), one GROUP BY on ix_registrations_event_created."""
+    from app.api.events import admin_figures
+
+    return await admin_figures.signups_by_day(session, event_id, days)
+
+
 @router.get("/admin/list", summary="List all events (admin)")
 async def list_all_events_admin(
     request: Request,

@@ -109,7 +109,11 @@ class PaymentRefunds(AbstractSQLModel):
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()"))
 
-    __table_args__ = (sa.CheckConstraint("amount > 0", name="ck_payment_refunds_amount_positive"),)
+    __table_args__ = (
+        sa.CheckConstraint("amount > 0", name="ck_payment_refunds_amount_positive"),
+        # "Refunds this week" on the admin's events page (batch 6, D15).
+        sa.Index("ix_payment_refunds_created", "created_at"),
+    )
 
 
 class PaymentDisputes(AbstractSQLModel):
