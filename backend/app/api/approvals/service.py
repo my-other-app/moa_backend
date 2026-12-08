@@ -1225,6 +1225,9 @@ async def _confirm_one(session, event, req: RegistrationRequests, snap: _Snap, r
                 tracking_link_id=snap.tracking_link_id, by_organiser=True, now=now, from_request=snap.id,
             )
             req.registration_id = reg.id
+            from app.api.guidelines import service as guidelines
+
+            await guidelines.carry_to_registration(session, req.id, reg.id)
             pay_by = None
         else:
             entry = await _hold(session, event, priced, snap, user_id, now, registration_id=existing.id if own_unpaid else None)
@@ -1599,10 +1602,14 @@ async def waiting_list_events(session, *, now: Optional[datetime] = None) -> lis
 
 async def link_registration(session, entry, registration) -> None:
     """A hold's claim made its registration (paid when the payment lands)."""
-    await session.execute(
+    rid = (await session.execute(
         update(R).where(R.waitlist_entry_id == entry.id).values(registration_id=registration.id, updated_at=_now())
-        .execution_options(synchronize_session=False)
-    )
+        .returning(R.id).execution_options(synchronize_session=False)
+    )).scalars().first()
+    if rid is not None:
+        from app.api.guidelines import service as guidelines
+
+        await guidelines.carry_to_registration(session, rid, registration.id)
 
 
 async def on_paid(session, entry, registration) -> None:

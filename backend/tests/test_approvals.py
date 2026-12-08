@@ -779,3 +779,35 @@ async def test_the_review_queue_search_matches_answers(client, shop):
     assert [i["id"] for i in found["items"]] == [a]
     assert (await listing(client, shop, q="college")).json()["items"] == []
     assert len((await listing(client, shop, q="asker13", limit=1)).json()["items"]) == 1
+
+
+# ─── Guidelines, "I agree" (batch 4) ─────────────────────────────────────
+
+
+async def test_guidelines_must_be_agreed_and_the_agreement_is_kept_with_its_time(client, session, make_club, make_event, mint_token, mail):
+    from app.api.guidelines.models import GuidelineAgreements
+
+    w = await _shop(session, make_club, make_event, mint_token, tag="rules", requires_approval=False,
+                    event_guidelines="Be kind. No photos on stage.", guidelines_agreement=True)
+    refused = await ask(client, w.event, 140)
+    assert refused.status_code == 422 and refused.json()["error_code"] == "GUIDELINES_NOT_AGREED"
+    ok = await ask(client, w.event, 140, agrees_to_guidelines=True)
+    assert ok.status_code == 200, ok.text
+    rid = ok.json()["event_registration_id"]
+    row = await session.scalar(select(GuidelineAgreements).where(GuidelineAgreements.registration_id == uuid.UUID(rid)))
+    assert row is not None and row.email == "asker140@example.com" and row.agreed_at is not None and len(row.guidelines_hash) == 16
+
+    # Under review: the request's agreement becomes the registration's once confirmed.
+    review = await _shop(session, make_club, make_event, mint_token, tag="rulesreview",
+                         event_guidelines="Bring your ID.", guidelines_agreement=True)
+    req = (await ask(client, review.event, 141, agrees_to_guidelines=True)).json()["approval"]
+    out = (await approve(client, review, ids=[req["id"]])).json()
+    reg_id = out["approved"][0]["registration_id"]
+    carried = await session.scalar(select(GuidelineAgreements).where(GuidelineAgreements.request_id == uuid.UUID(req["id"])))
+    assert str(carried.registration_id) == reg_id
+    listed = (await client.get(f"{API}/events/registration/{review.event.id}/guideline-agreements", headers=review.h)).json()
+    assert [i["request_id"] for i in listed["items"]] == [req["id"]] and listed["next"] is None
+
+    # Without guidelines written, the switch asks nothing.
+    plain = await _shop(session, make_club, make_event, mint_token, tag="norules", requires_approval=False, guidelines_agreement=True)
+    assert (await ask(client, plain.event, 142)).status_code == 200

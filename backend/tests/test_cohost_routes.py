@@ -434,6 +434,7 @@ ROUTES = {
     # The tickets guests gave back by their emails' link (app/api/ticket_cancel).
     "GET /api/v1/events/registration/{event_id}/cancellations": ALLOW,
     "PUT /api/v1/events/registration/{event_id}/cancellations/settings": HOST_ONLY,
+    "GET /api/v1/events/registration/{event_id}/guideline-agreements": ALLOW,
     "POST /api/v1/events/registration/{event_id}/attendance/{registration_id}": ALLOW,
     "GET /api/v1/events/registration/{event_id}/winners": ALLOW,
     "PUT /api/v1/events/registration/{event_id}/winners/{registration_id}": ALLOW,

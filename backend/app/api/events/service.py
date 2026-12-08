@@ -187,6 +187,7 @@ async def create_event(
         hold_review_outcomes=kwargs.get("hold_review_outcomes") is not False,
         high_demand_label=bool(kwargs.get("high_demand_label")),
         allow_self_cancel=kwargs.get("allow_self_cancel") is not False,
+        guidelines_agreement=bool(kwargs.get("guidelines_agreement")),
         external_payments_allowed=bool(kwargs.get("external_payments_allowed")),
     )
     if status:
@@ -457,6 +458,8 @@ async def update_event(
         db_event.high_demand_label = bool(event.high_demand_label)
     if getattr(event, "allow_self_cancel", None) is not None:
         db_event.allow_self_cancel = bool(event.allow_self_cancel)
+    if getattr(event, "guidelines_agreement", None) is not None:
+        db_event.guidelines_agreement = bool(event.guidelines_agreement)
     if getattr(event, "external_payments_allowed", None) is not None:
         db_event.external_payments_allowed = bool(event.external_payments_allowed)
     db_event.reg_startdate = event.reg_startdate

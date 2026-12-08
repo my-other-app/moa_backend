@@ -77,6 +77,9 @@ class EventRegistrationRequest(CustomBaseModel):
     #: event whose club confirms each registration, the answer is a request.
     #: Without it such an event answers 409 APPROVAL_REQUIRED (an old app).
     accepts_approval: bool = Field(False)
+    #: "I agree to the event's guidelines", ticked. Needed (422
+    #: GUIDELINES_NOT_AGREED) when the event asks for it; kept with its time.
+    agrees_to_guidelines: bool = Field(False)
 
 
 class EventAttendanceUpdate(CustomBaseModel):

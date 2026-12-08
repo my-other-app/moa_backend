@@ -89,6 +89,9 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # is refunded in full less the gateway's fee through the club's own
     # Razorpay (app/api/ticket_cancel). Off unless the club turns it on.
     paid_self_cancel = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    # Registration asks "I agree" to event_guidelines (batch 4); each
+    # agreement is kept with its time (app/api/guidelines).
+    guidelines_agreement = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     paid_self_cancel_until = Column(TZAwareDateTime(timezone=True), nullable=True)
     # "Accept registrations paid outside MyOtherApp": the Integrations API may
     # then register someone on this paid event with a payment the club took

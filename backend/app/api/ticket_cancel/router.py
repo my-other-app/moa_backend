@@ -72,7 +72,11 @@ async def paid_cancel_settings(request: Request, session: SessionDep, user: Club
     from app.api.payment_gateways import service as gateways
     from app.response import CustomHTTPException
 
-    event = await session.scalar(select(Events).where(Events.id == event_id, Events.is_deleted == False))  # noqa: E712
+    from sqlalchemy.orm import joinedload
+
+    event = await session.scalar(
+        select(Events).where(Events.id == event_id, Events.is_deleted == False).options(joinedload(Events.club))  # noqa: E712
+    )
     if event is None:
         raise CustomHTTPException(404, message="Event not found")
     ensure_event_access(event, user.id, is_admin_user(user), message="Not authorized to manage this event")
@@ -100,5 +104,6 @@ async def paid_cancel_settings(request: Request, session: SessionDep, user: Club
         summary=f"Paid self-cancel {'on' if body.paid else 'off'} for {event.name}"[:255],
         details={"paid": bool(body.paid), "until": until.isoformat() if until else None, **actor.details()}, request=request,
     )
+    out = {"paid": bool(event.paid_self_cancel), "until": event.paid_self_cancel_until}
     await session.commit()
-    return {"paid": event.paid_self_cancel, "until": event.paid_self_cancel_until}
+    return out

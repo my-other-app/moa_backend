@@ -315,6 +315,8 @@ class EventCreate:
         # Guests may give a free ticket back by the link in their emails (app/api/ticket_cancel).
         # Omitted: on for a new event; an edit leaves it as it is.
         allow_self_cancel: Optional[bool] = Form(None),
+        # "I agree to the guidelines" at registration (batch 4). Omitted: off for a new event.
+        guidelines_agreement: Optional[bool] = Form(None),
         # "Accept registrations paid outside MyOtherApp" (Places and money; app/api/partner).
         # Omitted: off for a new event; an edit leaves it as it is.
         external_payments_allowed: Optional[bool] = Form(None),
@@ -323,6 +325,7 @@ class EventCreate:
         self.requires_approval = requires_approval
         self.high_demand_label = high_demand_label
         self.allow_self_cancel = allow_self_cancel
+        self.guidelines_agreement = guidelines_agreement
         self.external_payments_allowed = external_payments_allowed
         self.poster = poster
         self.status = status
@@ -439,6 +442,8 @@ class EventEdit(EventCreate):
         high_demand_label: Optional[bool] = Form(None),
         # "Let guests give their ticket back". Omitted leaves it as it is.
         allow_self_cancel: Optional[bool] = Form(None),
+        # "I agree to the guidelines" at registration. Omitted leaves it as it is.
+        guidelines_agreement: Optional[bool] = Form(None),
         # "Accept registrations paid outside MyOtherApp". Omitted leaves it as it is.
         external_payments_allowed: Optional[bool] = Form(None),
     ):
@@ -480,6 +485,7 @@ class EventEdit(EventCreate):
             requires_approval=requires_approval,
             high_demand_label=high_demand_label,
             allow_self_cancel=allow_self_cancel,
+            guidelines_agreement=guidelines_agreement,
             external_payments_allowed=external_payments_allowed,
         )
         self.clear_location_link = clear_location_link
@@ -596,6 +602,8 @@ class EventCreateUpdateResponse(CustomBaseModel):
     high_demand_label: bool = Field(False)
     #: Guests may give a free ticket back by their emails' link (app/api/ticket_cancel).
     allow_self_cancel: bool = Field(True)
+    #: Registration asks "I agree to the guidelines" (event_guidelines) and keeps the agreement.
+    guidelines_agreement: bool = Field(False)
     #: "Accept registrations paid outside MyOtherApp" (the Integrations API, app/api/partner).
     external_payments_allowed: bool = Field(False)
     #: The questions' version (event_form_revisions) and when it was saved;
@@ -802,6 +810,8 @@ class EventDetailResponse(CustomBaseModel):
     high_demand_label: bool = Field(False)
     #: Guests may give a free ticket back by their emails' link (app/api/ticket_cancel).
     allow_self_cancel: bool = Field(True)
+    #: Registration asks "I agree to the guidelines" (event_guidelines) and keeps the agreement.
+    guidelines_agreement: bool = Field(False)
     #: "Accept registrations paid outside MyOtherApp" (the Integrations API, app/api/partner).
     external_payments_allowed: bool = Field(False)
     prize_amount: float | None = Field(None)

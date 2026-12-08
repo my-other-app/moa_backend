@@ -87,6 +87,11 @@ async def register_event(
         user = None
 
     approval_event = await _live_event(session, event_id)
+    from app.api.guidelines import service as guidelines
+
+    if approval_event is not None:
+        # "I agree to the guidelines", when the event asks (before anything is kept).
+        guidelines.check(approval_event, registration.agrees_to_guidelines)
     if approval_event is not None and approval_event.requires_approval:
         answered = await _request_instead(session, background_tasks, approval_event, registration, user, ref)
         if answered is not None:
@@ -155,6 +160,11 @@ async def register_event(
         )
     if not claim_existing:
         response["auth_token"] = await auth_service.create_access_refresh_tokens(user)
+    if approval_event is not None and register_data.get("event_registration_id"):
+        await guidelines.record(
+            session, approval_event, email=registration.email, user_id=user.id,
+            registration_id=register_data.get("event_registration_id"),
+        )
     response = {**response, **register_data}
     return response
 
@@ -218,6 +228,9 @@ async def _request_instead(session, background_tasks, event: Events, registratio
         club_updates_whatsapp=bool(registration.club_updates_whatsapp), tracking_ref=registration.ref or ref,
     )
     req = done.request
+    from app.api.guidelines import service as guidelines
+
+    await guidelines.record(session, event, email=registration.email, user_id=req.user_id, request_id=req.id)
     out = {
         "approval": {
             "id": req.id, "status": req.status, "submitted_at": req.submitted_at,
