@@ -190,3 +190,18 @@ async def test_an_organisation_counts_students_signed_in_with_its_college_email(
     h = auth_header(await mint_token(await make_admin(email="b6-or2@example.com", role=AdminRoles.viewer)))
     body = (await client.get(f"/api/v1/orgs/admin/{org.id}/analytics", headers=h)).json()
     assert (body["students"], body["students_with_college_email"], body["college_domain"]) == (3, 2, "b6college.edu.in")
+
+
+async def test_the_trash_says_who_deleted_a_club(client, session, make_admin, make_club, mint_token):
+    """D23 / S5."""
+    owner = await make_admin(email="b6-trash@example.com", role=AdminRoles.owner)
+    owner.full_name = "Olive Owner"
+    _, club = await make_club(name="B6 Trash Club", email="b6-trash-club@example.com")
+    await session.commit()
+    h = auth_header(await mint_token(owner))
+    r = await client.delete(f"/api/v1/clubs/admin/{club.id}", headers=h)
+    assert r.status_code == 200, r.text
+    body = (await client.get("/api/v1/admin/trash/deleted-by", params={"kind": "club", "ids": f"{club.id},999999"}, headers=h)).json()
+    first, missing = body["items"][0], body["items"][1]
+    assert first["id"] == club.id and first["deleted_by"]["id"] == owner.id and first["deleted_at"] and first["removed_for_good_at"] is None
+    assert missing["deleted_by"] is None

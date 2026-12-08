@@ -326,6 +326,41 @@ async def club_email_owner(request: Request, club_id: int, body: OwnerMailIn, se
 # ─── Trash: badges and speakers (G28) ───────────────────────────────────────
 
 
+@router.get("/trash/deleted-by", summary="Who put these clubs, events or organisations in the Trash, and when (D23)")
+async def trash_deleted_by(session: SessionDep, user: AdminAuth,
+                           kind: str = Query(..., pattern="^(club|event|org)$"),
+                           ids: str = Query(..., max_length=600, description="Comma list of ids (≤50), the Trash page's rows")) -> dict:
+    """S5's "deleted by" for the three older Trash lists (batch 6, D23): the
+    newest delete in the activity log for each id (ix_audit_entity), one
+    query for the page. `removed_for_good_at` is null for every row: the
+    Trash keeps things until an admin deletes them for good (no timed purge
+    exists; one would need the owner's word)."""
+    import sqlalchemy as sa
+
+    from app.api.audit.models import AdminAuditLogs as A
+
+    try:
+        wanted = sorted({int(x) for x in ids.split(",") if x.strip()})[:50]
+    except ValueError:
+        from app.response import CustomHTTPException
+
+        raise CustomHTTPException(422, message="ids is a comma list of numbers", error_code="BAD_IDS")
+    action = {"club": "club.delete", "event": "event.delete", "org": "org.delete"}[kind]
+    rows = (await session.execute(
+        sa.select(A.entity_id, A.actor_id, A.actor_name, A.actor_email, A.created_at)
+        .where(A.entity_type == kind, A.entity_id.in_([str(i) for i in wanted]), A.action == action)
+        .distinct(A.entity_id).order_by(A.entity_id, A.created_at.desc())
+    )).all() if wanted else []
+    found = {r.entity_id: r for r in rows}
+    return {"kind": kind, "items": [{
+        "id": i,
+        "deleted_by": ({"id": found[str(i)].actor_id, "name": found[str(i)].actor_name or found[str(i)].actor_email}
+                       if str(i) in found else None),
+        "deleted_at": found[str(i)].created_at.isoformat() if str(i) in found and found[str(i)].created_at else None,
+        "removed_for_good_at": None,
+    } for i in wanted]}
+
+
 @router.get("/trash/badges", summary="Badges in the Trash, newest first, with who deleted them (keyset)")
 async def trash_badges(session: SessionDep, user: AdminAuth, before: Optional[str] = Query(None, max_length=80),
                        limit: int = Query(50, ge=1, le=200)) -> dict:
