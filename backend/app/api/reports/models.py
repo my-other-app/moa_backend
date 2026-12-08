@@ -76,6 +76,10 @@ class ContentReports(AbstractSQLModel, TimestampsMixin):
         sa.Index("ix_content_reports_queue", "status", sa.text("created_at DESC")),
         # One person's reports in the last hour: the rate limit.
         sa.Index("ix_content_reports_reporter_created", "reporter_id", "created_at"),
+        # One reason's queue (batch 4 C), and an author's reports (D11).
+        sa.Index("ix_content_reports_reason_queue", "reason", "status", sa.text("created_at DESC")),
+        sa.Index("ix_content_reports_author", "target_author_id", "created_at",
+                 postgresql_where=sa.text("target_author_id IS NOT NULL")),
     )
 
 

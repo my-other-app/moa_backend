@@ -82,6 +82,11 @@ class ReportProfile(CustomBaseModel):
     projects: list[ReportProfileProject] = []
 
 
+class AuthorEarlier(CustomBaseModel):
+    reports: int
+    upheld: int
+
+
 class AdminReport(CustomBaseModel):
     id: int
     target_type: TargetType
@@ -107,6 +112,11 @@ class AdminReport(CustomBaseModel):
     resolution_note: Optional[str] = None
     #: Set only for a profile report.
     profile: Optional[ReportProfile] = None
+    #: The thread or comment is hidden while we check (batch 4 C).
+    held: bool = False
+    #: Earlier reports on the author's things, and how many were upheld
+    #: (D11); null when there is no author.
+    author_earlier: Optional[AuthorEarlier] = None
 
 
 class AdminReportsPage(CustomBaseModel):

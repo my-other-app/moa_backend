@@ -370,6 +370,8 @@ async def test_hide_while_we_check_holds_a_comment_and_a_post_until_decided(clie
     assert (await client.post(f"{API}/admin/reports/{on_comment}/hold", headers=world["viewer_h"])).status_code == 403
     held = await client.post(f"{API}/admin/reports/{on_comment}/hold", headers=world["support_h"])
     assert held.status_code == 200 and held.json()["held"] is True
+    flags = {i["target_type"]: i["held"] for i in (await client.get(f"{API}/admin/reports?status=open", headers=world["admin_h"])).json()["items"]}
+    assert flags == {"comment": True, "thread": False}
     assert comment["body"] not in await _comments(client, thread["id"], h["fan4"])
     assert comment["body"] in await _comments(client, thread["id"], h["writer"])  # its author still sees it
 
@@ -387,3 +389,23 @@ async def test_hide_while_we_check_holds_a_comment_and_a_post_until_decided(clie
     from sqlalchemy import func, select
 
     assert await session.scalar(select(func.count()).select_from(AdminAuditLogs).where(AdminAuditLogs.action == "report.hold")) == 2
+
+
+async def test_reason_filter_and_the_authors_earlier_reports(client, session, world):
+    """Batch 4 C (D11): one reason's reports; each report says how often the
+    author's things were reported before, and how many of those were upheld."""
+    h, thread, comment, people = world["h"], world["thread"], world["comment"], world["people"]
+    await _report(client, h["fan"], "comment", comment["id"], reason="spam")
+    first = (await client.get(f"{API}/admin/reports?status=open", headers=world["admin_h"])).json()["items"][0]
+    assert first["author_earlier"] == {"reports": 0, "upheld": 0}
+    await client.post(f"{API}/admin/reports/{first['id']}/resolve", json={"action": "remove_content"}, headers=world["admin_h"])
+    await _report(client, h["fan2"], "user", people["writer"].id, reason="hate")
+
+    hate = (await client.get(f"{API}/admin/reports?reason=hate", headers=world["viewer_h"])).json()
+    assert hate["total"] == 1 and hate["items"][0]["author_earlier"] == {"reports": 1, "upheld": 1}
+    assert (await client.get(f"{API}/admin/reports?reason=rude", headers=world["admin_h"])).status_code == 422
+    theirs = (await client.get(f"{API}/admin/reports?author_id={people['writer'].id}", headers=world["admin_h"])).json()
+    assert theirs["total"] == 2 and {i["reason"] for i in theirs["items"]} == {"spam", "hate"}
+    await _report(client, h["fan"], "thread", thread["id"], reason="spam")
+    on_thread = next(i for i in (await client.get(f"{API}/admin/reports?reason=spam&status=open", headers=world["admin_h"])).json()["items"])
+    assert on_thread["target_type"] == "thread" and on_thread["author_earlier"] == {"reports": 0, "upheld": 0} and on_thread["held"] is False

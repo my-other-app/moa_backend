@@ -200,9 +200,11 @@ async def live_target(session, target_type: str, key: str, reporter_id: int | No
     return Target("club", key, club.user_id, club.id, club.name)
 
 
-async def _previews(session, rows: list[ContentReports]) -> dict[tuple[str, str], tuple[str, bool]]:
+async def _previews(session, rows: list[ContentReports], held: set | None = None) -> dict[tuple[str, str], tuple[str, bool]]:
     """Each reported thing's words as they stand, and whether it has been
-    removed since -- the admin judges what was reported even after it went."""
+    removed since -- the admin judges what was reported even after it went.
+    `held` collects the threads and comments hidden while we check."""
+    held = held if held is not None else set()
     by_type: dict[str, set[str]] = {}
     for r in rows:
         by_type.setdefault(r.target_type, set()).add(r.target_id)
@@ -215,9 +217,13 @@ async def _previews(session, rows: list[ContentReports]) -> dict[tuple[str, str]
     if by_type.get("thread"):
         for t in (await session.scalars(select(ClubThreads).where(ClubThreads.id.in_(uuids(by_type["thread"]))).execution_options(**seen))).all():
             out[("thread", str(t.id))] = (_clip(t.body), bool(t.is_deleted))
+            if t.held_at is not None:
+                held.add(("thread", str(t.id)))
     if by_type.get("comment"):
         for c in (await session.scalars(select(ThreadComments).where(ThreadComments.id.in_(uuids(by_type["comment"]))).execution_options(**seen))).all():
             out[("comment", str(c.id))] = (_clip(c.body), bool(c.is_deleted))
+            if c.held_at is not None:
+                held.add(("comment", str(c.id)))
     if by_type.get("user"):
         for u in (await session.scalars(select(Users).where(Users.id.in_([int(k) for k in by_type["user"]])).execution_options(**seen))).all():
             out[("user", str(u.id))] = (u.full_name or u.username or "", bool(u.is_deleted))
@@ -228,6 +234,25 @@ async def _previews(session, rows: list[ContentReports]) -> dict[tuple[str, str]
         # Removed: the profile is hidden (or its account deleted).
         for uid, p in (await _profiles(session, by_type["profile"])).items():
             out[("profile", str(uid))] = (_clip(p["preview"]), p["removed"])
+    return out
+
+
+async def _author_earlier(session, rows: list[ContentReports]) -> dict[int, dict]:
+    """Per report on the page: the earlier reports on its author's things.
+    One grouped query over ix_content_reports_author for the page's rows."""
+    ids = [r.id for r in rows if r.target_author_id is not None]
+    if not ids:
+        return {}
+    me, other = ContentReports.__table__.alias("me"), ContentReports.__table__.alias("other")
+    upheld = other.c.resolution.in_(("remove_content", "suspend_author"))
+    found = (await session.execute(
+        select(me.c.id, func.count(other.c.id), func.count(other.c.id).filter(upheld))
+        .select_from(me.join(other, (other.c.target_author_id == me.c.target_author_id) & (other.c.created_at < me.c.created_at)))
+        .where(me.c.id.in_(ids)).group_by(me.c.id)
+    )).all()
+    out = {i: {"reports": 0, "upheld": 0} for i in ids}
+    for rid, n, kept in found:
+        out[rid] = {"reports": int(n), "upheld": int(kept)}
     return out
 
 
@@ -372,12 +397,20 @@ async def report(session, reporter, *, target_type: str, target_id, reason: str,
 # ─── The admin's queue ──────────────────────────────────────────────────
 
 
-async def list_reports(session, *, status: str | None, target_type: str | None, offset: int, limit: int) -> dict:
+async def list_reports(session, *, status: str | None, target_type: str | None, offset: int, limit: int,
+                       reason: str | None = None, author_id: int | None = None) -> dict:
+    """`reason`: one reason (ix_content_reports_reason_queue). `author_id`:
+    every report on things one person wrote (their earlier reports, D11;
+    ix_content_reports_author)."""
     criteria = []
     if status:
         criteria.append(ContentReports.status == status)
     if target_type:
         criteria.append(ContentReports.target_type == target_type)
+    if reason:
+        criteria.append(ContentReports.reason == reason)
+    if author_id is not None:
+        criteria.append(ContentReports.target_author_id == author_id)
     total = await session.scalar(select(func.count(ContentReports.id)).where(*criteria))
     rows = list(
         (
@@ -397,7 +430,9 @@ async def items(session, rows: list[ContentReports]) -> list[dict]:
         if club_ids
         else {}
     )
-    previews = await _previews(session, rows)
+    held: set = set()
+    previews = await _previews(session, rows, held)
+    earlier = await _author_earlier(session, rows)
     counts = await open_counts(session, [(r.target_type, r.target_id) for r in rows])
     profiles = await _profiles(session, {r.target_id for r in rows if r.target_type == "profile"})
     out = []
@@ -430,6 +465,11 @@ async def items(session, rows: list[ContentReports]) -> list[dict]:
                 "resolution": r.resolution,
                 "resolution_note": r.resolution_note,
                 "profile": profiles.get(int(r.target_id), {}).get("profile") if r.target_type == "profile" else None,
+                # Hidden while we check (POST /{id}/hold), until decided.
+                "held": (r.target_type, r.target_id) in held,
+                # D11: reports on this author's things made before this one,
+                # and how many of those were upheld (removed or suspended).
+                "author_earlier": earlier.get(r.id) if r.target_author_id is not None else None,
             }
         )
     return out

@@ -11,6 +11,7 @@ from app.api.reports.schemas import (
     ReportOut,
     ResolveIn,
     ResolveOut,
+    Reason,
     TargetType,
 )
 from app.core.auth.dependencies import AdminAuth, UserAuth
@@ -57,10 +58,13 @@ async def list_reports(
     admin: AdminAuth,
     status: Optional[str] = Query(None, pattern="^(open|resolved)$"),
     target_type: Optional[TargetType] = Query(None),
+    reason: Optional[Reason] = Query(None, description="Only this reason"),
+    author_id: Optional[int] = Query(None, description="Only reports on this person's things (their earlier reports)"),
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
 ) -> AdminReportsPage:
-    return AdminReportsPage(**await service.list_reports(session, status=status, target_type=target_type, offset=offset, limit=limit))
+    return AdminReportsPage(**await service.list_reports(session, status=status, target_type=target_type, offset=offset, limit=limit,
+                                                         reason=reason, author_id=author_id))
 
 
 @admin_router.post("/{report_id}/hold", summary="Hide the reported thread or comment while we check (admin)")
