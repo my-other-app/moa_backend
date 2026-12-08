@@ -479,7 +479,8 @@ async def _overdue_job(p: dict) -> None:
         )
 
 
-@jobs.handler(ASK_OWNER_JOB, max_attempts=4, timeout=60.0)
+# HIGH (batch 7, a batch 6 risk note): an owner is waiting on the desk for this answer.
+@jobs.handler(ASK_OWNER_JOB, max_attempts=4, timeout=60.0, priority=jobs.HIGH)
 async def _ask_owner_job(p: dict) -> None:
     """A question from the desk to one owner about a case (batch 4 A): the
     mail beside the alert in their bell. The question is in the mail (the

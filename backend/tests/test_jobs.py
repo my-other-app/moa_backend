@@ -357,7 +357,7 @@ def test_the_platforms_jobs_have_the_priorities_and_limits_chosen(monkeypatch):
         # Admin mails (batches 2–4): a reset link and a mail to a club owner are
         # waited for; "ask an owner" rides beside its in-app bell alert.
         "admin_ops.password_reset_request": (H, 4), "admin_ops.password_reset_email": (H, 4),
-        "admin.owner_mail": (H, 4), "support.ask_owner_mail": (N, 4),
+        "admin.owner_mail": (H, 4), "support.ask_owner_mail": (H, 4),
         # Download my data (batch 4, app/api/data_exports): built and expired in the background.
         "user.data_export.build": (L, 4), "user.data_export.expire": (L, 4),
         # A moved event's guests (batch 6, A2): one big send at a time, like the cancel follow-up.
