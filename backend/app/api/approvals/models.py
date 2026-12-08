@@ -100,6 +100,11 @@ class RegistrationRequests(AbstractSQLModel, TimestampsMixin):
     decision_note = Column(String(300), nullable=True)
     decision_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     decision_by_name = Column(String(120), nullable=True)
+    #: The club team's private note on the request (E2, G71): never shown to
+    #: the guest, nor sent; each change is in the audit log.
+    team_note = Column(String(1000), nullable=True)
+    team_note_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    team_note_by_name = Column(String(120), nullable=True)
 
     __table_args__ = (
         # The queue, its pages and its counts: an event's requests by status, oldest first.

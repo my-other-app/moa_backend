@@ -16,6 +16,7 @@ from app.api.approvals.schemas import (
     ReopenOut,
     RequestClubItem,
     RequestCorrectionIn,
+    TeamNoteIn,
     RequestPublic,
     RequestsMine,
     RequestsPage,
@@ -107,6 +108,16 @@ async def correct_request(
         full_name=body.full_name, email=str(body.email) if body.email is not None else None,
         phone=body.phone, answers=body.answers,
     )
+
+
+@router.put("/events/registration/{event_id}/requests/{request_id}/note", summary="The team's private note on a request")
+async def set_team_note(
+    request: Request, session: SessionDep, user: ClubAuth, event_id: int, request_id: str, body: TeamNoteIn,
+) -> RequestClubItem:
+    """Write, change or clear (empty) the team's private note (E2). Seen by
+    the club's team on the Review list, never by the guest; audited."""
+    event = await deliveries.event_for_club(session, user, event_id)
+    return await service.set_team_note(session, event, request_id, user=user, note=body.note, request=request)
 
 
 @router.get("/events/registration/{event_id}/requests/export", summary="Every registration request of the event, as CSV or Excel")

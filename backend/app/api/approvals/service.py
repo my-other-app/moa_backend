@@ -815,6 +815,9 @@ def _club_item(r: RegistrationRequests, ctx: dict, form, now: datetime) -> dict:
         # Decide-then-send: the decision kept, not sent yet.
         "decision": r.decision if r.status == PENDING else None,
         "decision_note": r.decision_note if r.status == PENDING else None,
+        "team_note": r.team_note,
+        "team_note_at": r.team_note_at,
+        "team_note_by_name": r.team_note_by_name,
     }
 
 
@@ -944,6 +947,34 @@ async def correct(
     if answers is not None:
         await missing_answers.after_answers_changed(session, event, await people.load_one(session, event, REQUEST, req.id))
     await session.refresh(req)
+    ctx = await _context(session, [req])
+    return _club_item(req, ctx, Form(event.additional_details), _now())
+
+
+async def set_team_note(session, event, request_id: str, *, user, note: Optional[str], request=None) -> dict:
+    """The club team's private note on one request (E2, G71). Kept on the row
+    with who and when; the change (before and after) goes to the audit log.
+    Never sent, and never on the guest's own status page."""
+    from app.api.audit import service as audit
+    from app.api.missing_answers.state import Form
+
+    rid = _uuid(request_id)
+    req = await session.scalar(select(R).where(R.id == rid, R.event_id == event.id).with_for_update()) if rid else None
+    if req is None:
+        raise CustomHTTPException(404, message="Request not found")
+    text_ = (note or "").strip() or None
+    before = req.team_note
+    if text_ != before:
+        req.team_note = text_
+        req.team_note_at = _now() if text_ else None
+        req.team_note_by_name = ((getattr(user, "full_name", None) or getattr(user, "email", None) or "")[:120] or None) if text_ else None
+        await audit.record(
+            session, actor=user, action="registration_request.team_note", entity_type="registration_request",
+            entity_id=req.id, summary=("Changed" if text_ and before else "Added" if text_ else "Cleared") + " the team note",
+            details={"event_id": event.id, "before": before, "after": text_}, request=request,
+        )
+        await session.commit()
+        await session.refresh(req)
     ctx = await _context(session, [req])
     return _club_item(req, ctx, Form(event.additional_details), _now())
 

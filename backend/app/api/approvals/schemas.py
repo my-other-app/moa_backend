@@ -106,6 +106,10 @@ class RequestClubItem(CustomBaseModel):
     #: (approve, decline or decline_quiet), and its note.
     decision: Optional[str] = None
     decision_note: Optional[str] = None
+    #: The team's private note (E2): never shown to the guest.
+    team_note: Optional[str] = None
+    team_note_at: Optional[datetime] = None
+    team_note_by_name: Optional[str] = None
 
 
 class RequestCounts(CustomBaseModel):
@@ -132,6 +136,11 @@ class RequestsPage(CustomBaseModel):
     places_left: Optional[int] = None
     #: The event's decide-then-send switch.
     hold_outcomes: bool = False
+
+
+class TeamNoteIn(CustomBaseModel):
+    """The team's private note; empty or null clears it."""
+    note: Optional[str] = Field(None, max_length=1000)
 
 
 class RequestCorrectionIn(CustomBaseModel):

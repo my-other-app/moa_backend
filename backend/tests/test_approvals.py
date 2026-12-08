@@ -820,3 +820,25 @@ async def test_guidelines_must_be_agreed_and_the_agreement_is_kept_with_its_time
     # Without guidelines written, the switch asks nothing.
     plain = await _shop(session, make_club, make_event, mint_token, tag="norules", requires_approval=False, guidelines_agreement=True)
     assert (await ask(client, plain.event, 142)).status_code == 200
+
+
+
+async def test_the_team_note_is_private_and_audited(client, session, shop):
+    from app.api.audit.models import AdminAuditLogs
+
+    req = (await ask(client, shop.event, 90)).json()["approval"]
+    url = f"{API}/events/registration/{shop.event.id}/requests/{req['id']}/note"
+    r = await client.put(url, json={"note": "  Knows the speaker; seat near the front  "}, headers=shop.h)
+    assert r.status_code == 200, r.text
+    assert r.json()["team_note"] == "Knows the speaker; seat near the front" and r.json()["team_note_at"]
+    page = (await listing(client, shop)).json()
+    assert next(i for i in page["items"] if i["id"] == req["id"])["team_note"].startswith("Knows")
+    # The guest's own view never has it.
+    mine = (await client.get(f"{API}/registration-requests/{req['token']}")).json()
+    assert "team_note" not in mine and "Knows" not in str(mine)
+    cleared = await client.put(url, json={"note": ""}, headers=shop.h)
+    assert cleared.json()["team_note"] is None and cleared.json()["team_note_by_name"] is None
+    rows = (await session.scalars(select(AdminAuditLogs).where(AdminAuditLogs.action == "registration_request.team_note"))).all()
+    assert [r.summary for r in rows] == ["Added the team note", "Cleared the team note"]
+    long = await client.put(url, json={"note": "x" * 1001}, headers=shop.h)
+    assert long.status_code == 422
