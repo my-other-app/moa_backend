@@ -178,6 +178,27 @@ async def in_team(session, user, team: str) -> bool:
     return team in await teams_of(session, user)
 
 
+#: More owners than this is not a platform this list was written for.
+MAX_OWNERS = 50
+
+
+async def owners(session, *, with_email: bool = False) -> list[dict]:
+    """The active admin owners, oldest first: whom Support can ask (batch 4
+    A). A handful of rows on the admins' partial index, never the users
+    table."""
+    from sqlalchemy import select
+
+    from app.api.users.models import Users, UserTypes
+
+    cols = [Users.id, Users.full_name] + ([Users.email] if with_email else [])
+    rows = (await session.execute(
+        select(*cols).where(Users.user_type == UserTypes.admin, Users.admin_role == AdminRoles.owner,
+                            Users.is_active.is_(True), Users.is_deleted.is_(False))
+        .order_by(Users.id).limit(MAX_OWNERS)
+    )).all()
+    return [{"id": r[0], "name": r[1], **({"email": r[2]} if with_email else {})} for r in rows]
+
+
 def is_desk_owner(user) -> bool:
     """An admin owner runs the desk: teams, topics, rules, reassigning."""
     return can(user, MANAGE_ADMINS)

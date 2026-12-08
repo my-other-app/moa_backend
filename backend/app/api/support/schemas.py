@@ -136,6 +136,11 @@ class CaseMessageIn(_In):
     preview_only: bool = False
 
 
+class AskOwnerIn(_In):
+    owner_id: int
+    question: str = Field(..., min_length=1, max_length=2000)
+
+
 class MergeIn(_In):
     into_id: int
 

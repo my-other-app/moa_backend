@@ -84,6 +84,7 @@ KINDS: dict[str, str] = {
     "message_overage_failed": "(retired with overage billing) Razorpay did not take a month's extra-messages add-on; the sweep tries again, then gives up for an admin to invoice (data: period, error)",
     "message_overage_manual": "(retired with overage billing) A club went past its message limits on a plan nothing bills automatically (complimentary, Enterprise, a deal by hand, a subscription that ended): invoice it by hand (data: period, amount_paise)",
     "doc_cache_unknown": "The kept-documents sweep found objects under docs/ that are not kept documents, and left them alone (data: unknown, listed, percent, samples)",
+    "owner_asked": "Someone on the desk asked you, an owner, about a support case (data: case_id, case_number, asked_by, asked_by_name); only you see it (batch 4 A)",
     "render_unavailable": "The render service (moa-render) did not draw a document: tickets and certificates fell back to the classic design, ID cards could not print (data: kind, error; app/api/doc_presets/engine.py)",
 }
 
@@ -304,7 +305,8 @@ def deliver(alert: dict) -> None:
 
 
 def _filters(*, unread: bool | None, kind: str | None) -> list:
-    criteria = []
+    # Alerts addressed to one admin stay in that admin's own bell.
+    criteria = [AdminNotifications.for_admin_id.is_(None)]
     if unread:
         criteria.append(AdminNotifications.read_at.is_(None))
     if kind:
@@ -314,7 +316,8 @@ def _filters(*, unread: bool | None, kind: str | None) -> list:
 
 async def unread_count(session) -> int:
     return int(
-        await session.scalar(select(func.count(AdminNotifications.id)).where(AdminNotifications.read_at.is_(None)))
+        await session.scalar(select(func.count(AdminNotifications.id)).where(
+            AdminNotifications.read_at.is_(None), AdminNotifications.for_admin_id.is_(None)))
         or 0
     )
 
@@ -349,6 +352,7 @@ def to_dict(row: AdminNotifications) -> dict:
         "club": {"id": club.id, "name": club.name, "slug": club.slug} if club is not None else None,
         "subscription_id": row.subscription_id,
         "data": row.data or {},
+        "for_admin_id": row.for_admin_id,
         "created_at": row.created_at,
         "read_at": row.read_at,
     }
@@ -369,7 +373,7 @@ async def mark_read(session, row: AdminNotifications) -> None:
 
 
 async def mark_all_read(session, *, kind: str | None = None) -> int:
-    criteria = [AdminNotifications.read_at.is_(None)]
+    criteria = [AdminNotifications.read_at.is_(None), AdminNotifications.for_admin_id.is_(None)]
     if kind:
         criteria.append(AdminNotifications.kind == kind)
     result = await session.execute(

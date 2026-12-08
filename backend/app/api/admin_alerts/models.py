@@ -38,6 +38,11 @@ class AdminNotifications(AbstractSQLModel):
     )
     #: Whatever the kind carries: the plan, the amount, the failure reason.
     data = Column(JSON, nullable=True)
+    #: Set on an alert for one admin only (a question to an owner, batch 4
+    #: A): it shows in their own bell and nobody else's, and never in the
+    #: shared list. NULL: an alert for the whole team.
+    for_admin_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE", name="fk_admin_notifications_for_admin"),
+                          nullable=True)
 
     created_at = Column(
         TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=text("now()")
@@ -53,6 +58,8 @@ class AdminNotifications(AbstractSQLModel):
         Index("ix_admin_notifications_dedupe", "kind", "subscription_id", "created_at"),
         # Each admin's own bell looks at the recent window only (migration b3_admin_alert_reads).
         Index("ix_admin_notifications_created", "created_at"),
+        # One admin's own addressed alerts (migration b4_owner_asks).
+        Index("ix_admin_notifications_for_admin", "for_admin_id", "id", postgresql_where=text("for_admin_id IS NOT NULL")),
     )
 
 

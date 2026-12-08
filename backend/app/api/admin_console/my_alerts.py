@@ -46,13 +46,18 @@ def _read_expr(admin_id: int, through: int):
     return sa.or_(A.id <= through, exists().where(R.admin_id == admin_id, R.alert_id == A.id))
 
 
+def _mine(admin_id: int):
+    """The shared alerts, and those addressed to this admin (never another's)."""
+    return sa.or_(A.for_admin_id.is_(None), A.for_admin_id == admin_id)
+
+
 def _window():
     return A.created_at >= _now() - timedelta(days=WINDOW_DAYS)
 
 
 async def unread_count(session, admin_id: int) -> int:
     through, muted = await _state(session, admin_id)
-    where = [_window(), A.id > through, ~exists().where(R.admin_id == admin_id, R.alert_id == A.id)]
+    where = [_window(), _mine(admin_id), A.id > through, ~exists().where(R.admin_id == admin_id, R.alert_id == A.id)]
     if muted:
         where.append(A.kind.notin_(muted))
     return int(await session.scalar(select(func.count()).select_from(A).where(*where)) or 0)
@@ -62,7 +67,7 @@ async def list_mine(session, admin_id: int, *, unread: bool, kind: Optional[str]
                     include_muted: bool) -> dict:
     through, muted = await _state(session, admin_id)
     is_read = _read_expr(admin_id, through)
-    where = []
+    where = [_mine(admin_id)]
     if unread:
         where += [_window(), sa.not_(is_read)]
     if kind:
@@ -82,7 +87,7 @@ async def list_mine(session, admin_id: int, *, unread: bool, kind: Optional[str]
 
 
 async def mark_read(session, admin_id: int, alert_id: int) -> None:
-    if not await session.scalar(select(A.id).where(A.id == alert_id)):
+    if not await session.scalar(select(A.id).where(A.id == alert_id, _mine(admin_id))):
         raise CustomHTTPException(404, message="Alert not found", error_code="ALERT_NOT_FOUND")
     await session.execute(pg_insert(R.__table__).values(admin_id=admin_id, alert_id=alert_id, read_at=_now())
                           .on_conflict_do_nothing())
@@ -93,7 +98,7 @@ async def mark_all_read(session, admin_id: int, *, kind: Optional[str] = None) -
     before = await unread_count(session, admin_id)
     if kind:
         through, _ = await _state(session, admin_id)
-        ids = select(A.id).where(_window(), A.id > through, A.kind == kind,
+        ids = select(A.id).where(_window(), _mine(admin_id), A.id > through, A.kind == kind,
                                  ~exists().where(R.admin_id == admin_id, R.alert_id == A.id))
         await session.execute(pg_insert(R.__table__).from_select(["admin_id", "alert_id"],
                               select(sa.literal(admin_id), ids.subquery().c.id)).on_conflict_do_nothing())

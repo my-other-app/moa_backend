@@ -221,6 +221,8 @@ class Users(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         sa.Index("ix_users_email_normalised", sa.func.lower(sa.func.btrim(email))),
         # A profile's handle is the username, matched case-blind (/profiles/{handle}).
         sa.Index("ix_users_username_lower", sa.func.lower(username)),
+        # The admins by role: the owners list (migration b4_owner_asks).
+        sa.Index("ix_users_admin_role", "admin_role", "id", postgresql_where=sa.text("user_type = 'admin'")),
         # The admin's user list: newest first, a page at a time by keyset.
         sa.Index(
             "ix_users_created_id",

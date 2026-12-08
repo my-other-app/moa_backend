@@ -56,6 +56,7 @@ SURVEY_JOB = "support.survey_mail"
 REMINDER_JOB = "support.reminder_mail"
 DIGEST_JOB = "support.digest_mail"
 OVERDUE_JOB = "support.overdue_mail"
+ASK_OWNER_JOB = "support.ask_owner_mail"
 SENDING, SENT, FAILED, BOUNCED, COMPLAINED = "sending", "sent", "failed", "bounced", "complained"
 DESK_NAME = "MyOtherApp Support"
 
@@ -476,3 +477,24 @@ async def _overdue_job(p: dict) -> None:
             _deliver, owner.email, f"{len(items)} follow-up{'s' if len(items) != 1 else ''} overdue by 3 days", body_text, body_html,
             key=f"support-overdue:{p.get('batch')}:{owner.id}", from_name="MyOtherApp Team work",
         )
+
+
+@jobs.handler(ASK_OWNER_JOB, max_attempts=4, timeout=60.0)
+async def _ask_owner_job(p: dict) -> None:
+    """A question from the desk to one owner about a case (batch 4 A): the
+    mail beside the alert in their bell. The question is in the mail (the
+    owner asked to be told); the case's messages are not."""
+    from app.api.users.models import Users
+
+    async with jobs.scope() as s:
+        owner = await s.get(Users, int(p["owner_id"]))
+        await s.commit()
+    if owner is None or not owner.email or owner.is_active is False:
+        return
+    paragraphs = [f"{p.get('asked_by_name') or 'Someone on the desk'} asked you about case #{p['case_number']}"
+                  f"{(' (' + p['subject'] + ')') if p.get('subject') else ''}:", str(p.get("question") or "")]
+    body_text, body_html = _wrap(paragraphs, button=("Open the case", admin_link(f"/teamwork/support/{int(p['case_id'])}")))
+    await asyncio.to_thread(
+        _deliver, owner.email, f"Question about case #{p['case_number']}", body_text, body_html,
+        key=f"support-ask-owner:{p['alert_id']}", from_name="MyOtherApp Team work",
+    )

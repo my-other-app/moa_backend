@@ -26,6 +26,7 @@ from app.api.support.models import (
     SupportTopics,
 )
 from app.api.support.schemas import (
+    AskOwnerIn,
     AwayIn,
     CaseMessageIn,
     CasePatch,
@@ -605,6 +606,21 @@ async def post_message(request: Request, case_id: int, body: CaseMessageIn, sess
     await session.commit()
     files_out = await cases.attachments_by_message(session, [msg.id])
     return cases.message_out(msg, files_out.get(msg.id, []), _admin_url)
+
+
+@router.post("/support/cases/{case_id}/ask-owner", summary="Ask an owner about this case (their bell and a mail)")
+async def ask_owner(request: Request, case_id: int, body: AskOwnerIn, session: SessionDep, admin: AdminAuth) -> dict:
+    """Whoever may add notes to the case may ask. The owners to pick from:
+    `owners` on GET /admin/ops/me."""
+    from app.api.support import ask_owner as asking
+
+    rights = await teams.rights_of(session, admin)
+    case = await cases.get_case(session, case_id, lock=True)
+    if not rights.support:
+        cases.require_work(rights, case, "add notes")
+    out = await asking.ask(session, case, admin, body.owner_id, body.question, request=request)
+    await session.commit()
+    return out
 
 
 @router.post("/support/cases/{case_id}/merge", summary="Merge a case into another")

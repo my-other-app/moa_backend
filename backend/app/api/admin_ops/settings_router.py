@@ -16,7 +16,7 @@ from app.api.audit import service as audit
 from app.api.audit.models import AdminAuditLogs
 from app.api.users.models import Users
 from app.core.auth.dependencies import AdminAuth, DependsAuth
-from app.core.auth.permissions import ManageAdminsAuth, role_of
+from app.core.auth.permissions import ManageAdminsAuth, owners, role_of
 from app.db.core import SessionDep
 from app.response import CustomHTTPException
 
@@ -185,6 +185,8 @@ async def ops_me(session: SessionDep, user: DependsAuth) -> dict:
         "role": getattr(role_of(user), "value", None),
         "two_factor": (await two_factor.standing(session, user)).as_dict(),
         "maintenance_banner": (banner or None),
+        # Whom "Ask an owner" can go to (batch 4 A): id and name only.
+        "owners": await owners(session),
     }
 
 
