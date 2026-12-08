@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Path, Query, Request, Response
 from app.api.discover import counters, geo, places, service, stats
 from app.api.discover.schemas import (
     BackfillResult, CalendarMonth, CategoryCount, ClubEvents, ClubPage, ClubPlaceFixes, ClubSearch, CounterFixes, EventPage,
-    EventSearch, GeocodeBackfillResult, Home, Sitemap, SitemapIndex, SitemapPage, Where,
+    EventSearch, EventViewer, GeocodeBackfillResult, Home, Sitemap, SitemapIndex, SitemapPage, Where,
 )
 from app.api.threads.schemas import ThreadPage
 from app.core.auth.dependencies import OptionalAuth
@@ -156,6 +156,17 @@ async def event_page(request: Request, session: SessionDep, user: OptionalAuth, 
 
     page["quest"] = await quests_public.flag(session, (page.get("event") or {}).get("id"), per_viewer=False)
     return EventPage(**page)
+
+
+@router.get("/events/{ref}/viewer", summary="The signed-in reader's own lines on an event page: N from your college, following the club")
+@limiter.limit(LIMIT, key_func=_visitor)
+async def event_viewer(request: Request, session: SessionDep, user: OptionalAuth, ref: str = Path(..., max_length=160)) -> EventViewer:
+    """Signed out: every field null (nothing is counted). `from_your_college`
+    is null when the reader's profile names no college; its `count` leaves
+    the reader out and may be up to five minutes old. 404 as the page."""
+    from app.api.discover import viewer
+
+    return EventViewer(**await viewer.for_event(session, ref, user))
 
 
 @router.get("/clubs", summary="Clubs to find: by words, topic, interest and distance")

@@ -82,3 +82,43 @@ async def test_an_admin_gives_and_takes_back_the_verified_tag_and_it_is_audited(
     actions = (await session.scalars(select(AdminAuditLogs.action).where(AdminAuditLogs.entity_id == str(club.id)))).all()
     assert sorted(a for a in actions if a.startswith("club.verified")) == ["club.verified_badge", "club.verified_badge_removed"]
     assert (await client.put("/api/v1/admin/clubs/999999/verified", json={"verified": True}, headers=h)).status_code == 404
+
+
+# ─── 3. N from your college ──────────────────────────────────────────────
+
+
+async def test_from_your_college_counts_confirmed_guests_of_the_readers_college_only_signed_in(
+    client, session, page_world, make_user, make_registration, mint_token,
+):
+    from app.api.orgs.models import Organizations, OrgTypes
+    from app.api.users.models import UserProfiles
+
+    e = page_world["event"]
+    cet, other = Organizations(name="CET", type=OrgTypes.college), Organizations(name="TKM", type=OrgTypes.college)
+    session.add_all([cet, other])
+    await session.flush()
+    people = []
+    for i, org in enumerate([cet, cet, cet, other, None]):
+        u = await make_user(email=f"b5-col-{i}@example.com", username=f"b5col{i}")
+        session.add(UserProfiles(user_id=u.id, full_name=f"P {i}", org_id=org.id if org else None))
+        people.append(u)
+    me = people[0]
+    await session.flush()
+    for u in people:
+        await make_registration(event=e, user=u)
+    # A revoked ticket does not count.
+    revoked = await make_registration(event=e, user=await make_user(email="b5-col-r@example.com", username="b5colr"))
+    session.add(UserProfiles(user_id=revoked.user_id, full_name="R", org_id=cet.id))
+    revoked.ticket_revoked_at = datetime.now(timezone.utc)
+    await session.commit()
+
+    anon = await client.get(f"{API}/events/{e.slug}/viewer")
+    assert anon.status_code == 200 and anon.json() == {"signed_in": False, "from_your_college": None, "following_club": None}
+    r = await client.get(f"{API}/events/{e.slug}/viewer", headers=auth_header(await mint_token(me)))
+    assert r.status_code == 200, r.text
+    assert r.json()["from_your_college"] == {"count": 2, "org_id": cet.id, "org_name": "CET"}
+    assert r.json()["following_club"] is False
+    # No college on the profile: nothing.
+    r = await client.get(f"{API}/events/{e.slug}/viewer", headers=auth_header(await mint_token(people[4])))
+    assert r.json()["from_your_college"] is None
+    assert (await client.get(f"{API}/events/no-such-event/viewer")).status_code == 404

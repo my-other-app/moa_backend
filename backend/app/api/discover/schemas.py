@@ -437,3 +437,19 @@ class CounterFixes(BaseModel):
     posts: int = 0
     poll_options: int = 0
     questions: int = 0
+
+
+class FromYourCollege(BaseModel):
+    count: int
+    org_id: int
+    org_name: str
+
+
+class EventViewer(BaseModel):
+    """GET /discover/events/{ref}/viewer (batch 5)."""
+    signed_in: bool
+    #: Confirmed guests whose profile names the reader's college, the reader
+    #: left out; null signed out or with no college on the profile.
+    from_your_college: Optional[FromYourCollege] = None
+    #: Whether the reader follows the hosting club (null signed out).
+    following_club: Optional[bool] = None

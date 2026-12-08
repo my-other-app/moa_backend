@@ -294,6 +294,8 @@ class UserProfiles(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
 
     __table_args__ = (
         sa.Index("ix_user_profiles_user", "user_id"),
+        # "N from your college" on an event page (batch 5, app/api/discover/viewer.py): a college's people.
+        sa.Index("ix_user_profiles_org_user", "org_id", "user_id", postgresql_where=sa.text("org_id IS NOT NULL AND NOT is_deleted")),
         # Avatars page: people using each avatar (migration b3_avatars).
         sa.Index("ix_user_profiles_avatar", "avatar_id", postgresql_where=sa.text("avatar_id IS NOT NULL AND NOT is_deleted")),
         # One live profile per account. Two requests making the first one at

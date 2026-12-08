@@ -1482,6 +1482,22 @@ async def _event_team(session, e: Events) -> tuple[list[dict], str]:
     return [_team_member(m, m.role) for m in members], ("club" if members else "none")
 
 
+async def public_event_ids(session, ref: str, now: Optional[datetime] = None) -> Optional[tuple[int, Optional[int]]]:
+    """(event id, club id) of an event whose page the public may open (as
+    event_page: public, or cancelled), else None. Two columns, no rows loaded."""
+    now = now or now_utc()
+    key = _ref_where(ref)
+    if key is None:
+        return None
+    base = select(Events.id, Events.club_id).join(Clubs, Clubs.id == Events.club_id)
+    row = (await session.execute(base.where(key, *_public_where(now)).limit(1))).first()
+    if row is None:
+        row = (await session.execute(base.where(
+            key, Events.is_deleted == False, *_club_visible(), Events.lifecycle == EventStatus.cancelled,  # noqa: E712
+        ).limit(1))).first()
+    return (row[0], row[1]) if row else None
+
+
 async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
     """Everything the public event page shows. Nothing about who registered
     beyond the count, and never the online joining link."""
