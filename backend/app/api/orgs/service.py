@@ -381,8 +381,29 @@ async def admin_list_organizations(
         query = search.ordered(query, nq, words)
     else:
         query = query.order_by(Organizations.name, Organizations.id)
-    rows = await session.scalars(query.limit(limit).offset(offset))
-    return list(rows), (total or 0)
+    rows = list(await session.scalars(query.limit(limit).offset(offset)))
+    await _attach_counts(session, rows)
+    return rows, (total or 0)
+
+
+async def _attach_counts(session: AsyncSession, orgs: list) -> None:
+    """Clubs, events and followers per organisation of the page: two grouped
+    reads on ix_clubs_org and the events' club index, whatever the page size."""
+    from app.api.clubs.models import Clubs
+    from app.api.events.models import Events
+
+    ids = [o.id for o in orgs]
+    if not ids:
+        return
+    clubs = {o: (int(n), int(f or 0)) for o, n, f in (await session.execute(
+        select(Clubs.org_id, func.count(), func.sum(Clubs.follower_count))
+        .where(Clubs.org_id.in_(ids), Clubs.is_deleted == False).group_by(Clubs.org_id))).all()}  # noqa: E712
+    events = {o: int(n) for o, n in (await session.execute(
+        select(Clubs.org_id, func.count(Events.id)).join(Events, Events.club_id == Clubs.id)
+        .where(Clubs.org_id.in_(ids), Clubs.is_deleted == False, Events.is_deleted == False).group_by(Clubs.org_id))).all()}  # noqa: E712
+    for o in orgs:
+        n, f = clubs.get(o.id, (0, 0))
+        o.clubs_count, o.events_count, o.followers_count = n, events.get(o.id, 0), f
 
 
 async def duplicate_organizations(

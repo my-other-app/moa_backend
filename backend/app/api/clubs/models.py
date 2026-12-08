@@ -128,6 +128,8 @@ class Clubs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         return loaded_topics(self)
 
     __table_args__ = (
+        # An organisation's clubs (batch 3: the admin's per-organisation counts; the org block trigger).
+        sa.Index("ix_clubs_org", "org_id", postgresql_where=sa.text("org_id IS NOT NULL AND NOT is_deleted")),
         # The name alone, for the admin's tools; everything a club is found by (search_text) for the searches.
         sa.Index("ix_clubs_name_trgm", "name", postgresql_using="gin", postgresql_ops={"name": "gin_trgm_ops"}, postgresql_where=sa.text("NOT is_deleted")),
         sa.Index("ix_clubs_search_trgm", "search_text", postgresql_using="gin", postgresql_ops={"search_text": "gin_trgm_ops"}, postgresql_where=sa.text("NOT is_deleted")),

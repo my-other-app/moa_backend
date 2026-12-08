@@ -479,3 +479,20 @@ async def test_a_renamed_organisation_is_found_under_its_new_name(client, sessio
         await client.get(SEARCH, params={"q": "thrissur institute"})
     )
     assert _names(await client.get(SEARCH, params={"q": "chelakkara college applied"})) == []
+
+
+async def test_the_admin_list_counts_clubs_events_and_followers_per_organisation(client, session, colleges, make_club, make_event, make_admin, mint_token):
+    """Batch 3 (D16)."""
+    from datetime import datetime, timedelta, timezone
+
+    org = colleges["calicut"]
+    owner, club = await make_club(name="Calicut Coders", email="cc-org@example.com")
+    _o2, club2 = await make_club(name="Calicut Chess", email="cc2-org@example.com")
+    club.org_id = club2.org_id = org.id
+    club.follower_count, club2.follower_count = 7, 3
+    await make_event(club=club, created_by=owner, name="Org Night", event_datetime=datetime.now(timezone.utc) + timedelta(days=2), duration=2.0)
+    await session.commit()
+    admin = await make_admin(email="org-counts@example.com")
+    rows = (await client.get(ADMIN_LIST, params={"type": "university"}, headers=auth_header(await mint_token(admin)))).json()["items"]
+    row = next(r for r in rows if r["id"] == org.id)
+    assert (row["clubs_count"], row["events_count"], row["followers_count"]) == (2, 1, 10)

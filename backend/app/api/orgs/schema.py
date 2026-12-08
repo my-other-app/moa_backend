@@ -139,6 +139,10 @@ class OrganizationAdminRow(BaseModel):
     logo: Optional[dict] = Field(None)
     is_verified: bool = Field(False)
     is_blocked: bool = Field(False)
+    # Batch 3 (D16): its live clubs, their events and their followers (summed per club).
+    clubs_count: Optional[int] = Field(None)
+    events_count: Optional[int] = Field(None)
+    followers_count: Optional[int] = Field(None)
 
 
 class OrganizationDuplicateGroup(BaseModel):
