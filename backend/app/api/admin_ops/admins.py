@@ -320,6 +320,9 @@ async def accept_invite(request: Request, body: AcceptIn, session: SessionDep) -
         raise CustomHTTPException(422, message=f"Use at least {MIN_ADMIN_PASSWORD} characters.", error_code="WEAK_PASSWORD")
     invite, target = await _invite_for(session, body.token, lock=True)
     target.password = await get_password_hash_async(body.password)
+    from app.api.auth import trusted_devices as _trusted
+
+    await _trusted.revoke_all(session, target.id, "password_changed")
     # The link reached the inbox: the address is theirs.
     if getattr(target, "email_verified_at", None) is None:
         target.email_verified_at = _now()

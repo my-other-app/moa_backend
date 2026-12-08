@@ -1198,7 +1198,7 @@ async def test_the_sweep_removes_spent_sessions_and_old_attempts_in_batches(sess
 
     removed = await retention.purge(session, now)
 
-    assert removed == {"sessions": 5, "sign_in_attempts": 3}
+    assert removed == {"trusted_devices": 0, "sessions": 5, "sign_in_attempts": 3}
     left = set((await session.scalars(select(UserSessions.id).where(UserSessions.user_id == user.id))).all())
     assert left == {s.id for s in keep}
 

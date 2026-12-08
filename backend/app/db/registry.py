@@ -32,6 +32,7 @@ from app.api.closeout.models import *
 from app.api.auth.sessions import UserSessions  # noqa: F401
 from app.api.auth.verification import EmailVerificationCodes  # noqa: F401
 from app.api.auth.password_reset import PasswordResetCodes  # noqa: F401
+from app.api.auth.trusted_devices import AdminTrustedDevices  # noqa: F401
 from app.api.links import models as _links_models  # noqa: F401
 from app.api.guest_posters import models as _guest_posters_models  # noqa: F401
 # Event quests: tasks, milestones, swag rewards, stations (app/api/quests).

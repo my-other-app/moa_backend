@@ -70,8 +70,21 @@ async def purge_sign_in_attempts(session, now: datetime | None = None) -> int:
     return await _delete_in_batches(session, SignInAttempts, SignInAttempts.created_at < before)
 
 
+async def purge_trusted_devices(session, now: datetime | None = None) -> int:
+    """Trusted computers past their 30 days, or revoked over 30 days ago."""
+    from app.api.auth.trusted_devices import AdminTrustedDevices
+
+    now = now or datetime.now(timezone.utc)
+    cutoff = now - timedelta(days=30)
+    return await _delete_in_batches(
+        session, AdminTrustedDevices,
+        (AdminTrustedDevices.expires_at < cutoff) | (AdminTrustedDevices.revoked_at < cutoff),
+    )
+
+
 async def purge(session, now: datetime | None = None) -> dict:
     return {
+        "trusted_devices": await purge_trusted_devices(session, now),
         "sessions": await purge_sessions(session, now),
         "sign_in_attempts": await purge_sign_in_attempts(session, now),
     }

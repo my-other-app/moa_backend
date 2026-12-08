@@ -99,6 +99,9 @@ class DashboardGoogleSignInRequest(CustomBaseModel):
     totp_code: str | None = Field(
         default=None, description="After 401 TOTP_REQUIRED: the authenticator (or a recovery) code, sent with the same id_token",
     )
+    trust_device: bool = Field(
+        default=False, description="With a correct totp_code: an admin trusts this computer for 30 days (skips the code step only)",
+    )
 
 
 class PasswordResetRequest(CustomBaseModel):

@@ -346,6 +346,9 @@ async def reset(session, *, email: str, code: str, new_password: str, totp_code:
         .values(revoked=True)
         .execution_options(synchronize_session=False)
     )
+    from app.api.auth import trusted_devices as _trusted
+
+    await _trusted.revoke_all(session, user.id, "password_changed")
     if user.email_verified_at is None:
         user.email_verified_at = now
     await _close_open(session, key, now, user.id)

@@ -189,6 +189,7 @@ async def _member_signed_in(session, request: Request, response: Response, membe
 
 async def _account_signed_in(
     session, request: Request, response: Response, user, *, identifier: str, method: str, totp_code: str | None,
+    trust_device: bool = False,
 ) -> Token:
     """An account itself (a club's own, an admin, an app user): refused when
     suspended, asked for its second factor when it has one, then signed in."""
@@ -204,7 +205,24 @@ async def _account_signed_in(
     # checked first so an attacker learns nothing new from the order; the
     # distinct error code is what lets the UI show the code field rather than
     # claiming the password was wrong.
-    if getattr(user, "totp_enabled", False):
+    from app.api.auth import trusted_devices as trusted
+    from app.api.audit import service as audit
+
+    trusted_row = None
+    has_totp = bool(getattr(user, "totp_enabled", False))
+    is_admin = trusted.is_admin(user)
+    if has_totp and not totp_code:
+        # A computer this admin trusted (O4): skips the code step only. The
+        # password (or Google) has already passed for this very account.
+        trusted_row = await trusted.check(session, request, user)
+        if trusted_row is not None:
+            await audit.record(
+                session, actor=user, action="admin.trusted_device_used", entity_type="user", entity_id=user.id,
+                summary="Signed in on a trusted computer (two-factor code skipped)",
+                details={"device_id": str(trusted_row.id), "method": method}, request=request,
+            )
+        # Committed with the sign-in below, or with the refusal's record.
+    if has_totp and trusted_row is None:
         from app.api.auth import totp as totp_service
 
         if not totp_code:
@@ -218,6 +236,14 @@ async def _account_signed_in(
             await _refuse(
                 session, request, identifier=identifier, user=user, method=method, result="totp_invalid",
                 status_code=status.HTTP_401_UNAUTHORIZED, message="That code is not valid", error_code="TOTP_INVALID",
+            )
+        if trust_device and is_admin:
+            await session.refresh(user)
+            row = await trusted.grant(session, request, response, user)
+            await audit.record(
+                session, actor=user, action="admin.trusted_device_added", entity_type="user", entity_id=user.id,
+                summary=f"Trusted this computer for {trusted.TRUST_DAYS} days",
+                details={"device_id": str(row.id), "method": method}, request=request,
             )
         await session.commit()
     # Merge any guest accounts with matching email into this user
@@ -273,6 +299,8 @@ async def login_for_access_token(
     session: SessionDep,
     form_data: Annotated[OAuth2PasswordRequestForm, Depends()],
     totp_code: Optional[str] = Form(None),
+    # With a correct totp_code, an admin may trust this computer for 30 days.
+    trust_device: bool = Form(False),
 ) -> Token:
     username = form_data.username
     await _refuse_if_locked(session, request, identifier=username, method="password")
@@ -311,7 +339,9 @@ async def login_for_access_token(
             session, request, identifier=username, user=None, method="password", result="wrong_password",
             status_code=status.HTTP_401_UNAUTHORIZED, message="Incorrect username or password", headers={"WWW-Authenticate": "Bearer"},
         )
-    return await _account_signed_in(session, request, response, user, identifier=username, method="password", totp_code=totp_code)
+    return await _account_signed_in(
+        session, request, response, user, identifier=username, method="password", totp_code=totp_code, trust_device=trust_device,
+    )
 
 
 GOOGLE_NO_ACCOUNT_MESSAGE = (
@@ -362,7 +392,10 @@ async def google_dashboard_sign_in(
         )
     if body.scope == "club":
         await _refuse_if_club_waiting(session, request, user, identifier=email, method="google")
-    return await _account_signed_in(session, request, response, user, identifier=email, method="google", totp_code=body.totp_code)
+    return await _account_signed_in(
+        session, request, response, user, identifier=email, method="google", totp_code=body.totp_code,
+        trust_device=bool(body.trust_device),
+    )
 
 
 def _unauthorized(message: str, **extra) -> CustomHTTPException:
@@ -712,6 +745,9 @@ async def change_password(
     # access/refresh tokens issued before this change.
     db_user.password = await get_password_hash_async(body.new_password)
     db_user.token_version += 1
+    from app.api.auth import trusted_devices as _trusted
+
+    await _trusted.revoke_all(session, db_user.id, "password_changed")
     await session.commit()
 
     return ChangePasswordResponse(
@@ -789,6 +825,9 @@ async def admin_reset_password(
     # access/refresh tokens issued before this reset.
     user.password = await get_password_hash_async(payload.new_password)
     user.token_version += 1
+    from app.api.auth import trusted_devices as _trusted
+
+    await _trusted.revoke_all(session, user.id, "password_changed")
     await session.commit()
 
     return PasswordResetResponse(
@@ -1210,5 +1249,8 @@ async def totp_disable(
     db_user.totp_enabled = False
     db_user.totp_secret = None
     db_user.totp_recovery_codes = None
+    from app.api.auth import trusted_devices as _trusted
+
+    await _trusted.revoke_all(session, db_user.id, "two_factor_reset")
     await session.commit()
     return {"message": "Two-factor disabled"}
