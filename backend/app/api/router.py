@@ -60,6 +60,7 @@ from app.api.ticketing.router import public_router as ticketing_public_router, r
 from app.api.approvals.router import public_router as approvals_public_router, router as approvals_router
 from app.api.missing_answers.router import router as missing_answers_router
 from app.api.ticket_cancel.router import club_router as ticket_cancel_club_router, router as ticket_cancel_router
+from app.api.saved_events.router import router as saved_events_router
 from app.api.speakers.admin import router as speakers_admin_router
 from app.api.speakers.club import router as speakers_club_router
 from app.api.speakers.public import router as speakers_public_router
@@ -232,6 +233,8 @@ api_router.include_router(router=ticketing_public_router)
 # A guest giving a free ticket back by their email's link, and the club's list of those (app/api/ticket_cancel).
 api_router.include_router(router=ticket_cancel_router)
 api_router.include_router(router=ticket_cancel_club_router)
+# Events a person saved for later (app/api/saved_events).
+api_router.include_router(router=saved_events_router)
 api_router.include_router(router=approvals_router)
 api_router.include_router(router=approvals_public_router)
 api_router.include_router(router=club_router, tags=["clubs"])
