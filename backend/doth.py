@@ -94,6 +94,8 @@ def start_loops() -> list[asyncio.Task]:
     from app.api.guest_posters.sweep import sweep_loop as posters_sweep_loop
     # Quests: what no event reports, every five minutes while a quest is on (app/api/quests/sweep.py).
     from app.api.quests.sweep import sweep_loop as quests_sweep_loop
+    # Event alerts: due digests handed to jobs, unconfirmed ones past a week deleted -- every ten minutes (batch 5).
+    from app.api.event_alerts.sweep import sweep_loop as event_alerts_sweep_loop
 
     return [
         asyncio.create_task(loop())
@@ -106,6 +108,7 @@ def start_loops() -> list[asyncio.Task]:
             webhooks_sweep_loop,
             posters_sweep_loop,
             quests_sweep_loop,
+            event_alerts_sweep_loop,
         )
     ]
 

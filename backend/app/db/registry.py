@@ -52,6 +52,8 @@ from app.api.ticket_cancel import models as _ticket_cancel_models  # noqa: F401
 from app.api.saved_events import models as _saved_events_models  # noqa: F401
 # An event's questions and answers (batch 5, app/api/event_faq).
 from app.api.event_faq import models as _event_faq_models  # noqa: F401
+# Email alerts about new events (batch 5, app/api/event_alerts).
+from app.api.event_alerts import models as _event_alerts_models  # noqa: F401
 # Agreements to events' guidelines (app/api/guidelines).
 from app.api.guidelines import models as _guidelines_models  # noqa: F401
 # "Download my data" requests (app/api/data_exports).

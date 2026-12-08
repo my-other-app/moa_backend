@@ -69,6 +69,8 @@ WEBHOOKS_SWEEP = 773_211
 POSTERS_SWEEP = 773_221
 #: Quests' five minutes: what no event reports (posters' links, profiles, follows) (app/api/quests/sweep.py).
 QUESTS_SWEEP = 773_231
+#: Event alerts' ten minutes: due digests handed to jobs, stale unconfirmed alerts deleted (app/api/event_alerts/sweep.py).
+EVENT_ALERTS_SWEEP = 773_241
 #: The job queue's maintenance pass (app/core/jobs.py).
 JOBS_MAINTENANCE = 774_501
 #: The live room's sweep (app/api/live/service.py).

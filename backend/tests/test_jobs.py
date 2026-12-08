@@ -352,6 +352,8 @@ def test_the_platforms_jobs_have_the_priorities_and_limits_chosen(monkeypatch):
         # held is waited for; one guest's ticks are capped so a poll burst can't take every
         # slot, and the full recompute runs one at a time.
         "quests.notify": (H, 4), "quests.notify_held": (H, 4), "quests.evaluate": (N, 2), "quests.recompute": (N, 1),
+        # Event alerts (batch 5, app/api/event_alerts): the confirmation is waited for; the digest is not.
+        "event_alerts.confirm_mail": (H, 4), "event_alerts.digest": (L, 4),
     }
     monkeypatch.setattr(settings, "JOBS_LIMITS", "")
     found = {n: (h.priority, jobs.limit_for(h, 4)) for n, h in jobs.handlers().items() if not n.startswith("test.")}

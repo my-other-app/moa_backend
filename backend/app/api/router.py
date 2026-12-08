@@ -62,6 +62,7 @@ from app.api.missing_answers.router import router as missing_answers_router
 from app.api.ticket_cancel.router import club_router as ticket_cancel_club_router, router as ticket_cancel_router
 from app.api.saved_events.router import router as saved_events_router
 from app.api.event_faq.router import router as event_faq_router
+from app.api.event_alerts.router import router as event_alerts_router, user_router as event_alerts_user_router
 from app.api.guidelines.router import router as guidelines_router
 from app.api.data_exports.router import router as data_exports_router
 from app.api.speakers.admin import router as speakers_admin_router
@@ -240,6 +241,9 @@ api_router.include_router(router=ticket_cancel_club_router)
 api_router.include_router(router=saved_events_router)
 # An event's questions and answers (batch 5, app/api/event_faq).
 api_router.include_router(router=event_faq_router)
+# Email alerts about new events (batch 5, app/api/event_alerts).
+api_router.include_router(router=event_alerts_router)
+api_router.include_router(router=event_alerts_user_router)
 # Agreements to events' guidelines (app/api/guidelines).
 api_router.include_router(router=guidelines_router)
 # "Download my data" (app/api/data_exports).
