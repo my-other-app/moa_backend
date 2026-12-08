@@ -14,7 +14,7 @@ from sqlalchemy import delete, func, select
 from app.api.audit import service as audit
 from app.core.auth.dependencies import AdminAuth
 from app.core.auth.permissions import ModerateAuth
-from app.core.mail.suppression import BOUNCE, COMPLAINT, EmailSuppressions, normal
+from app.core.mail.suppression import BOUNCE, COMPLAINT, DOMAIN, EmailSuppressions, normal
 from app.db.core import SessionDep
 from app.response import CustomHTTPException
 
@@ -22,15 +22,19 @@ router = APIRouter(prefix="/admin/mail/suppressions", tags=["admin-mail"])
 
 
 def _out(r: EmailSuppressions) -> dict:
-    return {"email": r.email, "reason": r.reason, "detail": r.detail, "created_at": r.created_at.isoformat() if r.created_at else None}
+    return {"email": r.email, "reason": r.reason, "detail": r.detail,
+            # BA1 "provider's words" (D31, batch 6): what the mail provider said
+            # (SES's diagnostic or Resend's message), kept in `detail` at the bounce.
+            "provider_message": r.detail if r.reason in (BOUNCE, COMPLAINT) else None,
+            "created_at": r.created_at.isoformat() if r.created_at else None}
 
 
 @router.get("", summary="Addresses we no longer mail, and why (admin)")
 async def list_suppressions(
     session: SessionDep,
     user: AdminAuth,
-    q: Optional[str] = Query(None, max_length=200, description="Part of the address"),
-    reason: Optional[str] = Query(None, description="bounce or complaint"),
+    q: Optional[str] = Query(None, max_length=200, description="Part of the address (ix_email_suppressions_email_trgm)"),
+    reason: Optional[str] = Query(None, description="bounce, complaint or domain"),
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
 ) -> dict:
@@ -39,8 +43,8 @@ async def list_suppressions(
         term = q.strip().lower().replace("\\", "\\\\").replace("%", r"\%").replace("_", r"\_")
         where.append(EmailSuppressions.email.like(f"%{term}%"))
     if reason:
-        if reason not in (BOUNCE, COMPLAINT):
-            raise CustomHTTPException(422, message="reason is bounce or complaint")
+        if reason not in (BOUNCE, COMPLAINT, DOMAIN):
+            raise CustomHTTPException(422, message="reason is bounce, complaint or domain")
         where.append(EmailSuppressions.reason == reason)
     total = int(await session.scalar(select(func.count()).select_from(EmailSuppressions).where(*where)) or 0)
     rows = (await session.scalars(

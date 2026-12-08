@@ -123,3 +123,15 @@ async def test_each_admin_shows_when_last_active_and_their_two_factor_due_date(c
     assert {"last_active_at", "two_factor_due_by", "two_factor_blocked"} <= set(rows[other.id])
     assert datetime.fromisoformat(rows[other.id]["last_active_at"]) == at
     assert rows[quiet.id]["last_active_at"] is None
+
+
+async def test_a_blocked_address_shows_the_providers_words(client, session, make_admin, mint_token):
+    """D31 / BA1: the provider's message per blocked address; domain filter."""
+    from app.core.mail import suppression
+
+    await suppression.add(session, "dead@b6.example", suppression.BOUNCE, "smtp; 550 5.1.1 user unknown")
+    await session.commit()
+    h = auth_header(await mint_token(await make_admin(email="b6-ba1@example.com", role=AdminRoles.owner)))
+    body = (await client.get("/api/v1/admin/mail/suppressions", params={"q": "dead@b6"}, headers=h)).json()
+    assert body["items"][0]["provider_message"] == "smtp; 550 5.1.1 user unknown"
+    assert (await client.get("/api/v1/admin/mail/suppressions", params={"reason": "domain"}, headers=h)).status_code == 200

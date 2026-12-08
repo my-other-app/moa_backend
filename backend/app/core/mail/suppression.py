@@ -32,7 +32,7 @@ import threading
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
-from sqlalchemy import CheckConstraint, Column, String, exists, false, func, or_, select
+from sqlalchemy import CheckConstraint, Column, Index, String, exists, false, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.core.utils.db_fields import TZAwareDateTime
@@ -48,7 +48,11 @@ DOMAIN = "domain"
 
 class EmailSuppressions(AbstractSQLModel):
     __tablename__ = "email_suppressions"
-    __table_args__ = (CheckConstraint("email = lower(email)", name="ck_email_suppressions_lower"),)
+    __table_args__ = (
+        CheckConstraint("email = lower(email)", name="ck_email_suppressions_lower"),
+        # The admin list's "part of the address" search (batch 6).
+        Index("ix_email_suppressions_email_trgm", "email", postgresql_using="gin", postgresql_ops={"email": "gin_trgm_ops"}),
+    )
 
     # Lower case, trimmed: the key every lookup uses.
     email = Column(String(320), primary_key=True)
