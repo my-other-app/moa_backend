@@ -362,6 +362,10 @@ async def get_event(
     from app.core import cities
 
     data["city"] = cities.of_event(row) if row is not None else None
+    # The short address to share (O25).
+    from app.core import public_urls
+
+    data["short_url"] = public_urls.short_event_url(data["slug"]) if data.get("slug") else None
     # Whether there is a quest card to ask for (app/api/quests): one cached read.
     from app.api.quests import public as quests_public
 

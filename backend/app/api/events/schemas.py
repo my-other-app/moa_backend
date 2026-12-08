@@ -823,6 +823,8 @@ class EventDetailResponse(CustomBaseModel):
     # Moved to a new date after publishing (batch 5): the first date it had, and when it moved.
     rescheduled_from: datetime | None = Field(None)
     rescheduled_at: datetime | None = Field(None)
+    # The short address to share (O25): {PUBLIC_API_URL}/e/{slug}, 301 to the page.
+    short_url: str | None = Field(None)
     # The venue's pin for the dashboard's map, and where it came from:
     # 'manual', 'link' or 'geocoded' (null when there is no point yet).
     lat: float | None = Field(None)

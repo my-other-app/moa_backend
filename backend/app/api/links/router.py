@@ -1,6 +1,6 @@
 from uuid import UUID
 
-from fastapi import APIRouter, Query, Request
+from fastapi import APIRouter, Path, Query, Request
 from fastapi.responses import RedirectResponse
 from sqlalchemy import select
 
@@ -126,6 +126,26 @@ async def delete_club_link(session: SessionDep, user: ClubAuth, link_id: UUID) -
 
 
 # ─── The short link itself ────────────────────────────────────────────────
+
+
+@public_router.api_route("/e/{slug}", methods=["GET", "HEAD"], summary="An event's short address: 301 to its page (O25)")
+@limiter.limit("1200/minute")
+async def open_event(request: Request, session: SessionDep, slug: str = Path(..., max_length=120)) -> RedirectResponse:
+    """/e/{slug} -> {PUBLIC_SITE_URL}/events/{slug}, permanently. An old slug
+    goes to the event's slug now (app/api/slugs); a slug nobody has goes on
+    as given (302, so a slug taken later is not cached away), and the page
+    says it is not found. Nothing is counted: it is not a tracking link."""
+    from sqlalchemy import select
+
+    from app.api.events.models import Events
+    from app.api.slugs import service as slugs
+    from app.core import public_urls
+
+    ref = slug.strip().lower()
+    now = await session.scalar(select(Events.slug).where(slugs.event_slug_matches(ref), Events.is_deleted == False))  # noqa: E712
+    if now is None:
+        return RedirectResponse(public_urls.event_url(ref), status_code=302)
+    return RedirectResponse(public_urls.event_url(now), status_code=301, headers={"Cache-Control": "public, max-age=3600"})
 
 
 @public_router.api_route("/l/{code}", methods=["GET", "HEAD"], summary="Open a tracking link: the click is counted, then on to the page")

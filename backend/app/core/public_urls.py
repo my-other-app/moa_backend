@@ -11,6 +11,12 @@ def event_url(slug) -> str:
     return site_url(f"/events/{slug}")
 
 
+def short_event_url(slug) -> str:
+    """An event's short address (O25): /e/{slug} on the API host, which
+    answers 301 to the event's page (app/api/links/router.open_event)."""
+    return settings.PUBLIC_API_URL.rstrip("/") + f"/e/{slug}"
+
+
 def ticket_url(ticket_id: str) -> str:
     return site_url(f"/tickets/{ticket_id}")
 

@@ -211,3 +211,19 @@ async def test_the_guest_list_says_where_each_guest_came_from(client, session, w
     assert got["plain-source@example.com"] is None
     kept = await session.scalar(select(EventRegistrationsLink.utm).where(EventRegistrationsLink.email == "via-both@example.com"))
     assert kept is None
+
+
+async def test_an_events_short_address_is_a_301_to_its_page(client, session, world):
+    from app.api.slugs.models import EVENT, SlugAliases
+
+    event = world["event"]
+    r = await client.get(f"/e/{event.slug}")
+    assert r.status_code == 301 and r.headers["location"] == f"{settings.PUBLIC_SITE_URL}/events/{event.slug}"
+    session.add(SlugAliases(kind=EVENT, slug="old-hack-night", target_id=event.id))
+    await session.commit()
+    old = await client.get("/e/Old-Hack-Night")
+    assert old.status_code == 301 and old.headers["location"].endswith(f"/events/{event.slug}")
+    lost = await client.get("/e/nobody-has-this")
+    assert lost.status_code == 302 and lost.headers["location"].endswith("/events/nobody-has-this")
+    info = (await client.get(f"/api/v1/events/info/{event.id}")).json()
+    assert info["short_url"] == f"{settings.PUBLIC_API_URL.rstrip('/')}/e/{event.slug}"
