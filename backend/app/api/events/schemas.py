@@ -516,6 +516,8 @@ class EventRatingCreate(CustomBaseModel):
     review: str | None = Field(None)
     #: "Show my name" with the review (batch 8). Off by default: ratings are anonymous to clubs.
     show_name: bool = False
+    #: "What stood out?" (batch 8, D11): chips from the event's `rating_chips`, at most 5.
+    tags: list[str] = Field(default_factory=list, max_length=10)
 
 
 class EventRating(EventRatingCreate):
@@ -523,6 +525,11 @@ class EventRating(EventRatingCreate):
     event_id: int
     user_id: int
     created_at: datetime
+
+    @field_validator("tags", mode="before")
+    @classmethod
+    def _no_tags(cls, v):
+        return [] if v is None else v
     
     
 # RESPONSE MODELs
@@ -941,6 +948,11 @@ class EventDetailResponse(CustomBaseModel):
     #: or its time after the end has come). Null otherwise, and when signed out.
     feedback_url: str | None = Field(None)
     user_rating: float | None = Field(None)
+    #: Batch 8 (D11): the "What stood out?" chips to offer with a rating, once the event is over.
+    rating_chips: list[str] | None = Field(None)
+    #: Batch 8 (D9): for a guest of an event that is over -- when they were
+    #: checked in, their team, how many showed up, and the winners.
+    recap: dict | None = Field(None)
     user_position: int | None = Field(None)
     position_label: str | None = Field(None)
     #: Whether People Like You is on for this event (the club's plan has

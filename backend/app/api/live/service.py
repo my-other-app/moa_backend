@@ -2354,6 +2354,36 @@ async def save_answers(session, event: Events, reg: EventRegistrationsLink, answ
     return {"submitted": True}
 
 
+async def my_survey(session, event: Events, user_id: int) -> tuple[EventRegistrationsLink, FeedbackSurveys]:
+    """The signed-in guest's own survey (batch 8, the app's native form,
+    E15-E18): their registration, checked in, while the survey is open to
+    them -- exactly when /events/info hands out `feedback_url`. 404 else."""
+    reg = await session.scalar(select(EventRegistrationsLink).where(
+        EventRegistrationsLink.event_id == event.id, EventRegistrationsLink.user_id == user_id,
+        EventRegistrationsLink.is_deleted == False))  # noqa: E712
+    survey = await session.scalar(select(FeedbackSurveys).where(FeedbackSurveys.event_id == event.id))
+    if feedback_url(event, reg, survey) is None:
+        raise CustomHTTPException(404, message="There's no feedback form for you on this event.", error_code="NO_FEEDBACK_FORM")
+    return reg, survey
+
+
+async def my_survey_out(session, event: Events, reg: EventRegistrationsLink, survey: FeedbackSurveys) -> dict:
+    """The form as the app draws it: every question (rating 1-5, nps 0-10,
+    text, choice with `options` / `multiple`), each session a question names
+    ({id, title}), and the answers already given, to edit."""
+    from app.api.live import feedback_more
+
+    questions = list(survey.questions or [])
+    done = await session.scalar(select(FeedbackResponses).where(
+        FeedbackResponses.survey_id == survey.id, FeedbackResponses.registration_id == reg.id))
+    return {
+        "event_id": event.id, "event_name": event.name, "club_name": event.club.name if getattr(event, "club", None) else "",
+        "registration_id": str(reg.id), "questions": questions, "sessions": await feedback_more._sessions(session, questions),
+        "submitted": done is not None, "answers": dict(done.answers or {}) if done else {},
+        "show_name": bool(done.show_name) if done else False,
+    }
+
+
 def due_query(now: datetime, limit: int = SWEEP_BATCH):
     """The surveys whose moment has come and that have not gone out: a range
     of ix_feedback_surveys_due, oldest first."""

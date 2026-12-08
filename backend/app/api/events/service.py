@@ -863,6 +863,17 @@ async def get_event(session: AsyncSession, event_id: str | int, user_id: int | N
         if db_event[3] is not None:
             data["user_rating"] = db_event[3]
 
+    # Batch 8: once the event is over, the rating's chips (D11) and, for a
+    # guest, the recap (D9).
+    from app.api.events import recap as event_recap
+
+    if event_recap.is_over(event):
+        from app.api.events import rating_chips
+
+        data["rating_chips"] = await rating_chips.chips_for(session, event)
+        if user_id and registration is not None:
+            data["recap"] = await event_recap.recap(session, event, registration)
+
     # Its tickets: the types on sale with what is left, and the waiting list
     # (app/api/ticketing, docs/TICKETING.md). Its default type is made here
     # the first time an event is shown without one.
@@ -1053,6 +1064,7 @@ async def rate_event(
     rating: float,
     review: str | None = None,
     show_name: bool = False,
+    tags: list[str] | None = None,
 ) -> EventRatingsLink:
     """Rate an event and update the corresponding club's rating."""
     # Validate rating is between 0 and 5
@@ -1105,6 +1117,10 @@ async def rate_event(
     if event.has_fee and not user_registration.is_paid:
         raise CustomHTTPException(400, message="You must complete payment to rate this event")
 
+    from app.api.events import rating_chips
+
+    picked = rating_chips.clean(tags, await rating_chips.chips_for(session, event)) if tags else []
+
     # Check if user has already rated
     existing_rating = await session.scalar(
         select(EventRatingsLink).where(
@@ -1119,6 +1135,7 @@ async def rate_event(
         event_rating.rating = rating
         event_rating.review = review
         event_rating.show_name = bool(show_name)
+        event_rating.tags = picked or None
     else:
         # Create rating
         event_rating = EventRatingsLink(
@@ -1127,6 +1144,7 @@ async def rate_event(
             rating=rating,
             review=review,
             show_name=bool(show_name),
+            tags=picked or None,
         )
         session.add(event_rating)
 
@@ -1274,6 +1292,7 @@ async def list_event_ratings(
                 "user": user_data if as_admin else None,
                 "name": shown_name(rating.user.full_name if rating.user else None) if rating.show_name else None,
                 "name_shown": bool(rating.show_name),
+                "tags": list(rating.tags or []),
                 "created_at": rating.created_at.isoformat() if rating.created_at else None,
             })
         except Exception as e:

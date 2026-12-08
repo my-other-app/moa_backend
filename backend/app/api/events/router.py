@@ -813,9 +813,39 @@ async def rate_event_endpoint(
         rating=rating_data.rating,
         review=rating_data.review,
         show_name=rating_data.show_name,
+        tags=rating_data.tags,
     )
     
     
+@router.get("/ratings/{event_id}/chips", summary="How often each 'What stood out?' chip was picked (club; counts only)")
+async def rating_chip_counts(event_id: int, session: SessionDep, user: ClubAuth) -> dict:
+    """Batch 8 (D11). Anonymous: counts per chip over the event's ratings,
+    one GROUP BY over its ratings' tags; never who picked what."""
+    from sqlalchemy import func as sa_func, select as sa_select, true
+
+    from app.api.events import rating_chips
+    from app.api.events.access import ensure_event_access
+    from app.api.events.models import EventRatingsLink, Events
+
+    from sqlalchemy.orm import joinedload
+
+    event = await session.scalar(sa_select(Events).where(Events.id == event_id, Events.is_deleted == False)  # noqa: E712
+                                 .options(joinedload(Events.club)))
+    if event is None:
+        raise CustomHTTPException(404, message="Event not found")
+    ensure_event_access(event, user.id, is_admin_user(user), message="Not authorized to view ratings for this event")
+    elem = sa_func.json_array_elements_text(EventRatingsLink.tags).table_valued("value").render_derived()
+    rows = (await session.execute(
+        sa_select(elem.c.value, sa_func.count()).select_from(EventRatingsLink).join(elem, true())
+        .where(EventRatingsLink.event_id == event_id, EventRatingsLink.is_deleted == False,  # noqa: E712
+               sa_func.json_typeof(EventRatingsLink.tags) == "array")
+        .group_by(elem.c.value)
+    )).all()
+    got = {str(v): int(n) for v, n in rows}
+    chips = await rating_chips.chips_for(session, event)
+    return {"chips": [{"chip": c, "count": got.get(c, 0)} for c in chips]}
+
+
 @router.get("/ratings/{event_id}", summary="List event ratings")
 async def list_event_ratings(
     request: Request,

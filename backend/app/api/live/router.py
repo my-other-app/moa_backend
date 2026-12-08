@@ -71,7 +71,7 @@ from app.api.live.schemas import (
     UpdatesPage,
     VoteOut,
 )
-from app.core.auth.dependencies import ClubAuth, OptionalAuth
+from app.core.auth.dependencies import ClubAuth, OptionalAuth, UserAuth
 from app.api.subscriptions import gates
 from app.core.rate_limit import account_or_address, limiter
 from app.core.utils.spreadsheet import FormatQuery
@@ -602,6 +602,26 @@ async def club_reviews(request: Request, session: SessionDep, club_id: int,
     from app.api.live import feedback_more
 
     return await feedback_more.club_reviews(session, club_id, before=before, limit=limit)
+
+
+@public_router.get("/events/{event_id}/my-feedback", summary="The signed-in guest's own feedback form, for the app's native screen")
+async def my_survey(session: SessionDep, event_id: int, user: UserAuth) -> dict:
+    """Batch 8 (E15-E18). Open to the caller's own checked-in registration
+    while the survey is open (as `feedback_url` on /events/info), else 404
+    NO_FEEDBACK_FORM. No link token needed: the account is the proof."""
+    event = await _public_event(session, event_id)
+    reg, survey = await service.my_survey(session, event, user.id)
+    return await service.my_survey_out(session, event, reg, survey)
+
+
+@public_router.post("/events/{event_id}/my-feedback", summary="The signed-in guest's answers (choice questions included)")
+@limiter.limit("20/hour", key_func=account_or_address)
+async def submit_my_survey(request: Request, session: SessionDep, event_id: int, body: SubmitIn, user: UserAuth) -> dict:
+    """The same checks as the link's POST. `show_name` (default false): the
+    club sees the guest's name beside their quotes only when it is true."""
+    event = await _public_event(session, event_id)
+    reg, _survey = await service.my_survey(session, event, user.id)
+    return await service.save_answers(session, event, reg, body.answers, show_name=body.show_name)
 
 
 @public_router.get("/events/{event_id}/feedback/{registration_id}", summary="The survey, for the guest the link was sent to")

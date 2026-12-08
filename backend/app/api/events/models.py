@@ -741,6 +741,8 @@ class EventRatingsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     #: The rater ticked "show my name" (batch 8; default off). Ratings are
     #: anonymous to clubs: the rater is kept for abuse checks, admins only.
     show_name = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    #: "What stood out?" chips picked from the event's list (batch 8, D11; events/rating_chips).
+    tags = Column(JSON, nullable=True)
 
     event = relationship("Events", back_populates="ratings")
     user = relationship("Users")
