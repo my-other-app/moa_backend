@@ -133,3 +133,45 @@ async def test_the_list_pages_by_cursor_as_well_as_by_offset(client, session, ma
     first = (await client.get("/api/v1/events/list", params={**base}, headers=h)).json()
     bad = await client.get("/api/v1/events/list", params={"is_registered": "true", "is_ended": "true", "after": first["next_cursor"]}, headers=h)
     assert bad.status_code == 422
+
+
+async def test_each_row_carries_its_one_line_status(client, world):
+    """Club O2: the hint under each row, from the page query (no query a row)."""
+    rows = {r["name"]: r for r in (await client.get("/api/v1/clubs/events/list?scope=all", headers=world["h"])).json()["items"]}
+    soon = rows["Hack Night 04"]["hint"]
+    assert soon["kind"] == "closing_soon" and soon["count"] == 2 and soon["of"] == 3 and soon["at"]
+    draft = rows["Sketch"]["hint"]
+    assert draft["kind"] == "draft_missing" and "venue" in draft["missing"]
+    assert rows["Annual Summit"]["hint"] is None
+    assert rows["Hack Night 03"]["hint"] is None  # someone was checked in: attendance is marked
+
+
+async def test_the_attention_items_carry_their_detail_lines(client, world):
+    figures = (await client.get("/api/v1/clubs/events/figures", headers=world["h"])).json()["attention"]
+    closing = figures["closing_soon"][0]
+    assert closing["registered"] == 2 and closing["places"] == 3
+    drafts = figures["stale_drafts"]
+    assert drafts and "venue" in drafts[0]["missing"]
+
+
+def test_the_hint_order():
+    from app.api.clubs.events_list import row_hint
+    from app.api.events.models import Events
+
+    now = NOW
+    base = dict(name="x", lifecycle=EventStatus.published, duration=2.0, is_online=False, location_name="Hall", about="a", poster=None, images=["p"])
+    full = Events(**base, event_datetime=now + timedelta(days=5), max_participants=10)
+    assert row_hint(full, 10, 0, 0, 0, now)["kind"] == "full"
+    assert row_hint(full, 3, 0, 0, 2, now) == {"kind": "requests_waiting", "at": None, "count": 2, "of": None, "missing": None}
+    from app.api.checkins.models import DoorMode
+
+    soon = Events(**base, event_datetime=now + timedelta(hours=5))
+    assert row_hint(soon, 1, 0, 0, 0, now) == {"kind": "doors_open", "at": None, "count": 0, "of": 1, "missing": None}
+    soon.door_mode = DoorMode.closed
+    assert row_hint(soon, 1, 0, 0, 0, now)["kind"] == "starts_soon"
+    past = Events(**base, event_datetime=now - timedelta(days=3))
+    assert row_hint(past, 4, 0, 0, 0, now) == {"kind": "attendance_unmarked", "at": None, "count": 4, "of": None, "missing": None}
+    ready = Events(**{**base, "lifecycle": EventStatus.draft}, event_datetime=now + timedelta(days=9))
+    assert row_hint(ready, 0, 0, 0, 0, now)["kind"] == "draft_ready"
+    cancelled = Events(**{**base, "lifecycle": EventStatus.cancelled}, event_datetime=now + timedelta(days=9))
+    assert row_hint(cancelled, 0, 0, 0, 0, now) is None

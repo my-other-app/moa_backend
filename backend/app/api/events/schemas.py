@@ -694,6 +694,9 @@ class EventListResponseSelf(CustomBaseModel):
     door_open: bool = Field(False)
     registration_open: bool = Field(False)
     ends_at: Optional[datetime] = Field(None)
+    # The row's one-line status on /v2/events (club O2): {kind, at, count, of,
+    # missing}; null when there is nothing to say (app.api.clubs.events_list.row_hint).
+    hint: Optional[dict] = Field(None)
     #: Confirm each registration, and its requests: waiting, and all of them
     #: (docs/APPROVALS.md). Filled on the club's own list.
     requires_approval: bool = Field(False)

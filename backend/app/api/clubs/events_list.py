@@ -54,6 +54,56 @@ def registration_open(event: Events, regs: int, now: datetime) -> bool:
     return True
 
 
+def draft_missing(event: Events) -> list[str]:
+    """What a draft still lacks before it is worth publishing, from the row
+    itself (no query): venue · poster · description · price."""
+    missing = []
+    if not event.is_online and not (event.location_name or "").strip():
+        missing.append("venue")
+    if not event.poster and not event.images:
+        missing.append("poster")
+    if not (event.about or "").strip():
+        missing.append("description")
+    if event.has_fee and not event.reg_fee:
+        missing.append("price")
+    return missing
+
+
+def row_hint(event: Events, regs: int, attended: int, checked: int, pending: int, now: datetime) -> Optional[dict]:
+    """The one-line status under an event row on /v2/events (club O2), the
+    most pressing first. Built only from what the page query already read:
+    no statement per row.
+
+    kind: doors_open {count=checked in, of=registered} · requests_waiting
+    {count} · closing_soon {at=registration closes, count=taken, of=places} ·
+    full {count, of} · draft_missing {missing[]} · draft_ready ·
+    attendance_unmarked {count=registered} · starts_soon {at}. None: nothing
+    to say."""
+    lifecycle = event.lifecycle or EventStatus.published
+    ends = ends_at(event)
+    hint = lambda kind, **kw: {"kind": kind, "at": kw.get("at"), "count": kw.get("count"), "of": kw.get("of"), "missing": kw.get("missing")}  # noqa: E731
+    if lifecycle is EventStatus.draft:
+        missing = draft_missing(event)
+        return hint("draft_missing", missing=missing) if missing else hint("draft_ready")
+    if lifecycle in (EventStatus.cancelled, EventStatus.archived):
+        return None
+    if ends > now and door_is_open(event, now):
+        return hint("doors_open", count=checked, of=regs)
+    if pending:
+        return hint("requests_waiting", count=pending)
+    if ends > now:
+        if event.reg_enddate and now < event.reg_enddate <= now + CLOSING_SOON and registration_open(event, regs, now):
+            return hint("closing_soon", at=event.reg_enddate, count=regs, of=event.max_participants)
+        if event.max_participants and regs >= event.max_participants:
+            return hint("full", count=regs, of=event.max_participants)
+        if event.event_datetime > now and event.event_datetime <= now + timedelta(hours=24):
+            return hint("starts_soon", at=event.event_datetime)
+        return None
+    if regs > 0 and attended == 0 and checked == 0:
+        return hint("attendance_unmarked", count=regs)
+    return None
+
+
 def _counts():
     reg = select(func.count(EventRegistrationsLink.id)).where(EventRegistrationsLink.event_id == Events.id, EventRegistrationsLink.is_deleted == False).correlate(Events).scalar_subquery()  # noqa: E712
     attended = select(func.count(EventRegistrationsLink.id)).where(EventRegistrationsLink.event_id == Events.id, EventRegistrationsLink.is_attended == True, EventRegistrationsLink.is_deleted == False).correlate(Events).scalar_subquery()  # noqa: E712
@@ -141,6 +191,8 @@ async def list_events(session, club_id: int, *, scope: str = "all", sort: Option
                 "collected": float(m["tickets"] + m["merch"]), "outstanding": float(m["outstanding"]),
                 "door_open": door_is_open(event, at), "registration_open": registration_open(event, regs, at),
                 "ends_at": ends_at(event),
+                # The row's one-line status (club O2); null: nothing to say.
+                "hint": jsonable_encoder(row_hint(event, regs, attended_n, checked_n, asked.get(event.id, {}).get("pending", 0), at)),
             }
         )
     # Which version of its questions each is on (app/api/missing_answers): one statement.
@@ -160,6 +212,8 @@ async def figures(session, club_id: int) -> dict:
     reg, attended, checked = _counts()
     live = select(Events, reg, attended, checked).where(_of_club(club_id), Events.is_deleted == False, Events.lifecycle != EventStatus.archived)  # noqa: E712
     rows = (await session.execute(live.options(joinedload(Events.category)))).all()
+    regs_of = {e.id: r for e, r, _a, _c in rows}
+    checked_of = {e.id: c for e, _r, _a, c in rows}
     upcoming = [(e, r) for e, r, _a, _c in rows if ends_at(e) > now and e.lifecycle is not EventStatus.draft]
     own_upcoming = [(e, r) for e, r in upcoming if e.club_id == club_id]
     money = await _per_event(session, [e.id for e, _ in own_upcoming])
@@ -186,10 +240,13 @@ async def figures(session, club_id: int) -> dict:
         # Of the upcoming, those the club co-hosts (app/api/cohosts).
         "cohosted_upcoming": sum(1 for e, _ in upcoming if e.club_id != club_id),
         "attention": {
-            "closing_soon": [{"id": e.id, "name": e.name, "at": e.reg_enddate} for e in sorted(closing_soon, key=lambda e: e.reg_enddate)],
-            "doors_open": [{"id": e.id, "name": e.name} for e in doors_open],
-            "unmarked": [{"id": e.id, "name": e.name} for e in sorted(unmarked, key=lambda e: e.event_datetime, reverse=True)],
-            "stale_drafts": [{"id": e.id, "name": e.name, "at": e.event_datetime} for e in stale_drafts],
+            # Detail lines (additive): taken of places, checked in of registered,
+            # registered with nobody marked, what a draft lacks.
+            "closing_soon": [{"id": e.id, "name": e.name, "at": e.reg_enddate, "registered": regs_of[e.id], "places": e.max_participants}
+                             for e in sorted(closing_soon, key=lambda e: e.reg_enddate)],
+            "doors_open": [{"id": e.id, "name": e.name, "checked_in": checked_of[e.id], "registered": regs_of[e.id]} for e in doors_open],
+            "unmarked": [{"id": e.id, "name": e.name, "registered": regs_of[e.id]} for e in sorted(unmarked, key=lambda e: e.event_datetime, reverse=True)],
+            "stale_drafts": [{"id": e.id, "name": e.name, "at": e.event_datetime, "missing": draft_missing(e)} for e in stale_drafts],
             # Registration requests waiting for the club (app/api/approvals).
             "requests_pending": [
                 {"id": e.id, "name": e.name, "count": waiting[e.id]} for e, *_ in rows if waiting.get(e.id)
