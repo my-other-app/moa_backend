@@ -90,6 +90,13 @@ def _push() -> dict:
     return {"status": "ok" if ready else "down", "topics": bool(settings.PUSH_TOPICS)}
 
 
+async def _push_today(session) -> dict:
+    """Batch 7 (H1): admin pushes sent today (India day) and the day's limit."""
+    from app.api.admin_console import push
+
+    return {"sent_today": await push.sent_today(session), "limit_per_day": push.daily_limit()}
+
+
 def _whatsapp_templates() -> dict | None:
     """The templates page's cached answer, summarised; None until it was read."""
     from app.api.admin_ops import whatsapp_templates as wt
@@ -127,7 +134,9 @@ async def _mail(session) -> dict:
     status = "ok"
     if pct is not None and stats["attempted"] >= MAIL_MIN_SAMPLE and pct < MAIL_WARN_PCT:
         status = "warn"
-    return {"status": status, "provider": provider, "last_24h": stats}
+    # Batch 7 (H1): since midnight in India, beside the 24 hours.
+    today = await mail_stats.email_stats_today(session)
+    return {"status": status, "provider": provider, "last_24h": stats, "today": today}
 
 
 async def _payments(session) -> dict:
@@ -163,7 +172,7 @@ async def build(session) -> dict:
         "queue": {"status": q_status, **queue},
         "mail": await _mail(session),
         "whatsapp": await _whatsapp(session),
-        "push": _push(),
+        "push": {**_push(), **await _push_today(session)},
         "payments": await _payments(session),
         "webhooks": await _webhooks(session),
     }

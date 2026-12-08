@@ -30,14 +30,19 @@ SELECT count(*) FILTER (WHERE status IN ('sent', 'failed', 'dead')) AS attempted
        count(*) FILTER (WHERE status = 'sent' AND outcome IN ('bounced', 'complained', 'undelivered')) AS bounced,
        count(*) FILTER (WHERE status = 'sent' AND outcome IN ('delivered', 'read')) AS confirmed
 FROM {table}
-WHERE channel = 'email' AND created_at >= statement_timestamp() - make_interval(hours => :hours)
+WHERE channel = 'email' AND created_at >= {since}
 """
+_WINDOW = "statement_timestamp() - make_interval(hours => :hours)"
 
 
-async def _build(session, hours: int) -> dict:
+async def _build(session, hours: int, since=None) -> dict:
     total = {"attempted": 0, "sent": 0, "failed": 0, "bounced": 0, "confirmed": 0}
     for table in ("deliveries", "message_deliveries"):
-        row = (await session.execute(sa.text(_ONE.format(table=table)), {"hours": int(hours)})).mappings().one()
+        if since is None:
+            sql, params = _ONE.format(table=table, since=_WINDOW), {"hours": int(hours)}
+        else:
+            sql, params = _ONE.format(table=table, since=":since"), {"since": since}
+        row = (await session.execute(sa.text(sql), params)).mappings().one()
         for k in total:
             total[k] += int(row[k] or 0)
     delivered = total["sent"] - total["bounced"]
@@ -49,3 +54,12 @@ async def _build(session, hours: int) -> dict:
 
 async def email_stats(session, *, hours: int) -> dict:
     return await hot_reads.kept(("admin-mail-stats", int(hours)), MAIL_STATS_SECONDS, lambda: _build(session, hours))
+
+
+async def email_stats_today(session) -> dict:
+    """The same since midnight in India (batch 7: Home's "mail today")."""
+    from app.api.support import hours as desk_hours
+
+    start = desk_hours.today_bounds()[0]
+    return await hot_reads.kept(("admin-mail-stats-today", start.isoformat()), MAIL_STATS_SECONDS,
+                                lambda: _build(session, 0, since=start))

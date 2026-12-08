@@ -195,6 +195,16 @@ async def _today(session: AsyncSession) -> dict:
     new_users = await _scalar(
         session, select(func.count(Users.id)).where(Users.created_at >= start)
     )
+    # H1 (batch 7): the last seven days, today included. Check-ins on
+    # ix_registrations_attended_on; sign-ups on ix_users_created_id.
+    week = now - timedelta(days=7)
+    check_ins_week = await _scalar(
+        session,
+        select(func.count(EventRegistrationsLink.id)).where(LIVE_REG, EventRegistrationsLink.attended_on >= week),
+    )
+    new_users_week = await _scalar(
+        session, select(func.count(Users.id)).where(Users.created_at >= week, Users.is_deleted == False)  # noqa: E712
+    )
     # D1 (batch 6): today's money split. Tickets and store from the payment
     # parts (batch 4; a payment from before the split counts as all ticket);
     # plans from the plan charges (charged_at index), credit packs from their
@@ -230,6 +240,10 @@ async def _today(session: AsyncSession) -> dict:
         "collected": collected,
         "collected_split": collected_split,
         "new_users": int(new_users),
+        "check_ins_last_week": int(check_ins_week),
+        "new_users_week": int(new_users_week),
+        "collected_tickets": collected_split["tickets"],
+        "collected_plans": collected_split["plans"],
     }
 
 

@@ -9,17 +9,20 @@ on a busy day), never a scan of the history:
   their first-reply time with no reply yet;
 - club applications: clubs not listed and not deleted (ix_clubs_unlisted;
   a rejected club is deleted, so it is not counted);
-- flagged content: open reports (ix_content_reports_queue);
+- flagged content: open reports (ix_content_reports_queue), with the
+  commonest reason as `top_reason` (batch 7);
 - disputes: open/under review/action required (ix_payment_disputes_open);
   due = the soonest respond_by, due_soon = within 48 hours;
-- refunds failed: club refunds Razorpay refused (ix_club_refunds_open).
-  Payouts are records an admin writes after a bank transfer, so they have
-  no failed state: failed refunds are the money queue;
+- refunds failed: club refunds Razorpay refused (ix_club_refunds_open),
+  with the commonest error as `top_reason` (batch 7);
+- payouts due (batch 7): the payout run's records not marked sent yet
+  (ix_club_payouts_status_created);
 - mail: inbox threads with unread messages (ix_platform_mail_threads_unread);
 - WhatsApp: chats with unread messages from people who did not write STOP
   (ix_platform_wa_conversations_unread);
 - jobs: stuck (lease lapsed, or due 10 minutes with nothing taking it) and
-  dead in the last 24 hours (ix_jobs_claim, ix_jobs_dead);
+  dead in the last 24 hours (ix_jobs_claim, ix_jobs_dead); `job_name` is
+  the commonest name among them (batch 7);
 - duplicate speakers: open merge pairs (ix_speaker_merge_candidates_open).
 
 Kept 30 s (hot_reads, shared through Redis when it is set): the sidebar and
@@ -68,7 +71,19 @@ SELECT
     OR (locked_until IS NULL AND run_at <= statement_timestamp() - interval '10 minutes'))) AS jobs_oldest,
   (SELECT count(*) FROM jobs WHERE dead AND updated_at >= statement_timestamp() - interval '24 hours') AS jobs_dead_today,
   (SELECT count(*) FROM speaker_merge_candidates WHERE status = 'open') AS speakers_n,
-  (SELECT min(created_at) FROM speaker_merge_candidates WHERE status = 'open') AS speakers_oldest
+  (SELECT min(created_at) FROM speaker_merge_candidates WHERE status = 'open') AS speakers_oldest,
+  (SELECT reason FROM content_reports WHERE status = 'open' GROUP BY reason ORDER BY count(*) DESC, reason LIMIT 1) AS reports_top_reason,
+  (SELECT error FROM club_refunds WHERE status = 'failed' AND error IS NOT NULL
+     GROUP BY error ORDER BY count(*) DESC, error LIMIT 1) AS refunds_top_reason,
+  (SELECT name FROM (
+     SELECT name FROM jobs WHERE finished_at IS NULL AND NOT dead AND (
+          (locked_until IS NOT NULL AND locked_until <= statement_timestamp())
+       OR (locked_until IS NULL AND run_at <= statement_timestamp() - interval '10 minutes'))
+     UNION ALL
+     SELECT name FROM jobs WHERE dead AND updated_at >= statement_timestamp() - interval '24 hours'
+   ) j GROUP BY name ORDER BY count(*) DESC, name LIMIT 1) AS jobs_top_name,
+  (SELECT count(*) FROM club_payouts WHERE status = 'due' AND voided_at IS NULL) AS payouts_n,
+  (SELECT min(created_at) FROM club_payouts WHERE status = 'due' AND voided_at IS NULL) AS payouts_oldest
 """
 
 
@@ -82,14 +97,17 @@ async def build(session) -> dict:
         {"key": "support", "label": "Support cases waiting", "count": int(r["support_n"]), "oldest_at": _iso(r["support_oldest"]),
          "late": int(r["support_late"])},
         {"key": "club_applications", "label": "Club applications", "count": int(r["clubs_n"]), "oldest_at": _iso(r["clubs_oldest"])},
-        {"key": "flagged_content", "label": "Flagged content", "count": int(r["reports_n"]), "oldest_at": _iso(r["reports_oldest"])},
+        {"key": "flagged_content", "label": "Flagged content", "count": int(r["reports_n"]), "oldest_at": _iso(r["reports_oldest"]),
+         "top_reason": r["reports_top_reason"]},
         {"key": "disputes", "label": "Disputes", "count": int(r["disputes_n"]), "due_at": _iso(r["disputes_due"]),
          "due_soon": int(r["disputes_due_soon"])},
-        {"key": "refunds_failed", "label": "Refunds that failed", "count": int(r["refunds_n"]), "oldest_at": _iso(r["refunds_oldest"])},
+        {"key": "refunds_failed", "label": "Refunds that failed", "count": int(r["refunds_n"]), "oldest_at": _iso(r["refunds_oldest"]),
+         "top_reason": r["refunds_top_reason"]},
         {"key": "mail_unanswered", "label": "Mail unread", "count": int(r["mail_n"]), "oldest_at": _iso(r["mail_oldest"])},
         {"key": "whatsapp_unanswered", "label": "WhatsApp unread", "count": int(r["wa_n"]), "oldest_at": _iso(r["wa_oldest"])},
         {"key": "jobs_stuck", "label": "Stuck jobs", "count": int(r["jobs_stuck"]), "oldest_at": _iso(r["jobs_oldest"]),
-         "dead_today": int(r["jobs_dead_today"])},
+         "dead_today": int(r["jobs_dead_today"]), "job_name": r["jobs_top_name"]},
+        {"key": "payouts_due", "label": "Payouts to record", "count": int(r["payouts_n"]), "oldest_at": _iso(r["payouts_oldest"])},
         {"key": "duplicate_speakers", "label": "Possible duplicate speakers", "count": int(r["speakers_n"]),
          "oldest_at": _iso(r["speakers_oldest"])},
     ]

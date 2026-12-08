@@ -689,6 +689,8 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
         # A ticket type's registrations (its sales, one person's tickets of
         # it), and a discount code's uses (app/api/ticketing).
         sa.Index("ix_registrations_ticket_type", "ticket_type_id", postgresql_where=sa.text("NOT is_deleted")),
+        # Check-ins over a window, platform-wide (admin Home, batch 7).
+        sa.Index("ix_registrations_attended_on", "attended_on", postgresql_where=sa.text("attended_on IS NOT NULL")),
         sa.Index(
             "ix_registrations_discount_code", "discount_code_id",
             postgresql_where=sa.text("discount_code_id IS NOT NULL"),
