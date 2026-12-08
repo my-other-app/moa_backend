@@ -81,6 +81,13 @@ class OrganizationAnalyticsResponse(BaseModel):
     total_clubs: int = Field(0, description="Total number of clubs affiliated with this organization")
     total_events: int = Field(0, description="Total number of events hosted by all affiliated clubs")
     total_followers: int = Field(0, description="Total number of followers across all affiliated clubs")
+    # D16 (batch 6): app accounts whose profile names this organisation, and
+    # of those, the ones signed in with an address at its own mail domain
+    # (the domain of its contact address, else its website; null when it has
+    # neither or a free mail service's).
+    students: int = Field(0, description="App accounts whose profile names this organisation")
+    students_with_college_email: int = Field(0, description="Of those, signed in with an address at the organisation's domain")
+    college_domain: Optional[str] = Field(None, description="The domain that counts as the college's")
 
 
 class OrganizationSearchHit(BaseModel):

@@ -173,3 +173,20 @@ async def test_event_signups_per_day_and_refunds_this_week(client, session, make
     fig = (await client.get("/api/v1/events/admin/refunds-this-week", headers=h)).json()
     assert fig["refunds_this_week"]["count"] == 0
     assert EventRegistrationsLink is not None
+
+
+async def test_an_organisation_counts_students_signed_in_with_its_college_email(client, session, make_admin, make_user, mint_token):
+    """D16 / OR2."""
+    from app.api.orgs.models import Organizations, OrgTypes
+    from app.api.users.models import UserProfiles
+
+    org = Organizations(name="B6 College", type=list(OrgTypes)[0], email="office@b6college.edu.in")
+    session.add(org)
+    await session.flush()
+    for i, mail in enumerate(("a@b6college.edu.in", "b@cs.b6college.edu.in", "c@gmail.com")):
+        u = await make_user(email=mail, username=f"b6stu{i}")
+        session.add(UserProfiles(user_id=u.id, full_name=f"Student {i}", org_id=org.id))
+    await session.commit()
+    h = auth_header(await mint_token(await make_admin(email="b6-or2@example.com", role=AdminRoles.viewer)))
+    body = (await client.get(f"/api/v1/orgs/admin/{org.id}/analytics", headers=h)).json()
+    assert (body["students"], body["students_with_college_email"], body["college_domain"]) == (3, 2, "b6college.edu.in")

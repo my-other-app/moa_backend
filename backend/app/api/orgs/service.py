@@ -185,11 +185,33 @@ async def get_organization_analytics(id: int, session: AsyncSession) -> Organiza
     total_followers_result = await session.execute(followers_query)
     total_followers = total_followers_result.scalar() or 0
 
+    students = await college_students(session, org)
     return OrganizationAnalyticsResponse(
         total_clubs=total_clubs,
         total_events=total_events,
-        total_followers=total_followers
+        total_followers=total_followers,
+        **students,
     )
+
+
+async def college_students(session: AsyncSession, org) -> dict:
+    """D16: the profiles naming the organisation (ix_user_profiles_org_user)
+    and, of them, those whose sign-in address is at its domain or a
+    subdomain of it (students@cs.college.edu counts for college.edu)."""
+    from app.api.leads.service import domain_of
+    from app.api.users.models import UserProfiles, Users
+
+    domain = domain_of(org.email) or domain_of(org.website)
+    host = func.lower(func.split_part(Users.email, "@", 2))
+    at_domain = (host == domain) | host.like(f"%.{domain}") if domain else None
+    cols = [func.count()]
+    if at_domain is not None:
+        cols.append(func.count().filter(at_domain))
+    row = (await session.execute(
+        select(*cols).select_from(UserProfiles).join(Users, Users.id == UserProfiles.user_id)
+        .where(UserProfiles.org_id == org.id, UserProfiles.is_deleted == False, Users.is_deleted == False)  # noqa: E712
+    )).one()
+    return {"students": int(row[0]), "students_with_college_email": int(row[1]) if domain else 0, "college_domain": domain}
 
 
 async def list_deleted_organizations(
