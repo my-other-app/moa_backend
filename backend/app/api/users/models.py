@@ -175,7 +175,7 @@ class Users(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         viewonly=True,
         lazy="raise",
     )
-    club = relationship("Clubs", uselist=False)
+    club = relationship("Clubs", uselist=False, foreign_keys="Clubs.user_id")
     notifications = relationship(
         "Notifications", back_populates="user", foreign_keys="Notifications.user_id"
     )

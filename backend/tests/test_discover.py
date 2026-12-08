@@ -196,7 +196,7 @@ async def test_events_lists_what_is_on_and_nothing_else(client, session, world):
     far = cards[e["far"].id]
     assert far["status"] == "full"
     assert far["category"] == {"id": world["music"].id, "name": "Music"}
-    assert far["club"] == {"id": world["b"].id, "name": "Rhythm Collective", "slug": world["b"].slug, "logo": None}
+    assert far["club"] == {"id": world["b"].id, "name": "Rhythm Collective", "slug": world["b"].slug, "logo": None, "verified": False}
     assert far["slug"] == e["far"].slug and far["url"] == f"https://myotherapp.in/events/{e['far'].slug}"
     assert far["lat"] == MYSURU[0] and far["lng"] == MYSURU[1] and far["distance_km"] is None and far["is_online"] is False
     start = datetime.fromisoformat(far["starts_at"])
@@ -529,7 +529,7 @@ async def test_clubs_search(client, world):
     assert body["where"]["source"] == "none"
     cards = {c["id"]: c for c in body["items"]}
     assert cards[a.id] == {
-        "id": a.id, "name": "Circuit Society", "slug": a.slug, "logo": None, "cover": None, "tagline": "Build things that think.",
+        "id": a.id, "name": "Circuit Society", "slug": a.slug, "logo": None, "cover": None, "tagline": "Build things that think.", "verified": False,
         "location_name": "Bengaluru", "followers": 1, "upcoming_events": 3, "interests": ["Robotics", "AI", "IoT"],
         "distance_km": None, "website_url": None,
         "topics": [{"id": world["interests"]["AI"].category_id, "slug": "discover-interests", "name": "Discover interests", "color": None}],

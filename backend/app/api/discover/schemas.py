@@ -29,6 +29,8 @@ class EventClub(BaseModel):
     name: str
     slug: str
     logo: Optional[str] = None
+    #: The public "Verified" tag an admin gives (batch 5); not "approved".
+    verified: bool = False
 
 
 class CityRef(BaseModel):
@@ -93,6 +95,8 @@ class ClubCard(BaseModel):
     cover: Optional[str] = None
     tagline: Optional[str] = None
     location_name: Optional[str] = None
+    #: The public "Verified" tag an admin gives (batch 5).
+    verified: bool = False
     followers: int
     upcoming_events: int
     interests: list[str]
@@ -311,6 +315,8 @@ class PageClub(BaseModel):
     logo: Optional[str] = None
     tagline: Optional[str] = None
     followers: int
+    #: The public "Verified" tag an admin gives (batch 5).
+    verified: bool = False
     location_name: Optional[str] = None
     # As ClubDetail's: the registration form offers the club's updates on WhatsApp.
     whatsapp_updates: bool = False

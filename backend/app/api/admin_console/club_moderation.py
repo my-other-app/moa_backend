@@ -57,6 +57,9 @@ def state_out(club) -> dict:
         "club_id": club.id, "state": club.moderation_state or "ok", "note": club.moderation_note,
         "at": _iso(club.moderation_at), "pushes_paused_until": _iso(club.pushes_paused_until) if pushes_paused(club) else None,
         "pushes_note": club.pushes_note if pushes_paused(club) else None,
+        # The public "Verified" tag (batch 5): set_verified.
+        "verified_badge": bool(getattr(club, "verified_badge", False)),
+        "verified_badge_at": _iso(getattr(club, "verified_badge_at", None)),
     }
 
 
@@ -133,3 +136,22 @@ def ensure_not_blocked(club) -> None:
     if club is not None and (getattr(club, "moderation_state", None) or "ok") == "blocked":
         raise CustomHTTPException(403, message="This club is blocked by the platform, so it can't make new events. "
                                   "Write to support to talk about it.", error_code="CLUB_BLOCKED")
+
+
+async def set_verified(session, admin, club_id: int, verified: bool, note: Optional[str] = None, request=None) -> dict:
+    """Give or take back the public "Verified" tag (batch 5, item 2).
+    Idempotent: setting what is already set changes nothing and records nothing."""
+    club = await _club(session, club_id)
+    note = " ".join((note or "").split())[:300] or None
+    if bool(club.verified_badge) != bool(verified):
+        club.verified_badge = bool(verified)
+        club.verified_badge_at = _now() if verified else None
+        club.verified_badge_by = admin.id if verified else None
+        await audit.record(session, actor=admin, action="club.verified_badge" if verified else "club.verified_badge_removed",
+                           entity_type="club", entity_id=club.id,
+                           summary=f"{'Verified' if verified else 'Took the Verified tag from'} club {club.name}"[:255],
+                           details={"verified": bool(verified), "note": note}, request=request)
+        # The public lists keep their answers for about a minute (discover.cache): the tag shows after that.
+    await session.commit()
+    await session.refresh(club)
+    return state_out(club)

@@ -676,7 +676,8 @@ def card(
         has_fee=bool(e.has_fee),
         fee=float(e.reg_fee) if e.has_fee and e.reg_fee is not None else None,
         category=dict(id=cat.id, name=cat.name) if cat is not None else None,
-        club=dict(id=club.id, name=club.name, slug=club.slug, logo=_img(club.logo, "thumbnail", "medium", "original")) if club is not None else None,
+        club=dict(id=club.id, name=club.name, slug=club.slug, logo=_img(club.logo, "thumbnail", "medium", "original"),
+                  verified=bool(club.verified_badge)) if club is not None else None,
         going=going,
         # On an event that reviews registrations, how many applied: every
         # registration ever made for it (card_extras' `applied`). None elsewhere.
@@ -1192,6 +1193,8 @@ async def club_cards(session, clubs: list[Clubs], now: datetime, *, since: datet
             logo=_img(c.logo, "thumbnail", "medium", "original"),
             cover=_img(c.cover, "medium", "large", "original"),
             tagline=c.tagline, location_name=c.location_name,
+            # The public "Verified" tag an admin gives (batch 5).
+            verified=bool(c.verified_badge),
             followers=followers.get(c.id, 0), upcoming_events=upcoming.get(c.id, 0),
             interests=interests.get(c.id, []),
             topics=topics.get(c.id, []),
@@ -1562,6 +1565,7 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         club=dict(
             id=club.id, name=club.name, slug=club.slug, logo=_img(club.logo, "thumbnail", "medium", "original"),
             tagline=club.tagline, followers=(await follower_counts(session, [club.id])).get(club.id, 0), location_name=club.location_name,
+            verified=bool(club.verified_badge),
             whatsapp_updates=await club_consent.offered(session, club.id),
         ),
         speakers=speakers,

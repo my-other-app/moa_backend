@@ -67,6 +67,13 @@ class Clubs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     brand_secondary = Column(String(7), nullable=True)
     initial_password = Column(String, nullable=True)
     is_verified = Column(Boolean, nullable=False, default=False)
+    # The public "Verified" tag (batch 5, item 2). Not `is_verified`, which is
+    # "approved" (every listed club has it): this one an admin gives a club
+    # whose identity the team checked, and takes back; audited
+    # (admin_console/club_moderation.set_verified).
+    verified_badge = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    verified_badge_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    verified_badge_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     # The plan key and cycle ('monthly' | 'yearly') chosen on the sign-up form,
     # for the admin approving it and for the dashboard to preselect afterwards.
     # A request, not a subscription: nothing is granted or charged by it.
@@ -108,7 +115,7 @@ class Clubs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     geocell = deferred(Column(Integer, nullable=True))
     __mapper_args__ = {"eager_defaults": True}
 
-    user = relationship("Users", back_populates="club")
+    user = relationship("Users", back_populates="club", foreign_keys=[user_id])
     org = relationship("Organizations", back_populates="clubs")
     followers = relationship("ClubUsersLink", back_populates="club")
     interests = relationship(

@@ -390,6 +390,7 @@ async def get_club_admin_detail(session: AsyncSession, club_id: int):
     )
 
     detail["is_verified"] = club.is_verified if club else False
+    detail["verified_badge"] = bool(club.verified_badge) if club else False
     detail["requested_plan"] = club.requested_plan if club else None
     detail["requested_cycle"] = club.requested_cycle if club else None
     detail["is_deleted"] = club.is_deleted if club else False
@@ -497,6 +498,7 @@ async def list_deleted_clubs(session: AsyncSession, limit: int = 20, offset: int
                 "created_at": club.created_at,
                 "deleted_at": club.deleted_at,
                 "is_verified": club.is_verified,
+                "verified_badge": bool(club.verified_badge),
                 "interests": [interest_out(i) for i in (club.interests or [])],
                 "topics": topics_of(club.interests),
                 "org": {"id": club.org_id, "name": orgs[club.org_id]} if club.org_id in orgs else None,
@@ -715,6 +717,7 @@ async def get_all_clubs(
             "brand_secondary": club.brand_secondary,
             "created_at": club.created_at,
             "is_verified": club.is_verified,
+            "verified_badge": bool(club.verified_badge),
             "followers_count": int(followers_count or 0),
             "is_following": bool(is_following_),
         }

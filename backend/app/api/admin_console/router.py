@@ -385,6 +385,18 @@ async def club_moderation_set(request: Request, session: SessionDep, admin: Mode
     return await club_moderation.set_state(session, admin, club_id, body.state, body.note, request=request)
 
 
+class VerifiedIn(BaseModel):
+    verified: bool
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.put("/clubs/{club_id}/verified", summary="Give a club the public Verified tag, or take it back (audited)")
+async def club_verified_set(request: Request, session: SessionDep, admin: ModerateAuth, club_id: int, body: VerifiedIn) -> dict:
+    from app.api.admin_console import club_moderation
+
+    return await club_moderation.set_verified(session, admin, club_id, body.verified, body.note, request=request)
+
+
 @router.post("/clubs/{club_id}/pushes/pause", summary="Hold a club's pushes for some hours (audited)")
 async def club_pushes_pause(request: Request, session: SessionDep, admin: ModerateAuth, club_id: int, body: PausePushesIn) -> dict:
     from app.api.admin_console import club_moderation

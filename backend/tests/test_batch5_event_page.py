@@ -49,3 +49,36 @@ async def test_the_event_page_and_its_card_carry_the_city(client, page_world):
     r = await client.get(f"{API}/events", params={"q": "B5 Hack"})
     card = next(i for i in r.json()["items"] if i["id"] == e.id)
     assert card["city"]["slug"] == "bengaluru"
+
+
+# ─── 2. Verified tag ─────────────────────────────────────────────────────
+
+
+async def test_an_admin_gives_and_takes_back_the_verified_tag_and_it_is_audited(client, session, page_world, make_admin, mint_token):
+    from sqlalchemy import select
+
+    from app.api.audit.models import AdminAuditLogs
+    from app.api.users.models import AdminRoles
+
+    club, e = page_world["club"], page_world["event"]
+    content = await make_admin(email="b5-content@example.com", role=AdminRoles.content)
+    viewer = await make_admin(email="b5-viewer@example.com", role=AdminRoles.viewer)
+    await session.commit()
+    h = auth_header(await mint_token(content))
+
+    page = (await client.get(f"{API}/events/{e.slug}")).json()
+    assert page["club"]["verified"] is False
+    r = await client.put(f"/api/v1/admin/clubs/{club.id}/verified", json={"verified": True}, headers=auth_header(await mint_token(viewer)))
+    assert r.status_code == 403
+    r = await client.put(f"/api/v1/admin/clubs/{club.id}/verified", json={"verified": True, "note": "Checked the college letter"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["verified_badge"] is True and r.json()["verified_badge_at"]
+    # Again: nothing more recorded.
+    assert (await client.put(f"/api/v1/admin/clubs/{club.id}/verified", json={"verified": True}, headers=h)).status_code == 200
+    page = (await client.get(f"{API}/events/{e.slug}")).json()
+    assert page["club"]["verified"] is True
+    assert (await client.get(f"{API}/clubs/{club.slug}")).json()["club"]["verified"] is True
+    assert (await client.put(f"/api/v1/admin/clubs/{club.id}/verified", json={"verified": False}, headers=h)).json()["verified_badge"] is False
+    actions = (await session.scalars(select(AdminAuditLogs.action).where(AdminAuditLogs.entity_id == str(club.id)))).all()
+    assert sorted(a for a in actions if a.startswith("club.verified")) == ["club.verified_badge", "club.verified_badge_removed"]
+    assert (await client.put("/api/v1/admin/clubs/999999/verified", json={"verified": True}, headers=h)).status_code == 404
