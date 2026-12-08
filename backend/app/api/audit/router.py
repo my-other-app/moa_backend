@@ -8,6 +8,7 @@ from pydantic import Field
 
 from app.api.audit import service
 from app.core.auth.dependencies import AdminAuth
+from app.core.auth.permissions import ExportDataAuth
 from app.core.response.base_model import CustomBaseModel
 from app.core.response.pagination import (
     PaginatedResponse,
@@ -61,6 +62,7 @@ async def list_audit_log(
     q: Optional[str] = Query(None, max_length=200, description="Words to find in who acted, the summary, the record or the reason"),
     sort: Optional[str] = Query(None, pattern="^(date|action)$", description="date (default) or action"),
     order: Optional[str] = Query(None, pattern="^(asc|desc)$", description="unset: newest first"),
+    days: Optional[int] = Query(None, ge=1, le=3650, description="Only the last N days"),
 ) -> AuditLogPage:
     """
     Who did what, newest first.
@@ -85,6 +87,7 @@ async def list_audit_log(
         offset=pagination.offset,
         sort=sort,
         order=order,
+        since=_since(days),
     )
     items = [
         AuditLogResponse(
@@ -112,6 +115,43 @@ async def list_audit_log(
         limit=page.limit, offset=page.offset, total=page.total, next=page.next, items=page.items,
         search=" ".join(words) or None,
     )
+
+
+def _since(days: Optional[int]):
+    if not days:
+        return None
+    from datetime import timedelta, timezone
+
+    return datetime.now(timezone.utc) - timedelta(days=days)
+
+
+@router.get("/audit-log/export.csv", summary="The activity log for the filters, as a CSV written from a cursor (export_data)")
+async def export_audit_log(
+    session: SessionDep,
+    user: ExportDataAuth,
+    action: Optional[str] = Query(None),
+    entity_type: Optional[str] = Query(None),
+    entity_id: Optional[str] = Query(None),
+    actor_id: Optional[int] = Query(None),
+    q: Optional[str] = Query(None, max_length=200),
+    sort: Optional[str] = Query(None, pattern="^(date|action)$"),
+    order: Optional[str] = Query(None, pattern="^(asc|desc)$"),
+    days: Optional[int] = Query(None, ge=1, le=3650),
+    request: Request = None,
+):
+    """The same filters as GET /admin/audit-log, every matching row, written
+    to a temp file a batch at a time and sent from it (memory stays at one
+    batch). The export itself is written to the log."""
+    from app.core.utils import csv_export
+
+    f = dict(action=action, entity_type=entity_type, entity_id=entity_id, actor_id=actor_id, q=q, since=_since(days))
+    path = await csv_export.write_csv(service.export_rows(session, sort=sort, order=order, **f),
+                                      headers=service.EXPORT_HEADERS, prefix="audit-")
+    await service.record(session, actor=user, action="audit_log.export", entity_type="audit_log",
+                         summary="Exported the activity log", details={k: v for k, v in f.items() if v and k != "since"} | ({"days": days} if days else {}),
+                         request=request)
+    await session.commit()
+    return csv_export.csv_response(path, f"activity-{datetime.now().date().isoformat()}.csv", cache_control="no-store")
 
 
 @router.get("/audit-log/actions", summary="Distinct audit actions")

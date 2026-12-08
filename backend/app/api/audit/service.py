@@ -99,26 +99,18 @@ def _audit_order(sort: str | None, order: str | None) -> tuple:
     return (A.created_at.asc(), A.id.asc()) if order == "asc" else (A.created_at.desc(), A.id.desc())
 
 
-async def list_entries(
-    session: AsyncSession,
+def entry_filters(
     *,
     action: str | None = None,
     entity_type: str | None = None,
     entity_id: str | None = None,
     actor_id: int | None = None,
     q: str | None = None,
-    limit: int = 20,
-    offset: int = 0,
-    sort: str | None = None,
-    order: str | None = None,
-):
-    """A page of the log, newest first (or `order=asc`; `sort=action` for
-    the action's name), and how many rows match in all.
-
-    `q`: every word must appear, in any case, somewhere in who acted (name or
-    address), the summary, the record ("club #12") or the reason given --
-    on the trigram index ix_audit_search_trgm.
-    """
+    since=None,
+) -> list:
+    """The WHERE clauses of the log, shared by the page and its export (so
+    an export is exactly what the page shows). `since`: rows at or after
+    that moment (the page's "last N days"), a range on ix_audit_created_at."""
     filters = []
     haystack = literal_column(search_sql(AdminAuditLogs.__tablename__))
     for word in search_words(q):
@@ -131,6 +123,33 @@ async def list_entries(
         filters.append(AdminAuditLogs.entity_id == str(entity_id))
     if actor_id:
         filters.append(AdminAuditLogs.actor_id == actor_id)
+    if since is not None:
+        filters.append(AdminAuditLogs.created_at >= since)
+    return filters
+
+
+async def list_entries(
+    session: AsyncSession,
+    *,
+    action: str | None = None,
+    entity_type: str | None = None,
+    entity_id: str | None = None,
+    actor_id: int | None = None,
+    q: str | None = None,
+    limit: int = 20,
+    offset: int = 0,
+    sort: str | None = None,
+    order: str | None = None,
+    since=None,
+):
+    """A page of the log, newest first (or `order=asc`; `sort=action` for
+    the action's name), and how many rows match in all.
+
+    `q`: every word must appear, in any case, somewhere in who acted (name or
+    address), the summary, the record ("club #12") or the reason given --
+    on the trigram index ix_audit_search_trgm.
+    """
+    filters = entry_filters(action=action, entity_type=entity_type, entity_id=entity_id, actor_id=actor_id, q=q, since=since)
 
     total = await session.scalar(
         select(func.count(AdminAuditLogs.id)).where(*filters)
@@ -148,6 +167,26 @@ async def list_entries(
         .offset(offset)
     )
     return list(rows), total or 0
+
+
+EXPORT_HEADERS = ("id", "when", "actor_id", "actor_name", "actor_email", "action", "entity_type", "entity_id", "summary",
+                  "reason", "ip_address")
+EXPORT_BATCH = 2000
+
+
+async def export_rows(session: AsyncSession, *, sort: str | None = None, order: str | None = None, **f):
+    """Every matching row as CSV cells, read off a server-side cursor
+    EXPORT_BATCH at a time (stored names: no join to users)."""
+    A = AdminAuditLogs
+    stmt = (select(A.id, A.created_at, A.actor_id, A.actor_name, A.actor_email, A.action, A.entity_type, A.entity_id,
+                   A.summary, A.details, A.ip_address)
+            .where(*entry_filters(**f)).order_by(*_audit_order(sort, order))
+            .execution_options(yield_per=EXPORT_BATCH))
+    result = await session.stream(stmt)
+    async for r in result:
+        reason = (r.details or {}).get("reason") if isinstance(r.details, dict) else None
+        yield [r.id, r.created_at, r.actor_id, r.actor_name, r.actor_email, r.action, r.entity_type, r.entity_id,
+               r.summary, reason, r.ip_address]
 
 
 async def distinct_actions(session: AsyncSession) -> list[str]:

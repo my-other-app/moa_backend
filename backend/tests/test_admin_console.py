@@ -226,3 +226,29 @@ async def test_club_application_checks(client, session, make_admin, make_club, m
     quiet = next(x for x in many if x["club_id"] == c.id)
     assert quiet["checks"]["similar_name"] is True and quiet["checks"]["email_confirmed"] is False
     assert (await client.get("/api/v1/admin/clubs/999999/checks", headers=h)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_activity_log_days_filter_and_export(client, session, make_admin, mint_token):
+    from datetime import timedelta
+
+    from app.api.audit.models import AdminAuditLogs
+
+    owner = await make_admin(email="al-owner@example.com", role=AdminRoles.owner)
+    support = await make_admin(email="al-support@example.com", role=AdminRoles.support)
+    session.add_all([
+        AdminAuditLogs(actor_id=owner.id, actor_name="Owner", action="club.approve", summary="=cmd recent", details={"reason": "ok"}),
+        AdminAuditLogs(actor_id=owner.id, actor_name="Owner", action="club.delete", summary="old one",
+                       created_at=NOW - timedelta(days=40), updated_at=NOW - timedelta(days=40)),
+    ])
+    await session.commit()
+    h = auth_header(await mint_token(owner))
+
+    page = (await client.get("/api/v1/admin/audit-log", params={"days": 7}, headers=h)).json()
+    assert [i["action"] for i in page["items"]] == ["club.approve"]
+    r = await client.get("/api/v1/admin/audit-log/export.csv", params={"days": 7}, headers=h)
+    assert r.status_code == 200 and r.headers["content-type"].startswith("text/csv")
+    lines = r.text.lstrip("﻿").strip().splitlines()
+    assert lines[0].startswith("id,when,actor_id") and len(lines) == 2
+    assert "'=cmd recent" in lines[1] and ",ok," in lines[1]
+    assert (await client.get("/api/v1/admin/audit-log/export.csv", headers=auth_header(await mint_token(support)))).status_code == 403
