@@ -32,6 +32,27 @@ class ClubSocialsCreate(CustomBaseModel):
     website: str | None = None
 
 
+def _team_emails(raw: str | None) -> list[str]:
+    """The team addresses of an application: trimmed, lower-cased, distinct,
+    at most 10; 422 for one that is not an address."""
+    from fastapi import HTTPException
+    from pydantic import TypeAdapter, ValidationError
+
+    out: list[str] = []
+    for part in (raw or "").replace(";", ",").split(","):
+        addr = part.strip().lower()
+        if not addr or addr in out:
+            continue
+        try:
+            TypeAdapter(EmailStr).validate_python(addr)
+        except ValidationError:
+            raise HTTPException(422, detail={"team_emails": f"{addr[:80]} is not an email address"})
+        out.append(addr)
+    if len(out) > 10:
+        raise HTTPException(422, detail={"team_emails": "At most 10 addresses"})
+    return out
+
+
 class CreateClub:
     def __init__(
         self,
@@ -56,7 +77,13 @@ class CreateClub:
         # and dropped when it names no public plan or cycle.
         requested_plan: str | None = Form(None),
         requested_cycle: str | None = Form(None),
+        # D12 (batch 6): why they want a club (C1), and up to 10 team
+        # addresses, comma separated (kept for the admin; no mail is sent).
+        application_reason: str | None = Form(None, max_length=1000),
+        team_emails: str | None = Form(None, max_length=1100),
     ):
+        self.application_reason = " ".join((application_reason or "").split()) or None
+        self.team_emails = _team_emails(team_emails)
         self.email = email
         self.phone = phone
         self.password = password

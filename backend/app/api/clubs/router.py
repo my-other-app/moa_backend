@@ -89,6 +89,7 @@ async def create_club(
 
     requested_plan = await requested_plan_key(session, club.requested_plan)
     requested_cycle = requested_cycle_value(club.requested_cycle) if requested_plan else None
+    application = {"application_reason": club.application_reason, "application_team": club.team_emails or None}
     club = await service.create_club(
         session,
         name=club.name,
@@ -112,6 +113,8 @@ async def create_club(
             "website": club.website,
         },
     )
+    for key, value in application.items():
+        setattr(club, key, value)
     from app.api.admin_alerts import notify
 
     plan_note = f" They picked {requested_plan} ({requested_cycle or 'monthly'})." if requested_plan else ""

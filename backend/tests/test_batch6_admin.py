@@ -135,3 +135,17 @@ async def test_a_blocked_address_shows_the_providers_words(client, session, make
     body = (await client.get("/api/v1/admin/mail/suppressions", params={"q": "dead@b6"}, headers=h)).json()
     assert body["items"][0]["provider_message"] == "smtp; 550 5.1.1 user unknown"
     assert (await client.get("/api/v1/admin/mail/suppressions", params={"reason": "domain"}, headers=h)).status_code == 200
+
+
+async def test_a_club_application_keeps_why_and_its_team_for_the_admin(client, session, make_admin, mint_token):
+    """D12 / C1: 'Why they want a club' and the team named at sign-up."""
+    form = {"name": "B6 Robotics", "email": "b6-apply@example.com", "password": "Password123!",
+            "application_reason": "  We run   weekly robot builds. ", "team_emails": "Asha@Example.com, ravi@example.com,asha@example.com"}
+    r = await client.post("/api/v1/clubs/create", data=form)
+    assert r.status_code == 200, r.text
+    club_id = r.json()["id"]
+    h = auth_header(await mint_token(await make_admin(email="b6-c1@example.com", role=AdminRoles.owner)))
+    checks = (await client.get(f"/api/v1/admin/clubs/{club_id}/checks", headers=h)).json()
+    assert checks["application"] == {"why": "We run weekly robot builds.", "team": ["asha@example.com", "ravi@example.com"]}
+    bad = await client.post("/api/v1/clubs/create", data={**form, "email": "b6-apply2@example.com", "name": "B6 Other", "team_emails": "not-an-address"})
+    assert bad.status_code == 422

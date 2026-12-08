@@ -21,7 +21,7 @@ SIMILAR_AT = 0.5
 SIMILAR_MAX = 3
 
 _SQL = """
-SELECT c.id, c.name, c.slug, c.org_id,
+SELECT c.id, c.name, c.slug, c.org_id, c.application_reason, c.application_team,
        u.email_verified_at IS NOT NULL AS email_confirmed,
        (o.id IS NOT NULL AND o.is_verified AND NOT o.is_blocked AND NOT o.is_deleted) AS known_org,
        o.name AS org_name,
@@ -69,6 +69,8 @@ async def checks(session, ids: list[int]) -> list[dict]:
             "club_id": r["id"], "name": r["name"], "slug": r["slug"],
             "organisation": {"id": r["org_id"], "name": r["org_name"]} if r["org_id"] else None,
             "checks": items, "all_clear": all(items.values()), "similar_clubs": similar,
+            # D12 (batch 6): the application's own words (null for clubs that applied before).
+            "application": {"why": r["application_reason"], "team": r["application_team"] or []},
         })
     order = {i: n for n, i in enumerate(ids)}
     return sorted(out, key=lambda x: order[x["club_id"]])

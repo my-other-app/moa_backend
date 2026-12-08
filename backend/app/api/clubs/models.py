@@ -79,6 +79,11 @@ class Clubs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # A request, not a subscription: nothing is granted or charged by it.
     requested_plan = Column(String(40), nullable=True)
     requested_cycle = Column(String(10), nullable=True)
+    # D12 (batch 6): the application's "Why do you want a club?" and the team
+    # addresses it named, shown to the admin who approves it (C1). Kept as
+    # sent; nobody is mailed until the club, once approved, invites them.
+    application_reason = Column(sa.Text, nullable=True)
+    application_team = Column(sa.JSON, nullable=True)
     # How many follow the club: kept by a trigger on club_users_link in the
     # same transaction as every follow, unfollow or delete there (see
     # FOLLOWER_COUNT_SQL below), so lists sort by it without counting.
