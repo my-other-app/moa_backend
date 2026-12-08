@@ -291,3 +291,46 @@ async def test_interest_management_is_admin_only(client, make_user, mint_token, 
     )
 
     assert response.status_code in (401, 403), response.text
+
+
+@pytest.mark.asyncio
+async def test_events_admin_views_capacity_and_stage(client, session, make_admin, make_club, make_event, make_user, make_registration, mint_token):
+    """Batch 3 (D15 + capacity): E1's tabs as `view`, and each row's capacity, places left and stage."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.checkins.models import CheckInVia, CheckIns
+    from app.api.closeout.models import EventStatus
+    from app.api.games.models import GameSettings
+
+    now = datetime.now(timezone.utc)
+    owner, club = await make_club(name="Views Club", email="views-club@example.com")
+    live = await make_event(club=club, created_by=owner, name="V Live", event_datetime=now - timedelta(hours=1), duration=3.0)
+    later = await make_event(club=club, created_by=owner, name="V Later", event_datetime=now + timedelta(days=9), duration=2.0)
+    later.max_participants = 5
+    empty = await make_event(club=club, created_by=owner, name="V Empty", event_datetime=now - timedelta(days=3), duration=2.0)
+    full = await make_event(club=club, created_by=owner, name="V Attended", event_datetime=now - timedelta(days=4), duration=2.0)
+    draft = await make_event(club=club, created_by=owner, name="V Draft", event_datetime=now + timedelta(days=5), duration=2.0, lifecycle=EventStatus.draft)
+    reg = await make_registration(event=full, user=await make_user(email="v-guest@example.com"))
+    await make_registration(event=later, user=await make_user(email="v-guest2@example.com"))
+    session.add(CheckIns(event_id=full.id, registration_id=reg.id, via=CheckInVia.gate, checked_in_at=full.event_datetime))
+    session.add(GameSettings(event_id=later.id, cards_on=True))
+    await session.commit()
+    h = auth_header(await mint_token(await make_admin(email="views-admin@example.com")))
+
+    async def names(view):
+        r = await client.get("/api/v1/events/admin/list", params={"view": view, "club_id": club.id, "limit": 50}, headers=h)
+        assert r.status_code == 200, r.text
+        return {i["name"] for i in r.json()["items"]}
+
+    assert await names("live") == {"V Live"}
+    assert await names("no_attendance") == {"V Empty"}
+    assert await names("games") == {"V Later"}
+    assert await names("drafts") == {"V Draft"}
+    assert await names("upcoming") == {"V Later"}
+    assert await names("past") == {"V Empty", "V Attended"}
+    assert "V Live" in await names("today")
+    assert (await client.get("/api/v1/events/admin/list", params={"view": "nope"}, headers=h)).status_code == 422
+    rows = {i["name"]: i for i in (await client.get("/api/v1/events/admin/list", params={"club_id": club.id, "limit": 50}, headers=h)).json()["items"]}
+    assert (rows["V Later"]["max_participants"], rows["V Later"]["places_left"]) == (5, 4)
+    assert rows["V Empty"]["stage"] == "ended" and rows["V Draft"]["stage"] == "draft"
+    assert rows["V Live"]["places_left"] is None and rows["V Live"]["hidden_from_discovery"] is False

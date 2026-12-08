@@ -384,6 +384,10 @@ async def list_all_events_admin(
     has_fee: Optional[bool] = Query(None, description="Paid events only"),
     sort: Optional[str] = Query(None, description="created, date, name or views"),
     order: Optional[str] = Query(None, description="asc or desc"),
+    view: Optional[str] = Query(
+        None, pattern="^(upcoming|today|live|past|no_attendance|games|drafts|hidden)$",
+        description="E1's tabs (batch 3): upcoming, today (IST), live now, past, closed without attendance, with games, drafts, hidden from discovery",
+    ),
 ) -> PaginatedResponse[EventAdminListResponse]:
     """List all events for an admin, with search, filters and ordering."""
     from sqlalchemy import select, func, or_
@@ -448,6 +452,8 @@ async def list_all_events_admin(
         filters.append(
             Events.event_datetime < now if is_ended else Events.event_datetime >= now
         )
+    if view is not None:
+        filters.extend(_admin_view(view))
     for condition in filters:
         query = query.filter(condition)
         count_query = count_query.filter(condition)
@@ -513,8 +519,57 @@ async def list_all_events_admin(
             item.attended_count = present
             item.requests_pending = asked.get(item.id, {}).get("pending", 0)
             item.requests_total = asked.get(item.id, {}).get("total", 0)
+        # Batch 3: capacity, stage and discovery, read off the page's own rows.
+        from app.api.closeout.service import stage as closeout_stage
+
+        by_id = {e.id: e for e in events}
+        for item in rows.items:
+            e = by_id.get(item.id)
+            if e is not None:
+                item.max_participants = e.max_participants
+                item.stage = closeout_stage(e)
+                item.hidden_from_discovery = bool(e.hidden_from_discovery)
+                item.places_left = max(0, e.max_participants - item.registration_count) if e.max_participants else None
 
     return rows
+
+
+def _admin_view(view: str) -> list:
+    """E1's tabs as conditions (batch 3). "Live now": its status says live,
+    or it is published and between its start and end. "Closed without
+    attendance": ended and nobody checked in (check_ins' event index)."""
+    from datetime import datetime, timedelta, timezone
+
+    from sqlalchemy import and_, exists, func, or_, select
+    from sqlalchemy.dialects.postgresql import INTERVAL
+
+    from app.api.checkins.models import CheckIns
+    from app.api.closeout.models import EventStatus
+    from app.api.events.models import Events
+    from app.api.games.models import GameSettings
+
+    now = datetime.now(timezone.utc)
+    ends = Events.event_datetime + func.cast(func.concat(Events.duration, " HOURS"), INTERVAL)
+    if view == "upcoming":
+        return [Events.event_datetime >= now, Events.lifecycle != EventStatus.draft]
+    if view == "past":
+        return [ends < now]
+    if view == "today":
+        ist = timezone(timedelta(hours=5, minutes=30))
+        start = datetime.now(ist).replace(hour=0, minute=0, second=0, microsecond=0)
+        return [Events.event_datetime < start + timedelta(days=1), ends >= start, Events.lifecycle != EventStatus.draft]
+    if view == "live":
+        return [or_(Events.lifecycle == EventStatus.live,
+                    and_(Events.lifecycle == EventStatus.published, Events.event_datetime <= now, ends >= now))]
+    if view == "no_attendance":
+        return [ends < now, Events.lifecycle.notin_([EventStatus.draft, EventStatus.cancelled]),
+                ~exists(select(CheckIns.id).where(CheckIns.event_id == Events.id))]
+    if view == "games":
+        return [exists(select(GameSettings.event_id).where(GameSettings.event_id == Events.id,
+                                                     or_(GameSettings.cards_on == True, GameSettings.hunt_on == True)))]  # noqa: E712
+    if view == "drafts":
+        return [Events.lifecycle == EventStatus.draft]
+    return [Events.hidden_from_discovery == True]  # noqa: E712
 
 
 class EventListPage(PaginatedResponse[EventListResponse]):

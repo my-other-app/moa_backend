@@ -749,6 +749,12 @@ class EventAdminListResponse(CustomBaseModel):
     #: a marked zero. The list fills both for every row it returns.
     registration_count: int = Field(0)
     attended_count: int = Field(0)
+    #: Batch 3: capacity (null = no limit), places left, the stage (status plus
+    #: "ended"), and whether an admin hid it from discovery.
+    max_participants: Optional[int] = Field(None)
+    places_left: Optional[int] = Field(None)
+    stage: Optional[str] = Field(None)
+    hidden_from_discovery: bool = Field(False)
     #: Confirm each registration, and its requests: waiting, and all of them
     #: (docs/APPROVALS.md). The list fills both counts for every row.
     requires_approval: bool = Field(False)
