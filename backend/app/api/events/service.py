@@ -90,25 +90,27 @@ def ensure_paid_events_allowed() -> None:
 RESCHEDULE_MIN = timedelta(minutes=5)
 
 
-def note_reschedule(db_event, new_start, now: Optional[datetime] = None) -> None:
+def note_reschedule(db_event, new_start, now: Optional[datetime] = None) -> bool:
     """Batch 5, item 10: a published event's start moved to a new date keeps
     the first date it had (`rescheduled_from`, "Was: Sat 23 Jan") and when
     it moved; moved back to that date, the notice goes. Drafts and events
-    already under way are not "rescheduled"."""
+    already under way are not "rescheduled". True when the guests should be
+    told (batch 6, A2: a move either way, back to the first date included)."""
     from app.api.closeout.models import EventStatus
 
     old = db_event.event_datetime
     now = now or datetime.now(timezone.utc)
-    if old is None or new_start is None or db_event.lifecycle is EventStatus.draft:
-        return
+    if old is None or new_start is None or db_event.lifecycle in (EventStatus.draft, EventStatus.cancelled):
+        return False
     old, new_start = _utc(old), _utc(new_start)
     if abs(new_start - old) < RESCHEDULE_MIN or old <= now:
-        return
+        return False
     first = _utc(db_event.rescheduled_from) if db_event.rescheduled_from else old
     if abs(new_start - first) < RESCHEDULE_MIN:
         db_event.rescheduled_from = db_event.rescheduled_at = None
     else:
         db_event.rescheduled_from, db_event.rescheduled_at = first, now
+    return True
 
 
 def _utc(dt: datetime) -> datetime:
@@ -461,7 +463,7 @@ async def update_event(
             link = EventInterestsLink(event_id=event_id, interest_id=interest_id)
             session.add(link)
     db_event.name = event.name
-    note_reschedule(db_event, event.event_datetime)
+    moved = note_reschedule(db_event, event.event_datetime)
     db_event.event_datetime = event.event_datetime
     db_event.duration = event.duration
     db_event.category_id = event.category_id
@@ -652,6 +654,11 @@ async def update_event(
     # Social posts follow a new date, and pause when they mention what changed (app/api/social).
     await social.event_changed(session, db_event, social_before)
     await webhooks.event_updated(session, db_event, webhooks_before)
+    if moved:
+        # The confirmed guests get one email for this move (batch 6, A2).
+        from app.api.events import reschedule_mail
+
+        await reschedule_mail.enqueue(session, event_id, event.event_datetime, getattr(actor, "id", None) or user_id)
     await session.commit()
     await _tell_speaker_followers(session, event_id)
     await _republish_site(session, event_id)

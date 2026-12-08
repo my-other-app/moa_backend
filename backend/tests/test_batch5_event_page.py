@@ -259,3 +259,57 @@ async def test_a_published_event_moved_to_a_new_date_says_so_and_moving_back_cle
     assert datetime.fromisoformat(info["rescheduled_from"].replace("Z", "+00:00")) == first + timedelta(minutes=2)
     await client.put(f"/api/v1/events/update/{made['id']}", data=form, headers=h)
     assert (await client.get(f"{API}/events/{made['slug']}")).json()["event"]["rescheduled"] is None
+
+
+async def test_confirmed_guests_are_mailed_once_per_move(client, session, make_club, make_user, make_registration, mint_token):
+    """Batch 6, A2: a move enqueues one job per new date; the job sends through
+    the event's mail queue to the confirmed guests, once (client_ref); a job
+    overtaken by a later move sends nothing."""
+    from sqlalchemy import func, select
+
+    from app.api.emails.models import MessageDeliveries, Messages
+    from app.api.events import reschedule_mail
+    from app.api.events.models import EventCategories, Events
+    from app.core import jobs
+
+    owner, club = await make_club(name="B6 Move Club", email="b6-move@example.com")
+    cat = EventCategories(name="B6 Move")
+    session.add(cat)
+    await session.commit()
+    h = auth_header(await mint_token(owner))
+    first = (datetime.now(timezone.utc) + timedelta(days=9)).replace(microsecond=0)
+    form = {"name": "B6 Move Night", "event_datetime": first.isoformat(), "duration": "2", "has_fee": "false",
+            "status": "published", "category_id": str(cat.id)}
+    made = (await client.post("/api/v1/events/create", data=form, headers=h)).json()
+    event = await session.get(Events, made["id"])
+    for n in range(2):
+        await make_registration(event=event, user=await make_user(email=f"b6-move-{n}@example.com", username=f"b6move{n}"))
+    await session.commit()
+
+    def queued():
+        return session.scalars(select(jobs.Jobs).where(jobs.Jobs.name == reschedule_mail.JOB).order_by(jobs.Jobs.id))
+
+    # A small correction: no mail.
+    await client.put(f"/api/v1/events/update/{made['id']}", data={**form, "event_datetime": (first + timedelta(minutes=2)).isoformat()}, headers=h)
+    assert (await queued()).all() == []
+    moves = [first + timedelta(days=3), first + timedelta(days=5)]
+    for at in moves:
+        r = await client.put(f"/api/v1/events/update/{made['id']}", data={**form, "event_datetime": at.isoformat()}, headers=h)
+        assert r.status_code == 200, r.text
+    # The same date sent again is no new job (deduped).
+    await client.put(f"/api/v1/events/update/{made['id']}", data={**form, "event_datetime": moves[1].isoformat()}, headers=h)
+    rows = (await queued()).all()
+    assert len(rows) == 2
+    older, newer = (datetime.fromisoformat(r.payload["start"]) for r in rows)
+    # A job run late, after a later move, sends nothing for its date.
+    assert (await reschedule_mail.send(session, made["id"], older))["why"] == "moved_again"
+    # The suite runs jobs inline after each commit: each move was mailed when it
+    # happened, once (sending the newer again finds that message).
+    again = await reschedule_mail.send(session, made["id"], newer)
+    assert again["sent"] is True
+    msgs = (await session.scalars(select(Messages).where(Messages.event_id == made["id"], Messages.subject.like("New date:%"))
+                                  .order_by(Messages.created_at))).all()
+    assert len(msgs) == 2 and str(msgs[-1].id) == again["message_id"]
+    for m in msgs:
+        n = await session.scalar(select(func.count()).select_from(MessageDeliveries).where(MessageDeliveries.message_id == m.id))
+        assert n == 2

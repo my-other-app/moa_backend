@@ -360,6 +360,8 @@ def test_the_platforms_jobs_have_the_priorities_and_limits_chosen(monkeypatch):
         "admin.owner_mail": (H, 4), "support.ask_owner_mail": (N, 4),
         # Download my data (batch 4, app/api/data_exports): built and expired in the background.
         "user.data_export.build": (L, 4), "user.data_export.expire": (L, 4),
+        # A moved event's guests (batch 6, A2): one big send at a time, like the cancel follow-up.
+        "events.reschedule_mail": (N, 1),
     }
     monkeypatch.setattr(settings, "JOBS_LIMITS", "")
     found = {n: (h.priority, jobs.limit_for(h, 4)) for n, h in jobs.handlers().items() if not n.startswith("test.")}
