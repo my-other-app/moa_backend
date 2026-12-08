@@ -109,6 +109,8 @@ class UserDetailResponse(CustomBaseModel):
     # event see this person in its networking list. On unless turned off
     # (PATCH /user/preferences).
     networking_visible: bool = Field(True)
+    # "Hide me on leaderboards" (PATCH /user/preferences): boards show "A guest".
+    leaderboard_hidden: bool = Field(False)
     created_at: datetime = Field(...)
     updated_at: datetime = Field(...)
     profile: UserProfileDetailResponse | None = Field(None)
@@ -255,10 +257,12 @@ class FCMTokenDelete(CustomBaseModel):
 class UserPreferencesPatch(CustomBaseModel):
     """The person's own switches the server keeps. Only those sent change."""
     networking_visible: bool | None = Field(None, description="Show me in People Like You")
+    leaderboard_hidden: bool | None = Field(None, description="Hide me on leaderboards (they show first name + initial)")
 
 
 class UserPreferences(CustomBaseModel):
     networking_visible: bool = Field(...)
+    leaderboard_hidden: bool = Field(False)
 
 
 class FCMTokenResponse(CustomBaseModel):

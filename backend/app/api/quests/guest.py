@@ -38,12 +38,9 @@ def _now() -> datetime:
 
 def short_name(full: Optional[str]) -> str:
     """ "Asha Kumar" → "Asha K."."""
-    parts = (full or "").split()
-    if not parts:
-        return "A guest"
-    if len(parts) == 1:
-        return parts[0]
-    return f"{parts[0]} {parts[-1][0].upper()}."
+    from app.core.public_names import first_and_initial
+
+    return first_and_initial(full)
 
 
 async def registration_for(session, event_id: int, user) -> Optional[object]:
@@ -468,11 +465,14 @@ async def choose_size(session, event, user, claim_id, label: str) -> dict:
 async def leaderboard(session, quest, *, limit: int = 20, full_names: Optional[bool] = None, reg=None) -> dict:
     from app.api.events.models import EventRegistrationsLink as R
 
+    from app.api.users.models import Users
+
     full = quest.leaderboard_names == "full" if full_names is None else full_names
     rows = (
         await session.execute(
-            select(QuestEntries.registration_id, QuestEntries.score, R.full_name)
+            select(QuestEntries.registration_id, QuestEntries.score, R.full_name, Users.leaderboard_hidden)
             .join(R, R.id == QuestEntries.registration_id)
+            .outerjoin(Users, Users.id == R.user_id)
             .where(QuestEntries.quest_id == quest.id, QuestEntries.score > 0, R.is_deleted == False)  # noqa: E712
             .order_by(QuestEntries.score.desc(), QuestEntries.score_at.asc().nulls_last(), QuestEntries.registration_id)
             .limit(max(1, min(limit, 100)))
@@ -480,8 +480,9 @@ async def leaderboard(session, quest, *, limit: int = 20, full_names: Optional[b
     ).all()
     # Ties go by who reached the score first (score_at, then the registration): every row its own place, 1, 2, 3...
     out = [
-        {"rank": i, "name": (name or "A guest") if full else short_name(name), "score": int(score), "me": reg is not None and reg_id == reg.id}
-        for i, (reg_id, score, name) in enumerate(rows, start=1)
+        {"rank": i, "name": "A guest" if hidden else (name or "A guest") if full else short_name(name), "score": int(score),
+         "me": reg is not None and reg_id == reg.id}
+        for i, (reg_id, score, name, hidden) in enumerate(rows, start=1)
     ]
     me = None
     if reg is not None:

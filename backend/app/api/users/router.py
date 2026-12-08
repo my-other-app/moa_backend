@@ -586,15 +586,19 @@ async def get_profile(session: SessionDep, user: UserAuth) -> UserDetailResponse
     return profile
 
 
-@router.patch("/preferences", summary="The person's own switches: People Like You")
+@router.patch("/preferences", summary="The person's own switches: People Like You, leaderboards")
 async def update_preferences(session: SessionDep, user: DependsAuth, body: UserPreferencesPatch) -> UserPreferences:
     """`networking_visible` off: nobody sees them in an event's People Like
     You. They can still look themselves (events.networking.HIDDEN_CAN_BROWSE).
     The profile (GET /user/profile/me) reads the same switch back."""
     if body.networking_visible is not None:
         user.networking_visible = body.networking_visible
+    if body.leaderboard_hidden is not None:
+        # Boards show "Asha K."; hidden, "A guest" (or the game's player number).
+        user.leaderboard_hidden = body.leaderboard_hidden
+    if body.networking_visible is not None or body.leaderboard_hidden is not None:
         await session.commit()
-    return UserPreferences(networking_visible=user.networking_visible)
+    return UserPreferences(networking_visible=user.networking_visible, leaderboard_hidden=bool(user.leaderboard_hidden))
 
 
 @router.post("/interests/select", summary="select interests")
@@ -993,3 +997,4 @@ async def set_admin_role_endpoint(
         suspended_reason=db_user.suspended_reason,
         admin_role=getattr(db_user.admin_role, "value", db_user.admin_role),
     )
+

@@ -863,7 +863,12 @@ async def join_quiz(session, code: str, name: str, registration_id=None, person:
     if rules["names"] == "registered":
         if reg is None:
             raise CustomHTTPException(403, message="This quiz is for registered guests: sign in with the account you registered with.", error_code="QUIZ_REGISTERED_ONLY")
-        name = reg.full_name or name
+        # On the room's board: first name and initial, or "A guest" for someone hidden in their profile.
+        from app.api.users.models import Users
+        from app.core.public_names import board_name
+
+        hidden = bool(reg.user_id and await session.scalar(select(Users.leaderboard_hidden).where(Users.id == reg.user_id)))
+        name = board_name(reg.full_name or name, hidden)
     name = " ".join(name.split())[:60]
     if not name:
         raise CustomHTTPException(422, message="Tell the room your name.")

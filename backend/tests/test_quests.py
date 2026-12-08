@@ -1089,3 +1089,19 @@ async def test_leaderboard_ties_go_by_who_got_there_first(client, session, world
     order = sorted(("a", "b", "c"), key=lambda k: w["g"][k][1].id)
     assert [r["name"] for r in board["rows"]] == [{"a": "Asha K.", "b": "Ben T.", "c": "Chen L."}[k] for k in order]
     assert [(await card(client, w, k))["me"]["rank"] for k in order] == [1, 2, 3]
+
+
+async def test_a_guest_hidden_in_their_profile_is_a_guest_on_the_board(client, session, world):
+    """Batch 4: leaderboards show first name + initial; PATCH /user/preferences
+    {leaderboard_hidden: true} shows "A guest" instead, even where the club
+    asked for full names."""
+    w = world
+    (t,) = await setup(client, w, mode="points", leaderboard=True, milestones=(), tasks=[{"kind": "manual", "points": 10}])
+    for key in ("a", "b"):
+        await ok(await client.post(url(w, f"/quests/guests/{w['g'][key][1].id}/tasks/{t['id']}/grant"), json={}, headers=w["club"]))
+    prefs = await client.patch("/api/v1/user/preferences", json={"leaderboard_hidden": True}, headers=w["g"]["a"][2])
+    assert prefs.status_code == 200 and prefs.json()["leaderboard_hidden"] is True
+    board = await ok(await client.get(url(w, "/quest/leaderboard"), headers=w["g"]["b"][2]))
+    assert sorted(r["name"] for r in board["rows"]) == ["A guest", "Ben T."]
+    back = await client.patch("/api/v1/user/preferences", json={"leaderboard_hidden": False}, headers=w["g"]["a"][2])
+    assert back.json()["leaderboard_hidden"] is False

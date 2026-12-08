@@ -21,6 +21,7 @@ from sqlalchemy import and_, func, or_, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.events.models import EventRegistrationsLink
+from app.api.users.models import Users
 from app.api.games import common
 from app.api.games.models import CARDS, HUNT, GameCardScores, GameFeed, GameHuntScores, GamePlayers, GameSnapshots
 from app.response import CustomHTTPException
@@ -48,9 +49,14 @@ async def _top(session, event_id: int, game: str, limit: int) -> list[tuple]:
     table, score = _tables(game)
     return (
         await session.execute(
-            select(table.registration_id, score, table.reached_at, EventRegistrationsLink.full_name, GamePlayers.public, GamePlayers.player_no)
+            select(
+                table.registration_id, score, table.reached_at, EventRegistrationsLink.full_name,
+                # Public on this game's board, and not hidden from every board in their profile.
+                GamePlayers.public & func.not_(func.coalesce(Users.leaderboard_hidden, False)), GamePlayers.player_no,
+            )
             .join(GamePlayers, GamePlayers.registration_id == table.registration_id)
             .join(EventRegistrationsLink, EventRegistrationsLink.id == table.registration_id)
+            .outerjoin(Users, Users.id == EventRegistrationsLink.user_id)
             .where(table.event_id == event_id, *( [score > 0] if game == HUNT else [] ))
             .order_by(*_order(table, score))
             .limit(limit)

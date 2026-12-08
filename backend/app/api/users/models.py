@@ -110,6 +110,9 @@ class Users(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # address is only typed at sign-up, so until this is set nothing that
     # belongs to the address -- guests' tickets above all -- is given to it.
     email_verified_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: "Hide me on leaderboards" (profile, batch 4): public boards show
+    #: "A guest" / "Player #n" instead of their first name and initial.
+    leaderboard_hidden = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     user_type = Column(Enum(UserTypes), nullable=False, default=UserTypes.app_user)
     token_version = Column(Integer, nullable=False, default=0)
     # Suspension, as distinct from deletion. The only lever an admin had was

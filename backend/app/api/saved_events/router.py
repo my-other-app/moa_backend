@@ -23,7 +23,7 @@ async def unsave_event(request: Request, session: SessionDep, user: DependsAuth,
     return await service.unsave(session, user.id, event_id)
 
 
-@router.get("/users/me/saved-events", summary="My saved events, newest saved first")
+@router.get("/user/saved-events", summary="My saved events, newest saved first")
 async def my_saved_events(
     session: SessionDep, user: DependsAuth,
     after: str | None = Query(None, max_length=80, description="The `next` of the page before"),
@@ -33,7 +33,7 @@ async def my_saved_events(
     return await service.mine(session, user.id, after=after, limit=limit)
 
 
-@router.get("/users/me/saved-events/ids", summary="Which of these events I saved")
+@router.get("/user/saved-events/ids", summary="Which of these events I saved")
 async def my_saved_ids(
     session: SessionDep, user: DependsAuth, event_ids: list[int] = Query(..., max_length=100),
 ) -> dict:

@@ -454,7 +454,7 @@ async def test_player_rules(client, session, world):
     anon = await client.post("/api/v1/live/quiz/join", json={"code": code, "name": "Ghost", "player_key": "browser-00000009"})
     assert anon.status_code == 403 and anon.json()["error_code"] == "QUIZ_REGISTERED_ONLY"
     signed = await _join(client, code, 1, token=world["tokens"][0])
-    assert signed["name"] == "Registered 0"  # the registration's name, not the one typed
+    assert signed["name"] == "Registered 0."  # the registration's name (first + initial, batch 4), not the one typed
     await _settings(client, world, {"players": {"names": "nickname"}})
     rude = await client.post("/api/v1/live/quiz/join", json={"code": code, "name": "sh1t head", "player_key": "browser-00000008"})
     assert rude.status_code == 422 and rude.json()["error_code"] == "QUIZ_NAME_REFUSED"
