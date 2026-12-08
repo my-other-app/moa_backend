@@ -103,3 +103,23 @@ async def test_collected_today_is_split_into_tickets_store_plans_and_packs(clien
     split = {k: float(v) for k, v in today["collected_split"].items()}
     assert float(today["collected"]) == 700
     assert split == {"tickets": 500.0, "store": 200.0, "plans": 999.0, "credit_packs": 250.0}
+
+
+async def test_each_admin_shows_when_last_active_and_their_two_factor_due_date(client, session, make_admin, mint_token):
+    """D21: S1's 'last active' and two-factor 'Due by'."""
+    from app.api.auth.sessions import UserSessions
+
+    owner = await make_admin(email="b6-s1-owner@example.com", role=AdminRoles.owner)
+    other = await make_admin(email="b6-s1-other@example.com", role=AdminRoles.viewer)
+    quiet = await make_admin(email="b6-s1-quiet@example.com", role=AdminRoles.viewer)
+    from datetime import datetime, timedelta, timezone
+
+    at = datetime(2026, 12, 1, 10, 0, tzinfo=timezone.utc)
+    session.add_all([UserSessions(user_id=other.id, last_seen_at=at - timedelta(days=3)), UserSessions(user_id=other.id, last_seen_at=at)])
+    await session.commit()
+    h = auth_header(await mint_token(owner))
+    body = (await client.get("/api/v1/admin/admins", headers=h)).json()
+    rows = {i["id"]: i for i in body["items"]}
+    assert {"last_active_at", "two_factor_due_by", "two_factor_blocked"} <= set(rows[other.id])
+    assert datetime.fromisoformat(rows[other.id]["last_active_at"]) == at
+    assert rows[quiet.id]["last_active_at"] is None

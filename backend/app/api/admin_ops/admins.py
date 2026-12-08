@@ -128,12 +128,25 @@ async def list_admins(session: SessionDep, user: AdminAuth) -> dict:
             select(AdminInvites).where(AdminInvites.user_id.in_(ids)).order_by(AdminInvites.created_at)
         )).all():
             invites[inv.user_id] = inv  # the newest wins
+    # D21 (batch 6): last active = the newest last_seen_at of their sign-ins
+    # (one grouped read on ix_user_sessions_user_id; admins are a handful),
+    # and each one's two-factor standing ("Due by <date>").
+    from app.api.admin_ops import two_factor
+    from app.api.auth.sessions import UserSessions
+
+    seen = dict((await session.execute(
+        select(UserSessions.user_id, func.max(UserSessions.last_seen_at)).where(UserSessions.user_id.in_(ids)).group_by(UserSessions.user_id)
+    )).all()) if ids else {}
+    standing = {a.id: await two_factor.standing(session, a, now=now) for a in admins}
     items = [{
         "id": a.id,
         "full_name": a.full_name,
         "email": a.email,
         "role": _role_value(a),
         "two_factor": bool(a.totp_enabled),
+        "two_factor_due_by": _iso(standing[a.id].grace_ends_at),
+        "two_factor_blocked": bool(standing[a.id].blocked),
+        "last_active_at": _iso(seen.get(a.id)),
         "is_active": bool(a.is_active),
         "is_you": a.id == user.id,
         "created_at": _iso(a.created_at),
