@@ -435,6 +435,9 @@ ROUTES = {
     "GET /api/v1/events/registration/{event_id}/cancellations": ALLOW,
     "PUT /api/v1/events/registration/{event_id}/cancellations/settings": HOST_ONLY,
     "GET /api/v1/events/registration/{event_id}/guideline-agreements": ALLOW,
+    # Batch 4 (6): a signed-in person saving an event for later -- theirs, not a club's.
+    "PUT /api/v1/events/{event_id}/save": PUBLIC,
+    "DELETE /api/v1/events/{event_id}/save": PUBLIC,
     "POST /api/v1/events/registration/{event_id}/attendance/{registration_id}": ALLOW,
     "GET /api/v1/events/registration/{event_id}/winners": ALLOW,
     "PUT /api/v1/events/registration/{event_id}/winners/{registration_id}": ALLOW,
