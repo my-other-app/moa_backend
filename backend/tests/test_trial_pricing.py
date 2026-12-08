@@ -553,3 +553,22 @@ async def test_trials_ending_lists_them_and_extend_trial_moves_the_end(client, s
     await _set(session, far, trial_ends_at=_now() - DAY)
     none = await client.post(f"{API}/admin/subscriptions/club/{far}/extend-trial", json={"days": 3}, headers=header)
     assert none.status_code == 409 and none.json()["error_code"] == "NO_TRIAL"
+
+
+async def test_the_admin_club_list_shows_each_clubs_plan_and_filters_paying(client, session, tiers, make_club, make_admin, mint_token):
+    """Batch 3: paying clubs and the plan each club is on now."""
+    header = await _admin_header(make_admin, mint_token)
+    trial = await _apply_and_approve(client, header, email="plan-trial@example.com", name="Plan Trial")
+    _, payer = await make_club(name="Plan Payer", email="plan-payer@example.com")
+    _, free = await make_club(name="Plan Free", email="plan-free@example.com")
+    await _paying(session, payer.id, tiers.pro.id)
+
+    rows = {r["name"]: r for r in (await client.get(f"{API}/clubs/admin/list?limit=50", headers=header)).json()["items"]}
+    assert rows["Plan Trial"]["plan"]["source"] == "free_trial" and rows["Plan Trial"]["plan"]["trial_ends_at"]
+    assert rows["Plan Payer"]["plan"]["source"] == "paid" and rows["Plan Payer"]["plan"]["paying"] is True
+    assert rows["Plan Payer"]["plan"]["key"] == "pro" and rows["Plan Payer"]["plan"]["mrr_paise"] == 69900
+    assert rows["Plan Free"]["plan"]["source"] == "free" and rows["Plan Free"]["plan"]["paying"] is False
+    paying = [r["name"] for r in (await client.get(f"{API}/clubs/admin/list?paying=true&limit=50", headers=header)).json()["items"]]
+    assert paying == ["Plan Payer"]
+    others = {r["name"] for r in (await client.get(f"{API}/clubs/admin/list?paying=false&limit=50", headers=header)).json()["items"]}
+    assert {"Plan Trial", "Plan Free"} <= others and "Plan Payer" not in others

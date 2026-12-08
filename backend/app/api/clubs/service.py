@@ -600,6 +600,7 @@ async def get_all_clubs(
     sort: str | None = None,
     order: str | None = None,
     with_admin_fields: bool = False,
+    paying: bool | None = None,
 ):
     """Clubs with optional filters and search, each with its followers and
     whether this person follows it.
@@ -640,6 +641,14 @@ async def get_all_clubs(
         query = query.where(Clubs.is_verified == is_verified)
     if not include_unverified:
         query = query.where(Clubs.listed == True)  # noqa: E712
+    if paying is not None:
+        # Batch 3: clubs paying now (subscriptions.service.paying, in SQL:
+        # not complimentary, worth something, active or past due).
+        from app.api.subscriptions.models import ClubSubscriptions as S, SubscriptionStatus
+
+        pays = select(S.club_id).where(S.is_deleted == False, S.complimentary == False, S.mrr_paise > 0,  # noqa: E712
+                                       S.status.in_([SubscriptionStatus.active, SubscriptionStatus.past_due]))
+        query = query.where(Clubs.id.in_(pays) if paying else Clubs.id.notin_(pays))
 
     # The public list's words with nothing of the person's own to filter by:
     # Meilisearch when it is on and well (app.api.search.engine), which hands

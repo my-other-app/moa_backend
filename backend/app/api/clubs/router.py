@@ -196,6 +196,7 @@ async def list_all_clubs_admin(
     is_verified: Optional[bool] = Query(None, description="Approved clubs only"),
     sort: Optional[str] = Query(None, description="created, name or followers"),
     order: Optional[str] = Query(None, description="asc or desc"),
+    paying: Optional[bool] = Query(None, description="Clubs paying for a plan now (true) or not (false)"),
 ) -> PaginatedResponse[ClubAdminDetailResponse]:
     """
     List all clubs for an admin.
@@ -215,11 +216,18 @@ async def list_all_clubs_admin(
         sort=sort,
         order=order,
         with_admin_fields=True,
+        paying=paying,
     )
     clubs, total = clubs
-    return paginated_response(
+    page = paginated_response(
         clubs, request, schema=ClubAdminDetailResponse, total=total
     )
+    from app.api.admin_console import club_plans
+
+    plans = await club_plans.current_plans(session, [c.id for c in page.items])
+    for item in page.items:
+        item.plan = plans.get(item.id)
+    return page
 
 
 @router.post("/{club_id}/approve", summary="Approve a pending club (admin)")
