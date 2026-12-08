@@ -87,6 +87,11 @@ class Plans(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     price_monthly_paise = Column(Integer, nullable=False, default=0)
     price_yearly_paise = Column(Integer, nullable=False, default=0)
     trial_days = Column(Integer, nullable=False, default=0)
+    #: MyOtherApp's commission on each ticket sold through the platform's
+    #: Razorpay by a club on this plan, in basis points (100 = 1%), taken
+    #: after Razorpay's fee (batch 8). Set by an admin, audited, default 0.
+    #: Stamped on each order when it is made, so a change reaches new sales only.
+    commission_bps = Column(Integer, nullable=False, default=0, server_default="0")
 
     visibility = Column(
         Enum(PlanVisibility),
@@ -130,6 +135,7 @@ class Plans(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         CheckConstraint("price_monthly_paise >= 0", name="ck_plans_monthly_non_negative"),
         CheckConstraint("price_yearly_paise >= 0", name="ck_plans_yearly_non_negative"),
         CheckConstraint("trial_days >= 0", name="ck_plans_trial_non_negative"),
+        CheckConstraint("commission_bps >= 0 AND commission_bps <= 5000", name="ck_plans_commission_range"),
         CheckConstraint("email_overage_paise >= 0", name="ck_plans_email_overage_non_negative"),
         CheckConstraint("whatsapp_overage_paise >= 0", name="ck_plans_whatsapp_overage_non_negative"),
     )

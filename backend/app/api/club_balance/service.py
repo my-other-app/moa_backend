@@ -20,8 +20,13 @@ What moves a club's balance (models.KINDS), in integer paise:
     payout       - a payout: made by the run (taken at once) or recorded by hand
     payout_back  + a payout that failed, came back or was voided
 
-There is no platform commission: none exists anywhere in the code (batch 7
-looked), so the platform keeps nothing but Razorpay's own fee.
+    commission   - MyOtherApp's commission (batch 8): the rate stamped on the
+                   order (`payment_orders.commission_bps`, the club's plan's
+                   rate when the order was made; null = none) on the sale less
+                   Razorpay's fee as posted with it. Not given back on a refund,
+                   and not recomputed when a read fee replaces an estimate.
+
+Razorpay's fee comes off the club's payout (owner, 8 Dec): the `fee` line.
 
 How entries get here: `sync` walks each source table from a watermark (kept
 in scheduled_runs `club_balance.sync`, re-reading LOOKBACK behind it so a
@@ -53,6 +58,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from app.api.admin_ops.models import ClubPayouts, PaymentDisputes, PaymentFees, PaymentRefunds
 from app.api.club_balance.models import (
     CHARGEBACK,
+    COMMISSION,
     FEE,
     FEE_ADJUST,
     PAYOUT,
@@ -108,6 +114,23 @@ def estimated_fee(gross_paise: int) -> int:
     from app.api.admin_ops.payouts import ESTIMATED_FEE_RATE
 
     return int((Decimal(gross_paise) * ESTIMATED_FEE_RATE).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+def commission_of(gross_paise: int, fee_paise: int, bps: Optional[int]) -> int:
+    """The commission on a sale: `bps` of what is left after Razorpay's fee,
+    rounded half up to the paisa. Never below zero."""
+    if not bps:
+        return 0
+    base = max(int(gross_paise) - int(fee_paise), 0)
+    return int((Decimal(base) * Decimal(int(bps)) / Decimal(10000)).quantize(Decimal(1), rounding=ROUND_HALF_UP))
+
+
+async def commission_rate(session, club_id: int) -> int:
+    """The club's plan's commission now, in basis points (0 with no plan)."""
+    from app.api.subscriptions import service as subs
+
+    plan = (await subs.resolve_entitlements(session, club_id)).plan
+    return int(getattr(plan, "commission_bps", 0) or 0)
 
 
 def hold_days() -> int:
@@ -188,6 +211,7 @@ def _platform_payments():
             PaymentLogs.id.label("log_id"), PaymentLogs.razorpay_payment_id.label("pid"), PaymentLogs.status.label("status"),
             PaymentLogs.amount.label("amount"), PaymentLogs.created_at.label("paid_at"), PaymentLogs.updated_at.label("updated_at"),
             Events.id.label("event_id"), Events.club_id.label("club_id"),
+            PaymentOrders.commission_bps.label("commission_bps"),
         )
         .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
         .join(Events, Events.id == _event_of_order())
@@ -240,6 +264,10 @@ async def _post_payments(session, rows) -> int:
         if fee:
             out.append({**base, "entry_key": f"fee:{r.log_id}", "kind": FEE, "amount_paise": -fee, "occurred_at": paid_at,
                         "note": None if known is not None else "estimated"})
+        cut = commission_of(gross, fee, r.commission_bps)
+        if cut:
+            out.append({**base, "entry_key": f"commission:{r.log_id}", "kind": COMMISSION, "amount_paise": -cut,
+                        "occurred_at": paid_at, "note": f"{int(r.commission_bps)} bps"})
         if r.status == PaymentStatus.refunded:
             rest = gross - parts.get(r.log_id, 0)
             if rest > 0:
@@ -714,20 +742,24 @@ async def payout_lines(session, payout_id: int) -> dict:
         if event_id in earlier:
             carried["refunds_after_payout_paise"] += amount
         line = events.setdefault(event_id, {"event": {"id": event_id, "name": names.get(event_id)}, "paid_before": event_id in earlier,
-                                            "sales_paise": 0, "sales": 0, "fees_paise": 0, "refunds_paise": 0, "chargebacks_paise": 0})
+                                            "sales_paise": 0, "sales": 0, "fees_paise": 0, "commission_paise": 0, "refunds_paise": 0,
+                                            "chargebacks_paise": 0})
         if kind == SALE:
             line["sales_paise"] += amount
             line["sales"] += int(n)
         elif kind == FEE:
             line["fees_paise"] += amount
+        elif kind == COMMISSION:
+            line["commission_paise"] += amount
         elif kind == REFUND:
             line["refunds_paise"] += amount
         elif kind == CHARGEBACK:
             line["chargebacks_paise"] += amount
     out_events = []
     for line in events.values():
-        line["net_paise"] = line["sales_paise"] + line["fees_paise"] + line["refunds_paise"] + line["chargebacks_paise"]
-        for k in ("sales", "fees", "refunds", "chargebacks", "net"):
+        line["net_paise"] = (line["sales_paise"] + line["fees_paise"] + line["commission_paise"] + line["refunds_paise"]
+                             + line["chargebacks_paise"])
+        for k in ("sales", "fees", "commission", "refunds", "chargebacks", "net"):
             line[f"{k}_amount"] = rupees(line[f"{k}_paise"])
         out_events.append(line)
     out_events.sort(key=lambda x: (x["paid_before"], -(x["net_paise"])))

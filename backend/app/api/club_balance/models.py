@@ -47,7 +47,10 @@ REFUND = "refund"
 CHARGEBACK = "chargeback"
 PAYOUT = "payout"
 PAYOUT_BACK = "payout_back"
-KINDS = (SALE, FEE, FEE_ADJUST, REFUND, CHARGEBACK, PAYOUT, PAYOUT_BACK)
+#: MyOtherApp's commission on a sale (batch 8): the order's rate on the sale
+#: less Razorpay's fee, taken when the sale is posted.
+COMMISSION = "commission"
+KINDS = (SALE, FEE, FEE_ADJUST, COMMISSION, REFUND, CHARGEBACK, PAYOUT, PAYOUT_BACK)
 
 
 class ClubBalanceEntries(AbstractSQLModel):

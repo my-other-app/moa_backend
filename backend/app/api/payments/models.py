@@ -52,6 +52,9 @@ class PaymentOrders(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     payment_gateway_id = Column(
         Integer, ForeignKey("club_payment_gateways.id"), nullable=True, index=True
     )
+    #: The commission rate (basis points) of the club's plan when the order
+    #: was made on the platform's account (batch 8); null: none. Never changed.
+    commission_bps = Column(Integer, nullable=True)
 
     payment_logs = relationship("PaymentLogs", back_populates="order")
     user = relationship("Users")

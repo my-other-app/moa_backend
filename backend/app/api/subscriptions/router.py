@@ -12,6 +12,7 @@ from datetime import datetime, timedelta, timezone
 from typing import Optional
 
 from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import func, select
 from sqlalchemy.orm import selectinload
 
@@ -292,6 +293,34 @@ async def update_plan(
     )
     await session.commit()
     return plan_to_dict(await service.get_plan(session, plan_id))
+
+
+class CommissionIn(BaseModel):
+    #: Basis points: 100 = 1%. At most 5000 (50%).
+    commission_bps: int = Field(..., ge=0, le=5000)
+    note: str | None = Field(None, max_length=300)
+
+
+@admin_router.put("/plans/{plan_id}/commission", summary="Set MyOtherApp's commission per ticket on a plan (money, audited)")
+async def set_plan_commission(plan_id: int, body: CommissionIn, session: SessionDep, user: MoneyAuth, request: Request) -> PlanOut:
+    """Batch 8 (owner, 8 Dec): a % per ticket sold through the platform's
+    Razorpay, taken after Razorpay's fee. Each order keeps the rate of the
+    club's plan when it was made, so a change reaches new sales only. The
+    same rate again changes nothing and writes no audit line."""
+    plan = await service.get_plan(session, plan_id)
+    before = int(plan.commission_bps or 0)
+    if before != body.commission_bps:
+        plan.commission_bps = body.commission_bps
+        await audit.record(
+            session, actor=user, action="plan.commission", entity_type="plan", entity_id=plan.id,
+            summary=f"Commission on “{plan.name}”: {before / 100:g}% → {body.commission_bps / 100:g}%"[:255],
+            details={"from_bps": before, "to_bps": body.commission_bps, "note": (body.note or "").strip() or None},
+            request=request,
+        )
+        await session.commit()
+    else:
+        await session.commit()
+    return plan_to_dict(await service.get_plan(session, plan_id), await service.subscriber_count(session, plan_id))
 
 
 @admin_router.post("/plans/{plan_id}/duplicate", summary="Duplicate a plan (admin)")

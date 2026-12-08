@@ -12,7 +12,8 @@ to the club. Per payment:
                  parts given back by an admin (`payment_refunds`) or by the
                  club itself (`club_refunds`)
     chargeback   a dispute the platform lost on it
-    net          gross - fee - refunded - chargeback
+    commission   MyOtherApp's commission (batch 8): the order's rate on gross - fee
+    net          gross - fee - commission - refunded - chargeback
 
 A club's balance is its payments' net less the payouts recorded
 (`club_payouts`), which may be partial. A payout is voided, never deleted.
@@ -147,6 +148,9 @@ def payments_query(club_id: Optional[int] = None, *, frm: Optional[date] = None,
         (fee_known, cast(PaymentFees.fee_paise, Numeric(14, 2)) / 100),
         else_=func.round(amount * literal(ESTIMATED_FEE_RATE, Numeric(6, 4)), 2),
     )
+    # MyOtherApp's commission (batch 8): the order's rate on what is left after the fee.
+    commission = func.round(
+        func.greatest(amount - fee, 0) * cast(func.coalesce(PaymentOrders.commission_bps, 0), Numeric(8, 2)) / 10000, 2)
     refunded = case((PaymentLogs.status == PaymentStatus.refunded, amount), else_=func.coalesce(partials.c.total, 0))
     chargeback = cast(func.coalesce(lost.c.paise, 0), Numeric(14, 2)) / 100
     q = (
@@ -159,6 +163,7 @@ def payments_query(club_id: Optional[int] = None, *, frm: Optional[date] = None,
             amount.label("gross"),
             fee.label("fee"),
             fee_known.label("fee_known"),
+            commission.label("commission"),
             refunded.label("refunded"),
             chargeback.label("chargeback"),
             Events.id.label("event_id"),
@@ -188,7 +193,7 @@ def payments_query(club_id: Optional[int] = None, *, frm: Optional[date] = None,
 
 
 def _blank() -> dict:
-    return {"gross": Decimal(0), "fees": Decimal(0), "refunds": Decimal(0), "chargebacks": Decimal(0), "net": Decimal(0),
+    return {"gross": Decimal(0), "fees": Decimal(0), "commission": Decimal(0), "refunds": Decimal(0), "chargebacks": Decimal(0), "net": Decimal(0),
             "payments": 0, "fees_estimated": 0, "paid_out": Decimal(0), "outstanding": Decimal(0), "payouts": 0,
             "last_payout_on": None}
 
@@ -205,16 +210,17 @@ async def club_totals(session, club_ids: Optional[list[int]] = None) -> dict[int
             func.count().filter(pp.c.fee_known.is_(False)),
             func.coalesce(func.sum(pp.c.refunded), 0),
             func.coalesce(func.sum(pp.c.chargeback), 0),
+            func.coalesce(func.sum(pp.c.commission), 0),
         )
         .group_by(pp.c.club_id)
     )
     if club_ids is not None:
         q = q.where(pp.c.club_id.in_(club_ids))
     out: dict[int, dict] = {}
-    for club_id, n, gross, fees, estimated, refunds, chargebacks in (await session.execute(q)).all():
+    for club_id, n, gross, fees, estimated, refunds, chargebacks, commission in (await session.execute(q)).all():
         row = out.setdefault(club_id, _blank())
         row.update(payments=int(n), gross=_q(gross), fees=_q(fees), fees_estimated=int(estimated or 0),
-                   refunds=_q(refunds), chargebacks=_q(chargebacks))
+                   refunds=_q(refunds), chargebacks=_q(chargebacks), commission=_q(commission))
     pq = (
         select(ClubPayouts.club_id, func.coalesce(func.sum(ClubPayouts.amount), 0), func.count(), func.max(ClubPayouts.paid_on))
         .where(ClubPayouts.voided_at.is_(None), ClubPayouts.status == "sent")
@@ -226,7 +232,7 @@ async def club_totals(session, club_ids: Optional[list[int]] = None) -> dict[int
         row = out.setdefault(club_id, _blank())
         row.update(paid_out=_q(paid), payouts=int(n), last_payout_on=last)
     for row in out.values():
-        row["net"] = _q(row["gross"] - row["fees"] - row["refunds"] - row["chargebacks"])
+        row["net"] = _q(row["gross"] - row["fees"] - row["commission"] - row["refunds"] - row["chargebacks"])
         row["outstanding"] = _q(row["net"] - row["paid_out"])
     return out
 
@@ -234,6 +240,7 @@ async def club_totals(session, club_ids: Optional[list[int]] = None) -> dict[int
 def _figures(row: dict) -> dict:
     return {
         "gross": _f(row["gross"]), "fees": _f(row["fees"]), "fees_estimated": row["fees_estimated"],
+        "commission": _f(row["commission"]),
         "refunds": _f(row["refunds"]), "chargebacks": _f(row["chargebacks"]), "net": _f(row["net"]),
         "paid_out": _f(row["paid_out"]), "outstanding": _f(row["outstanding"]), "payments": row["payments"],
         "payouts": row["payouts"], "last_payout_on": _iso(row["last_payout_on"]),
@@ -286,7 +293,7 @@ async def payouts_overview(
         rows.sort(key=lambda ct: (-ct[1]["outstanding"], ct[0].name.lower()))
     sums = _blank()
     for _, t in rows:
-        for k in ("gross", "fees", "refunds", "chargebacks", "net", "paid_out", "outstanding"):
+        for k in ("gross", "fees", "commission", "refunds", "chargebacks", "net", "paid_out", "outstanding"):
             sums[k] += t[k]
         sums["payments"] += t["payments"]
         sums["fees_estimated"] += t["fees_estimated"]
@@ -329,12 +336,13 @@ def _payout_out(p: ClubPayouts, names: dict[int, str]) -> dict:
 
 def _payment_out(r) -> dict:
     gross, fee, refunded, chargeback = _q(r.gross), _q(r.fee), _q(r.refunded), _q(r.chargeback)
+    commission = _q(r.commission)
     return {
         "payment_log_id": str(r.log_id), "razorpay_payment_id": r.razorpay_payment_id,
         "status": getattr(r.status, "value", r.status), "paid_at": _iso(r.paid_at),
         "event": {"id": r.event_id, "name": r.event_name},
         "gross": _f(gross), "fee": _f(fee), "fee_estimated": not r.fee_known, "refunded": _f(refunded),
-        "chargeback": _f(chargeback), "net": _f(gross - fee - refunded - chargeback),
+        "chargeback": _f(chargeback), "commission": _f(commission), "net": _f(gross - fee - commission - refunded - chargeback),
     }
 
 
@@ -418,6 +426,8 @@ async def club_statement_csv(
         ref = r.razorpay_payment_id
         lines.append((r.paid_at, "payment", r.event_name, ref, _q(r.gross), ""))
         lines.append((r.paid_at, "fee (estimated)" if not r.fee_known else "fee", r.event_name, ref, -_q(r.fee), ""))
+        if _q(r.commission):
+            lines.append((r.paid_at, "commission", r.event_name, ref, -_q(r.commission), ""))
         if _q(r.refunded):
             lines.append((r.updated_at or r.paid_at, "refund", r.event_name, ref, -_q(r.refunded), ""))
         if _q(r.chargeback):

@@ -85,8 +85,21 @@ async def payouts_summary(session: SessionDep, user: AdminAuth) -> dict:
         "next_payout_run_at": nxt.isoformat() if nxt else None,
         "runs_on": service.runs_on(),
         "hold_days": service.hold_days(),
-        "commission": None,
+        # Batch 8: the plans that carry a commission (null while none does).
+        "commission": await _commission_plans(session),
     }
+
+
+async def _commission_plans(session) -> Optional[dict]:
+    from app.api.subscriptions.models import Plans
+
+    rows = (await session.execute(
+        select(Plans.id, Plans.key, Plans.name, Plans.commission_bps).where(Plans.commission_bps > 0, Plans.is_deleted == False)  # noqa: E712
+        .order_by(Plans.sort_order, Plans.id)
+    )).all()
+    if not rows:
+        return None
+    return {"plans": [{"id": i, "key": k, "name": n, "commission_bps": int(b)} for i, k, n, b in rows]}
 
 
 # ─── Admin: the first run review (batch 8) ───────────────────────────────

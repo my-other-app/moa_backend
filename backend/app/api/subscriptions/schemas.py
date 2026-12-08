@@ -152,6 +152,8 @@ class PlanOut(CustomBaseModel):
     price_monthly_paise: int = 0
     price_yearly_paise: int = 0
     trial_days: int = 0
+    #: MyOtherApp's commission per ticket on the platform's Razorpay, basis points (batch 8).
+    commission_bps: int = 0
     visibility: str
     sort_order: int = 0
     featured: bool = False
@@ -787,6 +789,7 @@ def plan_to_dict(plan, subscriber_count: int = 0) -> dict:
         "price_monthly_paise": plan.price_monthly_paise,
         "price_yearly_paise": plan.price_yearly_paise,
         "trial_days": plan.trial_days,
+        "commission_bps": int(getattr(plan, "commission_bps", 0) or 0),
         "visibility": getattr(plan.visibility, "value", plan.visibility),
         "sort_order": plan.sort_order,
         "featured": bool(plan.featured),

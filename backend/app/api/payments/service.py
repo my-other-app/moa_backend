@@ -208,7 +208,14 @@ async def create_razorpay_order(
     if kept is not None:
         await session.commit()
         return kept
+    commission_bps = None
+    if gateway_id is None and club_id is not None:
+        # The plan's rate now, kept on the order: a later change is for new sales only.
+        from app.api.club_balance import service as balance
+
+        commission_bps = await balance.commission_rate(session, club_id)
     db_order = PaymentOrders(
+        commission_bps=commission_bps,
         receipt=db_receipt,
         razorpay_receipt=receipt,
         source=source,
