@@ -18,6 +18,8 @@ class StatusOption(BaseModel):
 
 class SettingsOut(BaseModel):
     status: str
+    # draft / published / live / ended / closed / archived / cancelled (batch 3)
+    stage: Optional[str] = None
     status_clock: bool
     retention_mode: str
     retention_hours: int

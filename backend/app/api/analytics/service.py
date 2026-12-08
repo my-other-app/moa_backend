@@ -19,6 +19,7 @@ from app.api.checkins import service as checkins
 from app.api.checkins.models import CheckIns, CheckInVia, Doors
 from app.api.checkins.service import WALKUP_DOMAIN
 from app.api.closeout.models import DOOR_OPEN_STATUSES, CloseoutReports, EventStatus, RetentionJobs, RetentionMode, RetentionState
+from app.api.closeout.service import stage as closeout_stage
 from app.api.deliveries.models import SHOWN, SHOWN_STATUSES, UNFINISHED, Deliveries, DeliveryChannel, DeliveryKind, DeliveryStatus
 from app.api.events.documents import EVENT_TIMEZONE, ROLE_LABELS
 from app.api.events.models import EventRegistrationsLink, Events
@@ -377,6 +378,7 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
     return {
         "event_id": event.id,
         "status": lifecycle(event).value,
+        "stage": closeout_stage(event, now),
         "status_clock": bool(event.status_clock),
         "door_open": checkins.door_open(event, now),
         "starts_at": _iso(event.event_datetime),

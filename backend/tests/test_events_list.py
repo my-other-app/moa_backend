@@ -175,3 +175,24 @@ def test_the_hint_order():
     assert row_hint(ready, 0, 0, 0, 0, now)["kind"] == "draft_ready"
     cancelled = Events(**{**base, "lifecycle": EventStatus.cancelled}, event_datetime=now + timedelta(days=9))
     assert row_hint(cancelled, 0, 0, 0, 0, now) is None
+
+
+async def test_an_event_past_its_end_but_not_closed_out_is_ended(client, session, world):
+    """Batch 3: `stage` adds "ended" (end passed, status still published or
+    live); `status` keeps its old values."""
+    from app.api.closeout.service import stage
+
+    rows = (await client.get("/api/v1/clubs/events/list?scope=all", headers=world["h"])).json()["items"]
+    by = {r["name"]: r for r in rows}
+    assert by["Hack Night 03"]["stage"] == "ended"
+    assert by["Hack Night 04"]["stage"] == "published" and by["Sketch"]["stage"] == "draft"
+    done = world["done"]
+    done.lifecycle = EventStatus.closed
+    await session.commit()
+    assert stage(done) == "closed"
+    done.lifecycle = EventStatus.live
+    assert stage(done, done.event_datetime) == "live"
+    summary = (await client.get(f"/api/v1/events/{world['soon'].id}/summary", headers=world["h"])).json()
+    assert summary["stage"] == "published"
+    settings = (await client.get(f"/api/v1/events/{world['soon'].id}/closeout/settings", headers=world["h"])).json()
+    assert settings["stage"] == "published"

@@ -16,6 +16,7 @@ from sqlalchemy.orm import joinedload
 from app.api.checkins.models import CheckIns
 from app.api.checkins.service import door_open, opens_before, shuts_after
 from app.api.closeout.models import EventStatus
+from app.api.closeout.service import stage as closeout_stage
 from app.api.events.models import EventRegistrationsLink, Events
 from app.api.finance.service import _per_event
 
@@ -189,6 +190,8 @@ async def list_events(session, club_id: int, *, scope: str = "all", sort: Option
                 "requests_total": asked.get(event.id, {}).get("total", 0),
                 "registration_count": regs, "attended_count": attended_n, "checked_in": checked_n,
                 "status": event.status, "max_participants": event.max_participants,
+                # draft / published / live / ended / closed / archived / cancelled (batch 3)
+                "stage": closeout_stage(event, at),
                 "collected": float(m["tickets"] + m["merch"]), "outstanding": float(m["outstanding"]),
                 "door_open": door_is_open(event, at), "registration_open": registration_open(event, regs, at),
                 "ends_at": ends_at(event),

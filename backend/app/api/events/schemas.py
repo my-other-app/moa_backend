@@ -686,6 +686,8 @@ class EventListResponseSelf(CustomBaseModel):
     attended_count: int = Field(0)
     #: Where the event is on its status clock: draft, published, live, closed, archived.
     status: str = Field("published")
+    #: The status plus "ended" (end passed, closeout not done): batch 3. Null from older code paths.
+    stage: Optional[str] = Field(None)
     #: What the organiser checks the row for.
     checked_in: int = Field(0)
     max_participants: Optional[int] = Field(None)

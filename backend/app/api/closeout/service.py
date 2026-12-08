@@ -64,6 +64,22 @@ def lifecycle(event: Events) -> EventStatus:
     return event.lifecycle or EventStatus.published
 
 
+#: Stages the club sees (batch 3): the stored status, plus "ended", derived.
+ENDED = "ended"
+STAGE_LABEL = {**{s.value: STATUS_LABEL[s] for s in EventStatus}, ENDED: "Ended"}
+
+
+def stage(event: Events, now: Optional[datetime] = None) -> str:
+    """The event's stage for the club: its status, except that one whose end
+    has passed and whose closeout is not done yet (still published or live)
+    is "ended". Derived, nothing stored: `status` keeps its old values for
+    old clients; `stage` is the new field beside it."""
+    s = lifecycle(event)
+    if s in (EventStatus.published, EventStatus.live) and ended(event, now):
+        return ENDED
+    return s.value
+
+
 def assert_writable(event: Events) -> None:
     """Closed and archived events are read-only, except for the status itself."""
     if lifecycle(event) is EventStatus.cancelled:
@@ -198,7 +214,7 @@ def retention_hours(event: Events) -> int:
 
 def settings_of(event: Events) -> dict:
     return {
-        "status": lifecycle(event).value, "status_clock": bool(event.status_clock), "retention_mode": (event.retention_mode or RetentionMode.keep).value,
+        "status": lifecycle(event).value, "stage": stage(event), "status_clock": bool(event.status_clock), "retention_mode": (event.retention_mode or RetentionMode.keep).value,
         "retention_hours": retention_hours(event), "report_recipients": list(event.report_recipients or []), "keep_contacts": bool(event.keep_contacts),
         "starts_at": event.event_datetime, "ends_at": ends_at(event),
         "statuses": [{"key": s.value, "label": STATUS_LABEL[s], "note": STATUS_NOTE[s]} for s in EventStatus],

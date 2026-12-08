@@ -129,6 +129,7 @@ class RetentionFigures(BaseModel):
 class EventSummary(BaseModel):
     event_id: int
     status: str
+    stage: Optional[str] = None  # adds "ended" (batch 3)
     status_clock: bool
     door_open: bool
     starts_at: str
