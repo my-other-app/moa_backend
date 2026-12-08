@@ -440,7 +440,34 @@ async def revenue(session, *, months: int = 12, now: datetime | None = None) -> 
         "series": await series(session, months, now),
         "upcoming_renewals": figures["upcoming_renewals"],
         "ticket_sales": await ticket_sales(session, now),
+        "credit_packs": await credit_packs(session, now),
     }
+
+
+async def credit_packs(session, now: datetime) -> dict:
+    """Message credit packs clubs bought on the platform's account (batch 4
+    G): kept money (paid less refunded) by when it was paid, IST months. One
+    statement on ix_message_credit_purchases_paid."""
+    from app.api.message_quota.models import MessageCreditPurchases as P, PurchaseStatus
+
+    year, month = _this_month(now)
+    this_start, next_start = month_bounds(year, month)
+    last_start = month_start(*_shift(year, month, -1))
+    year_start = month_start(year, 1)
+    kept = P.amount_paise - P.refunded_paise
+    at = P.paid_at
+    row = (await session.execute(
+        select(
+            func.coalesce(func.sum(kept).filter(at >= this_start, at < next_start), 0),
+            func.coalesce(func.sum(kept).filter(at >= last_start, at < this_start), 0),
+            func.coalesce(func.sum(kept).filter(at >= year_start, at < next_start), 0),
+            func.coalesce(func.sum(kept), 0),
+            func.coalesce(func.sum(P.refunded_paise), 0),
+            func.count().filter(at >= this_start, at < next_start),
+        ).where(P.status.in_(PurchaseStatus.PAID_ONES), P.paid_at.isnot(None))
+    )).one()
+    return {"this_month_paise": int(row[0]), "last_month_paise": int(row[1]), "year_to_date_paise": int(row[2]),
+            "all_time_paise": int(row[3]), "refunded_paise": int(row[4]), "packs_this_month": int(row[5])}
 
 
 # ─── The ledger, listed ──────────────────────────────────────────────────

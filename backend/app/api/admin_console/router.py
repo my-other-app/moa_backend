@@ -7,6 +7,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.admin_console import needs_you as needs_you_mod
+from app.api.admin_console import owner_mail  # noqa: F401 - registers its mail job at start
 from app.core.auth.dependencies import AdminAuth, ClubAuth
 from app.api.admin_console.push import PUSH_RATE
 from app.core.auth.permissions import BroadcastAuth, ContentAuth, DestroyAuth, ExportDataAuth, ModerateAuth
@@ -273,6 +274,19 @@ async def delivery_health_tell_club(endpoint_id: str, request: Request, session:
     from app.api.admin_console import delivery_health as dh
 
     out = await dh.tell_club(session, user, endpoint_id, request=request)
+    await session.commit()
+    return out
+
+
+class OwnerMailIn(BaseModel):
+    subject: str = Field(..., min_length=1, max_length=150)
+    message: str = Field(..., min_length=1, max_length=5000)
+
+
+@router.post("/clubs/{club_id}/email-owner", summary="Email a club's owner from the plans page (Support or Finance; logged)")
+@limiter.limit("20/hour", key_func=account_or_address)
+async def club_email_owner(request: Request, club_id: int, body: OwnerMailIn, session: SessionDep, user: AdminAuth) -> dict:
+    out = await owner_mail.email_owner(session, user, club_id, subject=body.subject, message=body.message, request=request)
     await session.commit()
     return out
 

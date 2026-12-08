@@ -419,6 +419,26 @@ async def test_ticket_money_is_shown_apart_and_only_what_was_kept(session, make_
     assert (await revenue.revenue(session, now=NOW))["collected"]["all_time_paise"] == 0
 
 
+async def test_credit_pack_money_is_what_was_kept_by_paid_month(session, make_club):
+    """Batch 4 G: credit packs on the money page, paid less refunded, by IST month."""
+    from app.api.message_quota.models import MessageCreditPurchases
+    from app.api.subscriptions import revenue
+
+    _, club = await make_club(name="Pack Club", email="pack-club@example.com")
+    for i, (status, amount, refunded, paid) in enumerate((
+        ("paid", 50000, 0, datetime(2026, 3, 2, tzinfo=timezone.utc)),
+        ("refunded", 30000, 10000, datetime(2026, 3, 5, tzinfo=timezone.utc)),
+        ("paid", 20000, 0, datetime(2026, 2, 10, tzinfo=timezone.utc)),
+        ("created", 99900, 0, None),
+    )):
+        session.add(MessageCreditPurchases(club_id=club.id, channel="email", quantity=1000, amount_paise=amount, status=status,
+                                           refunded_paise=refunded, razorpay_order_id=f"order_pack_{i}", paid_at=paid))
+    await session.commit()
+    packs = await revenue.credit_packs(session, NOW)
+    assert packs == {"this_month_paise": 70000, "last_month_paise": 20000, "year_to_date_paise": 90000,
+                     "all_time_paise": 90000, "refunded_paise": 10000, "packs_this_month": 2}
+
+
 async def test_the_revenue_page_over_http(client, session, shop, make_admin, mint_token):
     from app.api.users.models import AdminRoles
 
@@ -436,7 +456,7 @@ async def test_the_revenue_page_over_http(client, session, shop, make_admin, min
     assert body["mrr_paise"] == 69900 and body["counts"]["paying"] == 1
     assert body["collected"]["this_month_paise"] == 69900
     assert set(body) == {"mrr_paise", "arr_paise", "counts", "by_plan", "by_cycle", "collected", "series",
-                         "upcoming_renewals", "ticket_sales"}
+                         "upcoming_renewals", "ticket_sales", "credit_packs"}
     assert (await client.get(f"{API}/admin/revenue?months=0", headers=header)).status_code == 422
     assert (await client.get(f"{API}/admin/revenue", headers=shop["h"])).status_code in (401, 403)
 

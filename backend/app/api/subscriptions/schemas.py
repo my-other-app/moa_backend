@@ -364,6 +364,15 @@ class TicketSales(CustomBaseModel):
     note: str
 
 
+class CreditPackRevenue(CustomBaseModel):
+    this_month_paise: int = 0
+    last_month_paise: int = 0
+    year_to_date_paise: int = 0
+    all_time_paise: int = 0
+    refunded_paise: int = 0
+    packs_this_month: int = 0
+
+
 class RevenueOut(CustomBaseModel):
     #: Paying subscriptions only; a yearly price counts a twelfth a month.
     mrr_paise: int = 0
@@ -377,6 +386,8 @@ class RevenueOut(CustomBaseModel):
     upcoming_renewals: RevenueRenewals
     #: For context only: never part of the figures above.
     ticket_sales: TicketSales
+    #: Message credit packs bought (batch 4 G): kept money, paid less refunded.
+    credit_packs: CreditPackRevenue | None = None
 
 
 class ChargeClub(CustomBaseModel):

@@ -307,6 +307,9 @@ class MessageCreditPurchases(AbstractSQLModel, TimestampsMixin):
             name="ck_message_credit_purchases_amounts",
         ),
         Index("ix_message_credit_purchases_club", "club_id", "created_at"),
+        # Credit-pack revenue by when it was paid (batch 4 G).
+        Index("ix_message_credit_purchases_paid", "paid_at", postgresql_include=["amount_paise", "refunded_paise"],
+              postgresql_where=text("paid_at IS NOT NULL")),
         # The sweep's walk: checkouts a payment may still land on.
         Index(
             "ix_message_credit_purchases_open", "created_at",
