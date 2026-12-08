@@ -130,9 +130,9 @@ async def test_a_new_set_of_recovery_codes_replaces_the_old_one(client, session,
     first = await client.post("/api/v1/auth/2fa/recovery-codes", json={"code": pyotp.TOTP(secret).now()}, headers=h)
     assert first.status_code == 200, first.text
     old_codes = first.json()["recovery_codes"]
-    assert len(old_codes) == 8
+    assert len(old_codes) == 10
     status = (await client.get("/api/v1/auth/2fa", headers=h)).json()
-    assert status == {"enabled": True, "recovery_codes_remaining": 8}
+    assert status == {"enabled": True, "recovery_codes_remaining": 10}
 
     await session.refresh(world["owner"])
     world["owner"].totp_last_step = None  # the next code in the same 30 seconds

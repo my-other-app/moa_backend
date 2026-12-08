@@ -40,6 +40,10 @@ EXPORT_DATA = "export_data"
 # A push to every device on the platform. Owner-only: it reaches every person
 # who ever installed the app, at once.
 BROADCAST = "broadcast"
+# The admin portal's Sales and System groups (leads, team reports; admins,
+# activity log, jobs, developers, backups, settings). Every role but Viewer
+# (owner decision, 8 Dec): a viewer reads the platform, not its internals.
+SEE_INTERNAL = "see_internal"
 # Working Razorpay disputes (notes, evidence). Its own capability because it
 # is both money and day-to-day support work: Support kept it from MODERATE,
 # Finance needs it, and Content (which moderates) must not have it.
@@ -47,13 +51,13 @@ HANDLE_DISPUTES = "handle_disputes"
 
 ROLE_CAPABILITIES: dict[AdminRoles, set[str]] = {
     AdminRoles.viewer: {VIEW},
-    AdminRoles.support: {VIEW, MODERATE, HANDLE_DISPUTES},
+    AdminRoles.support: {VIEW, MODERATE, HANDLE_DISPUTES, SEE_INTERNAL},
     # Money pages: payments, payouts, refunds, subscriptions, revenue,
     # disputes. Reads everything (VIEW), changes only money.
-    AdminRoles.finance: {VIEW, MANAGE_MONEY, HANDLE_DISPUTES},
+    AdminRoles.finance: {VIEW, MANAGE_MONEY, HANDLE_DISPUTES, SEE_INTERNAL},
     # Catalogue and moderation: topics, badges, speakers, avatars,
     # announcements, flagged content.
-    AdminRoles.content: {VIEW, MODERATE, MANAGE_CONTENT},
+    AdminRoles.content: {VIEW, MODERATE, MANAGE_CONTENT, SEE_INTERNAL},
     AdminRoles.owner: {
         VIEW,
         MODERATE,
@@ -66,8 +70,46 @@ ROLE_CAPABILITIES: dict[AdminRoles, set[str]] = {
         EXPORT_DATA,
         BROADCAST,
         HANDLE_DISPUTES,
+        SEE_INTERNAL,
     },
 }
+
+# The API paths behind the portal's Sales and System groups. Checked for every
+# admin request (app.core.auth.dependencies.check_user_type), so a route added
+# under one of these prefixes is covered without touching it.
+# Follow-ups are not here: the support desk's cases use them too.
+SALES_PREFIXES = ("/api/v1/admin/leads",)
+# Team reports cover both desks: a viewer in either team keeps them.
+TEAM_REPORT_PREFIXES = ("/api/v1/admin/teamwork/reports",)
+SYSTEM_PREFIXES = (
+    "/api/v1/admin/admins", "/api/v1/admin/audit-log", "/api/v1/admin/jobs", "/api/v1/admin/integrations",
+    "/api/v1/admin/backups", "/api/v1/admin/settings",
+)
+
+
+def _under(path: str, prefixes: tuple[str, ...]) -> bool:
+    return any(path == p or path.startswith(p + "/") for p in prefixes)
+
+
+async def ensure_section_access(session, request, user) -> None:
+    """403 INSUFFICIENT_ADMIN_ROLE when an admin without SEE_INTERNAL (a
+    Viewer) asks for a Sales or System path. A viewer an owner put in the
+    sales team keeps Leads, and one in any team keeps Team reports: the team
+    is the owner's explicit choice."""
+    if can(user, SEE_INTERNAL) or request is None:
+        return
+    path = request.url.path
+    refused = _under(path, SYSTEM_PREFIXES)
+    if not refused and _under(path, SALES_PREFIXES):
+        refused = not await in_team(session, user, "sales")
+    if not refused and _under(path, TEAM_REPORT_PREFIXES):
+        refused = not await teams_of(session, user)
+    if refused:
+        raise CustomHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            message="Your admin role cannot open Sales or System",
+            error_code="INSUFFICIENT_ADMIN_ROLE",
+        )
 
 
 def role_of(user) -> AdminRoles | None:

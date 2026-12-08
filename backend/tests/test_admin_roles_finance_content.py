@@ -56,8 +56,9 @@ async def test_each_role_reaches_only_its_routes(client, make_admin, mint_token,
 
 def test_capability_matrix():
     finance, content = ROLE_CAPABILITIES[R.finance], ROLE_CAPABILITIES[R.content]
-    assert finance == {"view", "manage_money", "handle_disputes"}
-    assert content == {"view", "moderate", "manage_content"}
+    assert finance == {"view", "manage_money", "handle_disputes", "see_internal"}
+    assert content == {"view", "moderate", "manage_content", "see_internal"}
+    assert ROLE_CAPABILITIES[R.viewer] == {"view"}
     # Owner holds every capability any role has.
     assert set().union(*ROLE_CAPABILITIES.values()) == ROLE_CAPABILITIES[R.owner]
 
@@ -115,3 +116,64 @@ async def test_the_admin_list_shows_a_role_less_admin(client, make_admin, mint_t
     assert response.status_code == 200, response.text
     roles = {a["email"]: a["role"] for a in response.json()["items"]}
     assert roles["waiting3@example.com"] is None
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", [
+    "/api/v1/admin/leads", "/api/v1/admin/teamwork/reports", "/api/v1/admin/admins",
+    "/api/v1/admin/audit-log", "/api/v1/admin/jobs", "/api/v1/admin/settings",
+])
+async def test_a_viewer_sees_no_sales_or_system(client, make_admin, mint_token, path):
+    viewer = await make_admin(email="viewer-ss@example.com", role=R.viewer)
+    support = await make_admin(email="support-ss@example.com", role=R.support)
+    refused = await client.get(path, headers=auth_header(await mint_token(viewer)))
+    assert refused.status_code == 403 and refused.json()["error_code"] == "INSUFFICIENT_ADMIN_ROLE", refused.text
+    allowed = await client.get(path, headers=auth_header(await mint_token(support)))
+    assert allowed.status_code != 403, allowed.text
+
+
+@pytest.mark.asyncio
+async def test_a_viewer_in_the_sales_team_keeps_leads(client, make_admin, mint_token, session):
+    from app.api.support.models import AdminTeamMembers, AdminTeams
+
+    viewer = await make_admin(email="viewer-sales@example.com", role=R.viewer)
+    if await session.get(AdminTeams, "sales") is None:
+        session.add(AdminTeams(key="sales", label="Sales"))
+        await session.flush()
+    session.add(AdminTeamMembers(user_id=viewer.id, team="sales"))
+    await session.flush()
+    token = await mint_token(viewer)
+    assert (await client.get("/api/v1/admin/leads", headers=auth_header(token))).status_code != 403
+    assert (await client.get("/api/v1/admin/settings", headers=auth_header(token))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_admin_passwords_need_12_characters(client, make_admin, make_user, mint_token, session):
+    from app.core.auth.authentication import get_password_hash
+
+    admin = await make_admin(email="pw12@example.com")
+    admin.password = get_password_hash("Old-password-1")
+    await session.flush()
+    token = await mint_token(admin)
+    short = await client.post("/api/v1/auth/change-password", headers=auth_header(token),
+                              json={"old_password": "Old-password-1", "new_password": "Elevenchars"})
+    assert short.status_code == 422 and short.json()["error_code"] == "WEAK_PASSWORD", short.text
+    ok = await client.post("/api/v1/auth/change-password", headers=auth_header(token),
+                           json={"old_password": "Old-password-1", "new_password": "Twelve-chars"})
+    assert ok.status_code == 200, ok.text
+    # An app account keeps its own rule.
+    user = await make_user(email="pw12-app@example.com", password="Old-password-1")
+    app_ok = await client.post("/api/v1/auth/change-password", headers=auth_header(await mint_token(user)),
+                               json={"old_password": "Old-password-1", "new_password": "sixchr"})
+    assert app_ok.status_code == 200, app_ok.text
+
+
+@pytest.mark.asyncio
+async def test_an_existing_short_admin_password_still_signs_in(client, make_admin, session):
+    from app.core.auth.authentication import get_password_hash
+
+    admin = await make_admin(email="pw-old@example.com")
+    admin.password = get_password_hash("Ten-chars1")
+    await session.commit()
+    response = await client.post("/api/v1/auth/token", data={"username": "pw-old@example.com", "password": "Ten-chars1"})
+    assert response.status_code == 200, response.text

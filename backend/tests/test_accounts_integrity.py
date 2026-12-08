@@ -521,7 +521,7 @@ async def test_recovery_codes_are_64_bit_digests_and_old_bcrypt_ones_still_work_
 
     admin, _secret, codes = await _enrolled_admin(client, session, make_admin, mint_token, "digests@example.com")
     stored = await session.scalar(select(Users.totp_recovery_codes).where(Users.id == admin.id).execution_options(populate_existing=True))
-    assert len(codes) == 8 and all(len(c.replace("-", "")) == 16 for c in codes)
+    assert len(codes) == 10 and all(len(c.replace("-", "")) == 16 for c in codes)
     assert all(h.startswith("hmac-sha256:") for h in stored)
     creds = {"username": "digests@example.com", "password": "Password123!"}
     assert (await client.post(f"{API}/auth/token", data={**creds, "totp_code": codes[0]})).status_code == 200

@@ -40,7 +40,7 @@ router = APIRouter(prefix="/admin/admins", tags=["admin-accounts"])
 public_router = APIRouter(prefix="/admin/invites", tags=["admin-accounts"])
 
 ADMIN_INVITE_DAYS = 7
-MIN_ADMIN_PASSWORD = 10
+from app.core.auth.password_policy import MIN_ADMIN_PASSWORD  # noqa: E402  (12, owner decision 8 Dec)
 
 
 def _now() -> datetime:

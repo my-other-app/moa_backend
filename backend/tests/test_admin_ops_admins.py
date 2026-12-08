@@ -76,7 +76,9 @@ async def test_only_an_owner_adds_or_removes_admins(client, make_admin, mint_tok
     for role in ("viewer", "support"):
         assert (await client.post(f"{API}/admin/admins/invite", json={"email": "x@example.com"}, headers=h[role])).status_code == 403
         assert (await client.delete(f"{API}/admin/admins/{target.id}", headers=h[role])).status_code == 403
-    listed = await client.get(f"{API}/admin/admins", headers=h["viewer"])
+    # Viewer sees no System pages (owner decision, 8 Dec); support reads the list.
+    assert (await client.get(f"{API}/admin/admins", headers=h["viewer"])).status_code == 403
+    listed = await client.get(f"{API}/admin/admins", headers=h["support"])
     assert listed.status_code == 200 and listed.json()["can_manage"] is False
     assert any(a["email"] == "target@example.com" for a in listed.json()["items"])
 

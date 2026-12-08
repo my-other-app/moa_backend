@@ -22,7 +22,7 @@ def _clean_runtime():
 async def test_every_admin_reads_the_settings_and_no_secret_value_leaves(client, make_admin, mint_token, monkeypatch):
     monkeypatch.setattr(settings, "RESEND_API_KEY", "re_supersecretvalue123")
     h = await role_headers(make_admin, mint_token)
-    r = await client.get(f"{API}/admin/settings", headers=h["viewer"])
+    r = await client.get(f"{API}/admin/settings", headers=h["support"])
     assert r.status_code == 200, r.text
     body = r.json()
     keys = {s["key"] for s in body["settings"]}

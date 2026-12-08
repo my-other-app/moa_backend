@@ -337,6 +337,9 @@ async def reset(session, *, email: str, code: str, new_password: str, totp_code:
 
     from app.core.auth.authentication import get_password_hash_async
 
+    from app.core.auth.password_policy import ensure_strong_enough
+
+    ensure_strong_enough(user, new_password)
     user.password = await get_password_hash_async(new_password)
     # Ends every access and refresh token issued before now, and every session.
     user.token_version = (user.token_version or 0) + 1

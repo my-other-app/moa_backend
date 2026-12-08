@@ -740,6 +740,9 @@ async def change_password(
 
     # Re-fetch user on the current active session to avoid detached instance issues
     db_user = (await session.execute(select(Users).where(Users.id == current_user.id))).scalar_one()
+    from app.core.auth.password_policy import ensure_strong_enough
+
+    ensure_strong_enough(db_user, body.new_password)
 
     # Hash and set new password, and bump token_version to invalidate any
     # access/refresh tokens issued before this change.
@@ -823,6 +826,9 @@ async def admin_reset_password(
 
     # Hash and set new password, and bump token_version to invalidate any
     # access/refresh tokens issued before this reset.
+    from app.core.auth.password_policy import ensure_strong_enough
+
+    ensure_strong_enough(user, payload.new_password)
     user.password = await get_password_hash_async(payload.new_password)
     user.token_version += 1
     from app.api.auth import trusted_devices as _trusted

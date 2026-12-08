@@ -31,17 +31,17 @@ async def queue(session):
 
 async def test_dead_failing_and_stuck_jobs_are_listed(client, make_admin, mint_token, queue):
     h = await role_headers(make_admin, mint_token)
-    dead = await client.get(f"{API}/admin/jobs/items", params={"state": "dead"}, headers=h["viewer"])
+    dead = await client.get(f"{API}/admin/jobs/items", params={"state": "dead"}, headers=h["support"])
     assert dead.status_code == 200, dead.text
     assert [j["id"] for j in dead.json()["items"]] == [queue["dead"].id]
     assert dead.json()["items"][0]["error"] == "SES said no" and dead.json()["items"][0]["attempts"] == 6
     assert dead.json()["counts"] == {"dead": 1, "failing": 1, "stuck": 2}
-    failing = (await client.get(f"{API}/admin/jobs/items", params={"state": "failing"}, headers=h["viewer"])).json()
+    failing = (await client.get(f"{API}/admin/jobs/items", params={"state": "failing"}, headers=h["support"])).json()
     assert [j["id"] for j in failing["items"]] == [queue["failing"].id]
-    stuck = (await client.get(f"{API}/admin/jobs/items", params={"state": "stuck"}, headers=h["viewer"])).json()
+    stuck = (await client.get(f"{API}/admin/jobs/items", params={"state": "stuck"}, headers=h["support"])).json()
     assert {j["id"] for j in stuck["items"]} == {queue["abandoned"].id, queue["waiting_long"].id}
     assert all(j["state"] == "stuck" for j in stuck["items"])
-    assert (await client.get(f"{API}/admin/jobs/items", params={"state": "bogus"}, headers=h["viewer"])).status_code == 422
+    assert (await client.get(f"{API}/admin/jobs/items", params={"state": "bogus"}, headers=h["support"])).status_code == 422
 
 
 async def test_cancel_settles_a_job_and_is_for_moderators(client, session, make_admin, mint_token, queue):
@@ -60,7 +60,7 @@ async def test_cancel_settles_a_job_and_is_for_moderators(client, session, make_
     assert again.status_code == 409
     audit = (await session.scalars(select(AdminAuditLogs).where(AdminAuditLogs.action == "job.cancel"))).all()
     assert len(audit) == 2
-    counts = (await client.get(f"{API}/admin/jobs/items", headers=h["viewer"])).json()["counts"]
+    counts = (await client.get(f"{API}/admin/jobs/items", headers=h["support"])).json()["counts"]
     assert counts["dead"] == 0
 
 

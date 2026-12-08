@@ -201,6 +201,10 @@ def check_user_type(required_roles: Union[str, List[str]], optional=False):
             from app.core.auth.permissions import ensure_has_role
 
             ensure_has_role(current_user)
+            # Viewer: no Sales or System (owner decision, 8 Dec).
+            from app.core.auth.permissions import ensure_section_access
+
+            await ensure_section_access(session, request, current_user)
 
         # A club's own routes (ClubAuth, VolunteerAuth) admit an admin too, and
         # behind them an admin may act on any club's records -- so the admin's

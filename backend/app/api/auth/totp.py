@@ -46,7 +46,8 @@ from app.core.keyring import Keyring
 logger = logging.getLogger(__name__)
 
 ISSUER = "MyOtherApp Admin"
-RECOVERY_CODE_COUNT = 8
+# 10 a set (owner decision, 8 Dec). Sets made before keep the 8 they have.
+RECOVERY_CODE_COUNT = 10
 STEP_SECONDS = 30
 
 #: A secret sealed with APP_TOTP_KEYS_SECRET starts with this, one sealed

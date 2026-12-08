@@ -77,10 +77,10 @@ async def test_enrolment_returns_recovery_codes_once(client, make_admin, mint_to
     )
 
     codes = enable.json()["recovery_codes"]
-    assert len(codes) == 8
+    assert len(codes) == 10
     # Only hashes are stored, so they are never returned again.
     status = await client.get("/api/v1/auth/2fa", headers=auth_header(token))
-    assert status.json()["recovery_codes_remaining"] == 8
+    assert status.json()["recovery_codes_remaining"] == 10
     assert "recovery_codes" not in status.json()
 
 
