@@ -418,3 +418,16 @@ async def test_the_auto_door_opens_at_the_events_own_time(client, session, world
     assert not service.door_open(event, start - timedelta(hours=25))
     assert (await client.patch(_url(world, "/gate-settings"), json={"open_before_minutes": -1}, headers=h)).status_code == 422
     assert (await client.patch(_url(world, "/gate-settings"), json={"open_before_minutes": 60 * 24 * 8}, headers=h)).status_code == 422
+
+
+async def test_the_auto_door_shuts_at_the_events_own_time(client, world):
+    """Batch 3: a new event's door shuts 30 minutes after the end; 0 = at the end."""
+    event, h = world["event"], world["club"]
+    got = await client.patch(_url(world, "/gate-settings"), json={"door_mode": "auto"}, headers=h)
+    assert got.json()["close_after_minutes"] == 30
+    end = event.event_datetime + timedelta(hours=event.duration)
+    assert service.door_open(event, end + timedelta(minutes=29))
+    assert not service.door_open(event, end + timedelta(minutes=31))
+    got = await client.patch(_url(world, "/gate-settings"), json={"close_after_minutes": 0}, headers=h)
+    assert got.json()["close_after_minutes"] == 0
+    assert not service.door_open(event, end + timedelta(minutes=1))

@@ -122,7 +122,7 @@ class VolunteerUpdate(BaseModel):
 
 class GateSettings(BaseModel):
     door_mode: DoorModeName = "open"
-    close_after_minutes: int = Field(default=240, ge=0, le=60 * 24 * 7)
+    close_after_minutes: int = Field(default=30, ge=0, le=60 * 24 * 7)
     # How long before the start an `auto` door opens (batch 3): 30 for new
     # events, 1440 (a day) for events from before. 0 = at the start.
     open_before_minutes: int = Field(default=30, ge=0, le=60 * 24 * 7)

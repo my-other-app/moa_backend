@@ -146,7 +146,7 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # `open_before_minutes` before the start (30 for new events; events from
     # before batch 3 keep 1440, a day) and closes `close_after_minutes` past the end.
     door_mode = Column(Enum(DoorMode), nullable=False, default=DoorMode.open)
-    close_after_minutes = Column(Integer, nullable=False, default=240)
+    close_after_minutes = Column(Integer, nullable=False, default=30, server_default=sa.text("30"))  # 30 from batch 3; older events keep theirs
     open_before_minutes = Column(Integer, nullable=False, default=30, server_default=sa.text("30"))
     # Whether a guest registered at the desk is admitted by the same stroke.
     spot_registration_checks_in = Column(Boolean, nullable=False, default=True)

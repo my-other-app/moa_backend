@@ -48,12 +48,19 @@ def door_open(event: Events, now: Optional[datetime] = None) -> bool:
     now = now or datetime.now(timezone.utc)
     start = event.event_datetime
     end = start + timedelta(hours=event.duration or 0)
-    return start - timedelta(minutes=opens_before(event)) <= now <= end + timedelta(minutes=event.close_after_minutes or 240)
+    return start - timedelta(minutes=opens_before(event)) <= now <= end + timedelta(minutes=shuts_after(event))
 
 
 def opens_before(event: Events) -> int:
     """Minutes before the start an `auto` door opens (0 is "at the start")."""
     v = getattr(event, "open_before_minutes", None)
+    return 30 if v is None else int(v)
+
+
+def shuts_after(event: Events) -> int:
+    """Minutes after the end an `auto` door shuts (0 is "at the end"); the
+    live -> closed sweep follows it too. 30 for new events (batch 3)."""
+    v = getattr(event, "close_after_minutes", None)
     return 30 if v is None else int(v)
 
 
@@ -573,7 +580,7 @@ async def counters(session, event_id: int) -> dict:
 
 def gate_settings(event: Events) -> dict:
     return {
-        "door_mode": (event.door_mode or DoorMode.open).value, "close_after_minutes": event.close_after_minutes or 240,
+        "door_mode": (event.door_mode or DoorMode.open).value, "close_after_minutes": shuts_after(event),
         "open_before_minutes": opens_before(event),
         "spot_registration_checks_in": bool(event.spot_registration_checks_in), "capture_contact_at_gate": bool(event.capture_contact_at_gate),
         "require_contact_at_gate": bool(event.require_contact_at_gate),

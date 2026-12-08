@@ -515,7 +515,7 @@ async def advance_clock(session, now: Optional[datetime] = None) -> int:
         end = ends_at(e)
         if e.lifecycle is EventStatus.published and now >= e.event_datetime:
             e.lifecycle = EventStatus.live
-        if e.lifecycle is EventStatus.live and now >= end + timedelta(minutes=e.close_after_minutes or 240):
+        if e.lifecycle is EventStatus.live and now >= end + timedelta(minutes=240 if e.close_after_minutes is None else e.close_after_minutes):
             e.lifecycle = EventStatus.closed
         if e.lifecycle is EventStatus.closed:
             job = jobs.get(e.id)

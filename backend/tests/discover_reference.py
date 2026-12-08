@@ -363,7 +363,7 @@ def clock_outcome(e: Events, job_state: Optional[RetentionState], now: datetime)
     end = e.event_datetime + timedelta(hours=e.duration or 0)
     if status is EventStatus.published and now >= e.event_datetime:
         status = EventStatus.live
-    if status is EventStatus.live and now >= end + timedelta(minutes=e.close_after_minutes or 240):
+    if status is EventStatus.live and now >= end + timedelta(minutes=240 if e.close_after_minutes is None else e.close_after_minutes):
         status = EventStatus.closed
     if status is EventStatus.closed:
         done = job_state is RetentionState.deleted
