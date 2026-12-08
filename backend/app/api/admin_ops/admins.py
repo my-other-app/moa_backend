@@ -68,6 +68,8 @@ class InviteIn(BaseModel):
 class AcceptIn(BaseModel):
     token: str = Field(..., min_length=10, max_length=200)
     password: str = Field(..., max_length=200)
+    #: The name they go by (optional): replaces the one the inviter typed.
+    full_name: str | None = Field(None, max_length=100)
 
 
 def _role_value(user) -> str | None:
@@ -307,8 +309,11 @@ async def _invite_for(session, token: str, *, lock: bool = False) -> tuple[Admin
 @limiter.limit("20/minute")
 async def check_invite(request: Request, token: str, session: SessionDep) -> dict:
     invite, target = await _invite_for(session, token)
+    inviter = await session.get(Users, invite.invited_by) if invite.invited_by else None
     return {"email": target.email, "full_name": target.full_name, "role": invite.role,
-            "expires_at": _iso(invite.expires_at), "has_password": bool(target.password)}
+            "expires_at": _iso(invite.expires_at), "has_password": bool(target.password),
+            # Who added them, as the page says it ("Asha added you as Support").
+            "invited_by_name": (inviter.full_name or inviter.email) if inviter is not None else None}
 
 
 @public_router.post("/accept", summary="Set the password an invited admin signs in with (public)")
@@ -328,6 +333,8 @@ async def accept_invite(request: Request, body: AcceptIn, session: SessionDep) -
         target.email_verified_at = _now()
     target.token_version = (target.token_version or 0) + 1
     invite.accepted_at = _now()
+    if body.full_name and body.full_name.strip():
+        target.full_name = body.full_name.strip()[:100]
     await audit.record(session, actor=target, action="admin.invite_accepted", entity_type="user", entity_id=target.id,
                        summary=f"{target.email} set their admin password", request=request)
     await session.commit()
