@@ -198,6 +198,9 @@ ROUTES = {
     "POST /api/v1/events/registration/{event_id}/requests/approve": ALLOW,
     "POST /api/v1/events/registration/{event_id}/requests/decline": ALLOW,
     "POST /api/v1/events/registration/{event_id}/requests/reopen": ALLOW,
+    "POST /api/v1/events/registration/{event_id}/requests/send-outcomes": ALLOW,
+    "POST /api/v1/events/registration/{event_id}/requests/undecide": ALLOW,
+    "PUT /api/v1/events/registration/{event_id}/requests/settings": ALLOW,
     "PATCH /api/v1/events/registration/{event_id}/requests/{request_id}": ALLOW,
     # clubs
     "POST /api/v1/clubs/notifications/events/{event_id}/send": ALLOW,

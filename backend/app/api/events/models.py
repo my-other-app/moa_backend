@@ -71,6 +71,12 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # "Confirm each registration": the public form makes a request the club
     # confirms or declines (app/api/approvals, docs/APPROVALS.md).
     requires_approval = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    # Decide, then send: a confirm or decline under review stays the club's
+    # own (no email, no ticket, no place taken) until the club sends the
+    # outcomes (approvals.service.send_outcomes). Off: each decision goes out
+    # at once, as before. New events start with it on (events.service
+    # .create_event); events from before keep sending at once.
+    hold_review_outcomes = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     # "High demand": a label the club may show on the public page instead of
     # any request numbers (docs/APPROVALS.md §7). No number, only the label.
     high_demand_label = Column(Boolean, nullable=False, default=False, server_default=sa.false())

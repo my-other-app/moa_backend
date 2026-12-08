@@ -818,7 +818,7 @@ async def test_every_read_of_a_form_sends_conditional_questions_as_not_required(
             except Exception:  # noqa: BLE001 (a route that needs what the suite lacks)
                 await session.rollback()
                 continue
-            if r.status_code != 200 or "json" not in r.headers.get("content-type", ""):
+            if r.status_code != 200 or not r.headers.get("content-type", "").startswith("application/json"):
                 continue
             for q in _questions_in(r.json(), []):
                 found.setdefault(path, set()).add(who)

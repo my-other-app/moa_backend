@@ -692,6 +692,10 @@ async def counts(session, event_id: int) -> dict:
     out = {s: 0 for s in STATUSES}
     out.update({s: int(n) for s, n in rows})
     out["total"] = sum(out[s] for s in STATUSES)
+    # Decided but not sent yet (decide-then-send), from its partial index.
+    out["unsent"] = int(await session.scalar(
+        select(func.count()).select_from(R).where(R.event_id == event_id, R.status == PENDING, R.decision.isnot(None))
+    ) or 0)
     return out
 
 
@@ -789,6 +793,9 @@ def _club_item(r: RegistrationRequests, ctx: dict, form, now: datetime) -> dict:
         "whatsapp_opt_in": bool(r.whatsapp_opt_in),
         # The required questions they haven't validly answered (app/api/missing_answers).
         "missing_answers": form.missing(r.answers),
+        # Decide-then-send: the decision kept, not sent yet.
+        "decision": r.decision if r.status == PENDING else None,
+        "decision_note": r.decision_note if r.status == PENDING else None,
     }
 
 
@@ -821,6 +828,7 @@ async def club_list(
         "next": encode_cursor(_sort_value(last, sort), last.id, sort) if more and last is not None else None,
         "counts": await counts(session, event.id),
         "places_left": await places_left(session, event),
+        "hold_outcomes": bool(event.hold_review_outcomes),
     }
 
 
@@ -1000,15 +1008,45 @@ def _ids(values) -> list[uuid.UUID]:
     return out
 
 
-async def approve(session, event, *, ids=None, all_pending: bool = False, limit: int = MAX_IDS, actor=None) -> dict:
+def holding(event, send: bool) -> bool:
+    """Whether a decision is kept, not sent: decide-then-send is on and this
+    is not the send itself."""
+    return bool(getattr(event, "hold_review_outcomes", False)) and not send
+
+
+async def _keep_decision(session, event, wanted: list, decision: str, *, note: Optional[str], actor) -> list:
+    """Decide-then-send: the decision written on the pending rows named, and
+    nothing else -- no registration, no hold, no email. Commits."""
+    now = _now()
+    done = []
+    if wanted:
+        done = list((await session.execute(
+            update(R).where(R.id.in_(wanted), R.event_id == event.id, R.status == PENDING).values(
+                decision=decision, decision_note=note if decision != APPROVE_DECISION else None, decision_at=now,
+                decision_by_name=((getattr(actor, "name", None) or None) and getattr(actor, "name")[:120]), updated_at=now,
+            ).returning(R.id).execution_options(synchronize_session=False)
+        )).scalars().all())
+    await session.commit()
+    return done
+
+
+APPROVE_DECISION, DECLINE_DECISION, DECLINE_QUIET_DECISION = "approve", "decline", "decline_quiet"
+
+
+async def approve(
+    session, event, *, ids=None, all_pending: bool = False, limit: int = MAX_IDS, actor=None, send: bool = False,
+) -> dict:
     """Confirm these requests (or the oldest `limit` pending), in queue order,
-    CHUNK to a transaction. Commits each chunk."""
+    CHUNK to a transaction. Commits each chunk. With decide-then-send on
+    (and not `send`), the decision is only kept: `held` lists the rows."""
     from app.api.ticketing import types as types_mod
 
     event_id = event.id
+    held = holding(event, send)
     if all_pending:
+        undecided = (R.decision.is_(None),) if held else ()
         wanted = list((await session.scalars(
-            select(R.id).where(R.event_id == event_id, R.status == PENDING)
+            select(R.id).where(R.event_id == event_id, R.status == PENDING, *undecided)
             .order_by(R.submitted_at, R.id).limit(max(1, min(int(limit or MAX_IDS), MAX_IDS)))
         )).all())
     else:
@@ -1021,6 +1059,13 @@ async def approve(session, event, *, ids=None, all_pending: bool = False, limit:
             )).all())
             known = set(ordered)
             wanted = ordered + [i for i in wanted if i not in known]
+    if held:
+        kept = await _keep_decision(session, event, wanted, APPROVE_DECISION, note=None, actor=actor)
+        got = set(kept)
+        return {
+            "approved": [], "held": kept, "places_left": await places_left(session, event),
+            "skipped": [{"id": i, "reason": NOT_PENDING} for i in wanted if i not in got],
+        }
     run = _Run(actor_id=getattr(getattr(actor, "user", actor), "id", None), actor_name=getattr(actor, "name", None))
     if wanted:
         # The event's default type made now, if it has none: never while its row is held (types.ensure).
@@ -1277,22 +1322,31 @@ async def _check_code_holds(session, code, now: datetime) -> None:
 
 async def decline(
     session, event, ids=None, *, all_pending: bool = False, limit: int = MAX_IDS, notify: bool = True,
-    note: Optional[str] = None, actor=None,
+    note: Optional[str] = None, actor=None, send: bool = False,
 ) -> dict:
     """Pending requests declined -- these, or the oldest `limit` -- in one
     statement; told by email (and in the app) when `notify`. Rows another
-    call holds right now are skipped. Commits."""
+    call holds right now are skipped. Commits. With decide-then-send on (and
+    not `send`), the decision is only kept: `held` lists the rows."""
     now = _now()
     note = (note or "").strip()[:300] or None
     done: list = []
+    held = holding(event, send)
     if all_pending:
+        undecided = (R.decision.is_(None),) if held else ()
         # The queue's head, read and locked in one go (rows a confirmation holds are passed over).
         wanted = list((await session.scalars(
-            select(R.id).where(R.event_id == event.id, R.status == PENDING).order_by(R.submitted_at, R.id)
+            select(R.id).where(R.event_id == event.id, R.status == PENDING, *undecided).order_by(R.submitted_at, R.id)
             .limit(max(1, min(int(limit or MAX_IDS), MAX_IDS))).with_for_update(skip_locked=True)
         )).all())
     else:
         wanted = _ids(ids)[:MAX_IDS]
+    if held:
+        kept = await _keep_decision(
+            session, event, wanted, DECLINE_DECISION if notify else DECLINE_QUIET_DECISION, note=note, actor=actor,
+        )
+        got = set(kept)
+        return {"declined": [], "held": kept, "skipped": [{"id": i, "reason": NOT_PENDING} for i in wanted if i not in got]}
     if wanted:
         locked = (
             select(R.id).where(R.id.in_(wanted), R.event_id == event.id, R.status == PENDING)
@@ -1312,6 +1366,93 @@ async def decline(
     await session.commit()
     got = set(done)
     return {"declined": [i for i in wanted if i in got], "skipped": [{"id": i, "reason": NOT_PENDING} for i in wanted if i not in got]}
+
+
+async def send_outcomes(session, event, ids=None, *, actor=None, request=None) -> dict:
+    """Decide-then-send: every decision kept on the event's pending requests
+    (or on those of `ids`) carried out now -- confirmations as `approve`
+    makes them (tickets and pay links, in queue order, within the places;
+    one that does not fit is skipped and keeps its decision), declines told
+    or not as decided. Walks the unsent rows a page at a time by their
+    partial index. Safe to run twice, and side by side: a row is carried out
+    only while pending (rows another send holds are skipped). Audited."""
+    from app.api.audit import service as audit
+
+    named = _ids(ids) if ids is not None else None
+    approved: list = []
+    declined: list = []
+    skipped: list = []
+    after = None
+    while True:
+        q = select(R.id, R.decision, R.decision_note, R.submitted_at).where(
+            R.event_id == event.id, R.status == PENDING, R.decision.isnot(None),
+        )
+        if named is not None:
+            q = q.where(R.id.in_(named[:MAX_IDS]))
+        if after is not None:
+            q = q.where(tuple_(R.submitted_at, R.id) > after)
+        rows = (await session.execute(q.order_by(R.submitted_at, R.id).limit(MAX_IDS))).all()
+        if not rows:
+            break
+        after = (rows[-1].submitted_at, rows[-1].id)
+        to_approve = [r.id for r in rows if r.decision == APPROVE_DECISION]
+        if to_approve:
+            out = await approve(session, event, ids=to_approve, actor=actor, send=True)
+            approved += out["approved"]
+            skipped += out["skipped"]
+        groups: dict = {}
+        for r in rows:
+            if r.decision != APPROVE_DECISION:
+                groups.setdefault((r.decision, r.decision_note), []).append(r.id)
+        for (decision, note), group in groups.items():
+            out = await decline(session, event, group, notify=decision == DECLINE_DECISION, note=note, actor=actor, send=True)
+            declined += out["declined"]
+            skipped += out["skipped"]
+        if len(rows) < MAX_IDS or named is not None:
+            break
+    if approved or declined:
+        await audit.record(
+            session, actor=getattr(actor, "user", actor), action="club.requests.outcomes_sent", entity_type="event",
+            entity_id=event.id, summary=f"Sent {len(approved)} confirmed and {len(declined)} declined for {event.name}"[:255],
+            details={"approved": len(approved), "declined": len(declined), "skipped": len(skipped),
+                     "ids": [str(i) for i in (named or [])][:50], **(actor.details() if hasattr(actor, "details") else {})},
+            request=request,
+        )
+        await session.commit()
+    left = await places_left(session, event)
+    return {"approved": approved, "declined": declined, "skipped": skipped, "places_left": left,
+            "unsent": (await counts(session, event.id))["unsent"]}
+
+
+async def undecide(session, event, ids, *, actor=None) -> dict:
+    """Decisions kept but not sent, taken back: the requests wait undecided."""
+    wanted = _ids(ids)[:MAX_IDS]
+    done = []
+    if wanted:
+        done = list((await session.execute(
+            update(R).where(R.id.in_(wanted), R.event_id == event.id, R.status == PENDING, R.decision.isnot(None)).values(
+                decision=None, decision_note=None, decision_at=None, decision_by_name=None, updated_at=_now(),
+            ).returning(R.id).execution_options(synchronize_session=False)
+        )).scalars().all())
+    await session.commit()
+    got = set(done)
+    return {"undecided": done, "skipped": [{"id": i, "reason": NOT_PENDING} for i in wanted if i not in got]}
+
+
+async def set_hold_outcomes(session, event, on: bool, *, actor=None, request=None) -> bool:
+    """The event's decide-then-send switch. Turning it off leaves decisions
+    already kept for a send (they are not sent by turning it off)."""
+    from app.api.audit import service as audit
+
+    if bool(event.hold_review_outcomes) != bool(on):
+        event.hold_review_outcomes = bool(on)
+        await audit.record(
+            session, actor=getattr(actor, "user", actor), action="club.requests.hold_outcomes", entity_type="event",
+            entity_id=event.id, summary=f"Decide-then-send {'on' if on else 'off'} for {event.name}"[:255],
+            details={"on": bool(on), **(actor.details() if hasattr(actor, "details") else {})}, request=request,
+        )
+        await session.commit()
+    return bool(event.hold_review_outcomes)
 
 
 async def reopen(session, event, ids, *, actor=None) -> dict:
@@ -1334,7 +1475,7 @@ async def reopen(session, event, ids, *, actor=None) -> dict:
             async with session.begin_nested():
                 await session.execute(
                     update(R).where(R.id == rid).values(
-                        status=PENDING, decided_at=None, decided_by_id=None, decided_by_name=None, decline_note=None,
+                        status=PENDING, decided_at=None, decided_by_id=None, decided_by_name=None, decline_note=None, decision=None, decision_note=None, decision_at=None, decision_by_name=None,
                         amount=None, waitlist_entry_id=None, updated_at=now,
                     ).execution_options(synchronize_session=False)
                 )

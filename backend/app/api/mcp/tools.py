@@ -816,7 +816,7 @@ async def create_event_draft(call: Call, args: dict) -> dict:
     event = Events(
         name=args["name"].strip(), slug=generate_slug(args["name"]), event_datetime=starts, duration=float(args["duration_hours"]),
         category_id=category.id, club_id=call.club.id, images=[], has_fee=False, reg_startdate=datetime.now(timezone.utc),
-        additional_details=[], lifecycle=EventStatus.draft, status_clock=True,
+        additional_details=[], lifecycle=EventStatus.draft, status_clock=True, hold_review_outcomes=True,
     )
     _apply(event, {k: v for k, v in args.items() if k not in ("category",)})
     try:

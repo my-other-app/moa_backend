@@ -19,6 +19,12 @@ from app.api.approvals.schemas import (
     RequestPublic,
     RequestsMine,
     RequestsPage,
+    ReviewSettingsIn,
+    ReviewSettingsOut,
+    SendOutcomesIn,
+    SendOutcomesOut,
+    UndecideIn,
+    UndecideOut,
 )
 from app.api.deliveries import service as deliveries
 from app.api.events.access import is_admin_user
@@ -140,6 +146,31 @@ async def decline_requests(request: Request, session: SessionDep, user: ClubAuth
         session, event, body.ids, all_pending=body.all_pending, limit=body.limit, notify=body.notify, note=body.note,
         actor=_actor(request, user),
     )
+
+
+@router.post("/events/registration/{event_id}/requests/send-outcomes", summary="Send the decisions kept on review requests")
+async def send_outcomes(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: SendOutcomesIn) -> SendOutcomesOut:
+    """Decide-then-send: every confirm and decline kept on the event's
+    pending requests (or on `ids`) carried out and told now -- tickets, pay
+    links and decline emails. A confirmation that no longer fits is skipped
+    with its reason and keeps its decision. Safe to call twice. Audited."""
+    event = await deliveries.event_for_club(session, user, event_id)
+    return await service.send_outcomes(session, event, body.ids, actor=_actor(request, user), request=request)
+
+
+@router.post("/events/registration/{event_id}/requests/undecide", summary="Take back decisions not sent yet")
+async def undecide_requests(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: UndecideIn) -> UndecideOut:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return await service.undecide(session, event, body.ids, actor=_actor(request, user))
+
+
+@router.put("/events/registration/{event_id}/requests/settings", summary="Decide-then-send on or off for the event")
+async def review_settings(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: ReviewSettingsIn) -> ReviewSettingsOut:
+    """On: confirms and declines are kept until `send-outcomes`. Off: each
+    goes out at once. New events start with it on."""
+    event = await deliveries.event_for_club(session, user, event_id)
+    on = await service.set_hold_outcomes(session, event, body.hold_outcomes, actor=_actor(request, user), request=request)
+    return {"hold_outcomes": on}
 
 
 @router.post("/events/registration/{event_id}/requests/reopen", summary="Put declined or lapsed requests back in the queue")

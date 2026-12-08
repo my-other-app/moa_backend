@@ -102,6 +102,10 @@ class RequestClubItem(CustomBaseModel):
     #: The required questions they haven't validly answered, keys in form
     #: order; [] when none (app/api/missing_answers).
     missing_answers: list[str] = Field(default_factory=list)
+    #: Decide-then-send: the decision kept on a pending request, not sent yet
+    #: (approve, decline or decline_quiet), and its note.
+    decision: Optional[str] = None
+    decision_note: Optional[str] = None
 
 
 class RequestCounts(CustomBaseModel):
@@ -112,6 +116,8 @@ class RequestCounts(CustomBaseModel):
     lapsed: int = 0
     closed: int = 0
     total: int = 0
+    #: Pending requests with a decision kept, not sent yet.
+    unsent: int = 0
 
 
 class RequestsPage(CustomBaseModel):
@@ -120,6 +126,8 @@ class RequestsPage(CustomBaseModel):
     counts: RequestCounts
     #: Null: no cap.
     places_left: Optional[int] = None
+    #: The event's decide-then-send switch.
+    hold_outcomes: bool = False
 
 
 class RequestCorrectionIn(CustomBaseModel):
@@ -161,6 +169,8 @@ class ApproveOut(CustomBaseModel):
     approved: list[ApprovedRow]
     skipped: list[SkippedRow]
     places_left: Optional[int] = None
+    #: Decide-then-send: the requests whose confirmation was kept, not sent.
+    held: list[UUID] = Field(default_factory=list)
 
 
 class DeclineIn(CustomBaseModel):
@@ -182,6 +192,39 @@ class DeclineIn(CustomBaseModel):
 class DeclineOut(CustomBaseModel):
     declined: list[UUID]
     skipped: list[SkippedRow]
+    #: Decide-then-send: the requests whose decline was kept, not sent.
+    held: list[UUID] = Field(default_factory=list)
+
+
+class SendOutcomesIn(CustomBaseModel):
+    """`ids`: only these; none: every decision kept on the event."""
+    ids: Optional[list[UUID]] = Field(None, max_length=500)
+
+
+class SendOutcomesOut(CustomBaseModel):
+    approved: list[ApprovedRow]
+    declined: list[UUID]
+    skipped: list[SkippedRow]
+    places_left: Optional[int] = None
+    #: Decisions still kept after this (skipped confirmations keep theirs).
+    unsent: int = 0
+
+
+class UndecideIn(CustomBaseModel):
+    ids: list[UUID] = Field(..., min_length=1, max_length=500)
+
+
+class UndecideOut(CustomBaseModel):
+    undecided: list[UUID]
+    skipped: list[SkippedRow]
+
+
+class ReviewSettingsIn(CustomBaseModel):
+    hold_outcomes: bool
+
+
+class ReviewSettingsOut(CustomBaseModel):
+    hold_outcomes: bool
 
 
 class ReopenIn(CustomBaseModel):

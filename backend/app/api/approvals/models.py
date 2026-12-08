@@ -91,6 +91,14 @@ class RegistrationRequests(AbstractSQLModel, TimestampsMixin):
     resent_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     #: Why it is `closed` (CLOSED_REASONS); null for any other status.
     closed_reason = Column(String(24), nullable=True)
+    #: Decide, then send (Events.hold_review_outcomes): the club's decision
+    #: on a pending request, not yet sent -- "approve", "decline" (told) or
+    #: "decline_quiet" (not told) -- with its note, when and by whom. The
+    #: request stays pending until send_outcomes carries it out.
+    decision = Column(String(16), nullable=True)
+    decision_note = Column(String(300), nullable=True)
+    decision_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    decision_by_name = Column(String(120), nullable=True)
 
     __table_args__ = (
         # The queue, its pages and its counts: an event's requests by status, oldest first.
@@ -131,6 +139,15 @@ class RegistrationRequests(AbstractSQLModel, TimestampsMixin):
         # status tab: walked in order from the cursor, with no sort of the event's requests.
         sa.Index("ix_registration_requests_event_name", "event_id", "status", sa.func.lower(full_name), "id"),
         sa.Index("ix_registration_requests_event_email", "event_id", "status", sa.func.lower(email), "id"),
+        # The outcomes not sent yet: the Review list's count and the send.
+        sa.Index(
+            "ix_registration_requests_unsent", "event_id", "submitted_at", "id",
+            postgresql_where=sa.text("status = 'pending' AND decision IS NOT NULL"),
+        ),
+        CheckConstraint(
+            "decision IS NULL OR decision IN ('approve', 'decline', 'decline_quiet')",
+            name="ck_registration_requests_decision",
+        ),
         CheckConstraint(
             "status IN ('pending', 'approved', 'declined', 'withdrawn', 'lapsed', 'closed')",
             name="ck_registration_requests_status",

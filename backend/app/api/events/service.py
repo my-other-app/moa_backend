@@ -184,6 +184,7 @@ async def create_event(
         ticket_template_id=ticket_template_id,
         certificate_template_id=certificate_template_id,
         requires_approval=bool(kwargs.get("requires_approval")),
+        hold_review_outcomes=kwargs.get("hold_review_outcomes") is not False,
         high_demand_label=bool(kwargs.get("high_demand_label")),
         allow_self_cancel=kwargs.get("allow_self_cancel") is not False,
         external_payments_allowed=bool(kwargs.get("external_payments_allowed")),

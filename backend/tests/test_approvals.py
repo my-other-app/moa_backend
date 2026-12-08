@@ -174,7 +174,7 @@ async def test_an_old_client_is_told_to_update(client, session, shop):
 async def test_declined_is_final_withdrawn_may_ask_again(client, session, shop):
     first = (await ask(client, shop.event, 3)).json()["approval"]
     d = (await decline(client, shop, ids=[first["id"]], notify=False)).json()
-    assert d == {"declined": [first["id"]], "skipped": []}
+    assert d == {"declined": [first["id"]], "skipped": [], "held": []}
     again = await ask(client, shop.event, 3)
     assert again.status_code == 409 and again.json()["error_code"] == "REQUEST_DECLINED"
     # Declined can't be withdrawn: the request as it stands comes back with the 409.
@@ -203,7 +203,7 @@ async def test_the_list_pages_by_key_counts_and_searches(client, session, shop):
     await decline(client, shop, ids=[made[5]], note="Full up")
     page1 = (await listing(client, shop, limit=3)).json()
     assert [i["id"] for i in page1["items"]] == made[:3] and page1["next"]
-    assert page1["counts"] == {"pending": 6, "approved": 0, "declined": 1, "withdrawn": 0, "lapsed": 0, "closed": 0, "total": 7}
+    assert page1["counts"] == {"pending": 6, "approved": 0, "declined": 1, "withdrawn": 0, "lapsed": 0, "closed": 0, "total": 7, "unsent": 0}
     assert page1["places_left"] is None
     item = page1["items"][0]
     assert (item["full_name"], item["email"], item["status"], item["ticket_type"]["name"]) == ("Asker Number 10", "asker10@example.com", "pending", "General admission")
@@ -385,7 +385,7 @@ async def test_decline_tells_them_only_when_asked_and_reopen_puts_it_back(client
     assert inbox is not None and inbox.event_id == shop.event.id
     # Declining again, or a decided one: skipped.
     again = (await decline(client, shop, ids=[told["id"]])).json()
-    assert again == {"declined": [], "skipped": [{"id": told["id"], "reason": "not_pending"}]}
+    assert again == {"declined": [], "skipped": [{"id": told["id"], "reason": "not_pending"}], "held": []}
     view = (await client.get(f"{API}/registration-requests/{told['token']}")).json()
     assert view["status"] == "declined" and view["decline_note"] == "We're full up, {sorry}"
     r = (await client.post(f"{API}/events/registration/{shop.event.id}/requests/reopen", json={"ids": [told["id"], quiet["id"]]}, headers=shop.h)).json()
@@ -395,7 +395,7 @@ async def test_decline_tells_them_only_when_asked_and_reopen_puts_it_back(client
     third = (await ask(client, shop.event, 72)).json()["approval"]["id"]
     shop.mail.clear()
     some = (await decline(client, shop, all_pending=True, limit=2, notify=False)).json()
-    assert some == {"declined": [told["id"], quiet["id"]], "skipped": []}
+    assert some == {"declined": [told["id"], quiet["id"]], "skipped": [], "held": []}
     rest = (await decline(client, shop, all_pending=True)).json()
     assert rest["declined"] == [third] and [m["recipients"] for m in shop.mail] == [["asker72@example.com"]]
     assert (await decline(client, shop)).status_code == 422
@@ -714,3 +714,57 @@ async def test_a_guest_gets_the_email_and_no_push_job(client, session, shop):
     shop.mail.clear()
     assert (await decline(client, shop, ids=[a["id"]])).json()["declined"] == [a["id"]]
     assert len(shop.mail) == 1 and await _push_job_ids(session) == []
+
+
+# ─── Decide, then send (batch 4) ─────────────────────────────────────────
+
+
+async def test_decide_then_send_keeps_decisions_private_until_the_club_sends_them(client, session, shop, make_admin):
+    from app.api.audit.models import AdminAuditLogs
+
+    put = await client.put(f"{API}/events/registration/{shop.event.id}/requests/settings", json={"hold_outcomes": True}, headers=shop.h)
+    assert put.status_code == 200 and put.json() == {"hold_outcomes": True}
+    yes = (await ask(client, shop.event, 80)).json()["approval"]
+    no = (await ask(client, shop.event, 81)).json()["approval"]
+    hush = (await ask(client, shop.event, 82)).json()["approval"]
+    later = (await ask(client, shop.event, 83)).json()["approval"]
+    shop.mail.clear()
+
+    kept = (await approve(client, shop, ids=[yes["id"]])).json()
+    assert kept["approved"] == [] and kept["held"] == [yes["id"]]
+    assert (await decline(client, shop, ids=[no["id"]], note="Sorry")).json()["held"] == [no["id"]]
+    assert (await decline(client, shop, ids=[hush["id"]], notify=False)).json()["held"] == [hush["id"]]
+    # Nothing told, nobody registered, still pending to the guest.
+    assert shop.mail == [] and await _regs(session, shop.event.id) == 0
+    assert (await client.get(f"{API}/registration-requests/{yes['token']}")).json()["status"] == "pending"
+    page = (await listing(client, shop)).json()
+    assert page["hold_outcomes"] is True and page["counts"]["unsent"] == 3 and page["counts"]["pending"] == 4
+    by_id = {i["id"]: i for i in page["items"]}
+    assert (by_id[yes["id"]]["decision"], by_id[no["id"]]["decision"], by_id[no["id"]]["decision_note"]) == ("approve", "decline", "Sorry")
+    assert by_id[later["id"]]["decision"] is None
+    # A decision taken back, and made again.
+    und = (await client.post(f"{API}/events/registration/{shop.event.id}/requests/undecide", json={"ids": [hush["id"]]}, headers=shop.h)).json()
+    assert und["undecided"] == [hush["id"]]
+    await decline(client, shop, ids=[hush["id"]], notify=False)
+
+    send = lambda body: client.post(f"{API}/events/registration/{shop.event.id}/requests/send-outcomes", json=body, headers=shop.h)  # noqa: E731
+    # Only the picked ones first.
+    first = (await send({"ids": [no["id"]]})).json()
+    assert first["declined"] == [no["id"]] and first["approved"] == [] and first["unsent"] == 2
+    assert [m["recipients"] for m in shop.mail] == [["asker81@example.com"]]
+    shop.mail.clear()
+    rest = (await send({})).json()
+    assert [a["id"] for a in rest["approved"]] == [yes["id"]] and rest["declined"] == [hush["id"]] and rest["unsent"] == 0
+    assert await _regs(session, shop.event.id) == 1
+    # The confirmed one gets the ticket (through the deliveries outbox); the quiet decline is not told.
+    assert "asker82@example.com" not in [r for m in shop.mail for r in m["recipients"]]
+    assert (await _req(session, yes["id"])).status == "approved" and (await _req(session, hush["id"])).status == "declined"
+    # Again: nothing left to send, nothing sent twice.
+    shop.mail.clear()
+    again = (await send({})).json()
+    assert (again["approved"], again["declined"], again["unsent"]) == ([], [], 0) and shop.mail == []
+    sent_logs = (await session.scalars(select(AdminAuditLogs).where(AdminAuditLogs.action == "club.requests.outcomes_sent"))).all()
+    assert len(sent_logs) == 2
+    # Off again: a decision goes out at once, as before.
+    await client.put(f"{API}/events/registration/{shop.event.id}/requests/settings", json={"hold_outcomes": False}, headers=shop.h)
+    assert (await approve(client, shop, ids=[later["id"]])).json()["approved"][0]["id"] == later["id"]
