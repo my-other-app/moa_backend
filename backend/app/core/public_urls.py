@@ -12,9 +12,11 @@ def event_url(slug) -> str:
 
 
 def short_event_url(slug) -> str:
-    """An event's short address (O25): /e/{slug} on the API host, which
-    answers 301 to the event's page (app/api/links/router.open_event)."""
-    return settings.PUBLIC_API_URL.rstrip("/") + f"/e/{slug}"
+    """An event's short address (O25): /e/{slug} on the public site, which
+    answers 301 to /events/{slug} (batch 8; was the API host). The API's own
+    /e/{slug} (app/api/links/router.open_event) still answers for links
+    already shared."""
+    return site_url(f"/e/{slug}")
 
 
 def ticket_url(ticket_id: str) -> str:

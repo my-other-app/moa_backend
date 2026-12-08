@@ -226,4 +226,4 @@ async def test_an_events_short_address_is_a_301_to_its_page(client, session, wor
     lost = await client.get("/e/nobody-has-this")
     assert lost.status_code == 302 and lost.headers["location"].endswith("/events/nobody-has-this")
     info = (await client.get(f"/api/v1/events/info/{event.id}")).json()
-    assert info["short_url"] == f"{settings.PUBLIC_API_URL.rstrip('/')}/e/{event.slug}"
+    assert info["short_url"] == f"{settings.PUBLIC_SITE_URL.rstrip('/')}/e/{event.slug}"  # batch 8: the site's host

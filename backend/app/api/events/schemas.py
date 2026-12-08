@@ -832,7 +832,7 @@ class EventDetailResponse(CustomBaseModel):
     # Moved to a new date after publishing (batch 5): the first date it had, and when it moved.
     rescheduled_from: datetime | None = Field(None)
     rescheduled_at: datetime | None = Field(None)
-    # The short address to share (O25): {PUBLIC_API_URL}/e/{slug}, 301 to the page.
+    # The short address to share (O25): {PUBLIC_SITE_URL}/e/{slug}, 301 to the page (batch 8: the site host).
     short_url: str | None = Field(None)
     # Paid tickets may be given back for a refund by the guest (app/api/ticket_cancel),
     # until this time (null: until the event starts). The app's ticket sheet reads them.
