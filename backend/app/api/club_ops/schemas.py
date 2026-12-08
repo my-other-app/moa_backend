@@ -79,6 +79,9 @@ class PaymentOut(BaseModel):
     status: str
     paid_at: Optional[datetime] = None
     gateway: Literal["platform", "club"]
+    #: Batch 7: a refund of this payment is "taken from your next payout"
+    #: (MyOtherApp's Razorpay took it, and the event is past its payout hold).
+    from_next_payout: bool = False
     refunds: list[RefundOut] = []
 
 
@@ -96,6 +99,10 @@ class EventPayments(BaseModel):
     total: Optional[int] = None
     limit: Optional[int] = None
     offset: int = 0
+    #: Batch 7: {event_released, release_at, from_next_payout, next_payout_on,
+    #: line: taken_from_next_payout | comes_off_this_event_payout}. Applies to
+    #: items whose gateway is "platform".
+    payout: Optional[dict] = None
 
 
 class RefundRequest(BaseModel):

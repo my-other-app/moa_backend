@@ -122,6 +122,8 @@ class PaymentLogs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         ),
         # The Store tab: the few payments that bought merch, newest first.
         sa.Index("ix_payment_logs_merch", "created_at", postgresql_where=sa.text("merch_amount > 0")),
+        # The club balance's sync walks payments changed since it last looked (batch 7).
+        sa.Index("ix_payment_logs_updated", "updated_at", "id"),
     )
 
 

@@ -71,6 +71,10 @@ POSTERS_SWEEP = 773_221
 QUESTS_SWEEP = 773_231
 #: Event alerts' ten minutes: due digests handed to jobs, stale unconfirmed alerts deleted (app/api/event_alerts/sweep.py).
 EVENT_ALERTS_SWEEP = 773_241
+#: Club balances' five minutes: sources posted, the day's payout run (app/api/club_balance/service.py).
+CLUB_BALANCE_SYNC = 773_251
+#: The day's payout run, one worker marking it started (app/api/club_balance/service.py).
+PAYOUT_RUN = 773_252
 #: The job queue's maintenance pass (app/core/jobs.py).
 JOBS_MAINTENANCE = 774_501
 #: The live room's sweep (app/api/live/service.py).

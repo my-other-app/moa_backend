@@ -87,6 +87,8 @@ class ClubRefunds(AbstractSQLModel, TimestampsMixin):
         Index("ix_club_refunds_open", "event_id", postgresql_where=sa.text("status <> 'succeeded'")),
         # "Refunds this week" on the admin's events page (batch 6, D15).
         Index("ix_club_refunds_created", "created_at"),
+        # The club balance's sync: refunds done since it last looked (batch 7).
+        Index("ix_club_refunds_processed", "processed_at", "id", postgresql_where=sa.text("status = 'succeeded'")),
     )
 
 

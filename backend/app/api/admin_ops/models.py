@@ -6,7 +6,9 @@
   hashed token; also how the two-factor grace tells a new admin from one who
   was already there (app.api.admin_ops.two_factor).
 - `club_payouts`: money MyOtherApp paid a club out of the ticket and store
-  sales its own Razorpay account took for that club (app.api.admin_ops.payouts).
+  sales its own Razorpay account took for that club (app.api.admin_ops.payouts);
+  since batch 7 also the payout run's records, due until an admin marks them
+  sent (app.api.club_balance).
 - `payment_fees`: Razorpay's fee on each of those payments, read from Razorpay.
 - `payment_refunds`: refunds an admin made of part of a payment -- some of the
   ticket, or one store order (app.api.admin_ops.refunds).
@@ -67,9 +69,22 @@ class ClubPayouts(AbstractSQLModel):
     id = Column(Integer, primary_key=True, autoincrement=True)
     club_id = Column(Integer, ForeignKey("clubs.id", ondelete="CASCADE"), nullable=False, index=True)
     amount = Column(Numeric(12, 2), nullable=False)
-    paid_on = Column(Date, nullable=False)
-    #: The bank transfer's UTR, a cheque number: whatever finds it again.
-    reference = Column(String(120), nullable=False)
+    #: When it was paid (India date); null while a run's payout is due.
+    paid_on = Column(Date, nullable=True)
+    #: The bank transfer's UTR, a cheque number: whatever finds it again. Null while due.
+    reference = Column(String(120), nullable=True)
+    #: Batch 7: due (a run made it, not paid yet) -> sent; failed (never went)
+    #: or returned (went and came back). A payout recorded by hand is sent.
+    status = Column(String(12), nullable=False, default="sent", server_default="sent")
+    #: "manual" (recorded by an admin) or "run" (made by the payout run).
+    origin = Column(String(8), nullable=False, default="manual", server_default="manual")
+    #: The India day of the run that made it.
+    run_on = Column(Date, nullable=True)
+    sent_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    sent_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    failed_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    failed_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    failure_reason = Column(String(300), nullable=True)
     note = Column(String(500), nullable=True)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()"))
@@ -78,7 +93,16 @@ class ClubPayouts(AbstractSQLModel):
     voided_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     void_reason = Column(String(300), nullable=True)
 
-    __table_args__ = (sa.CheckConstraint("amount > 0", name="ck_club_payouts_amount_positive"),)
+    __table_args__ = (
+        sa.CheckConstraint("amount > 0", name="ck_club_payouts_amount_positive"),
+        sa.CheckConstraint("status IN ('due', 'sent', 'failed', 'returned')", name="ck_club_payouts_status"),
+        sa.CheckConstraint("status <> 'sent' OR (paid_on IS NOT NULL AND reference IS NOT NULL)", name="ck_club_payouts_sent_ref"),
+        # One payout a club a run day: the run made twice makes one.
+        sa.Index("uq_club_payouts_run", "club_id", "run_on", unique=True, postgresql_where=sa.text("origin = 'run'")),
+        # The payouts list (M4), newest first, all or by status.
+        sa.Index("ix_club_payouts_created", "created_at", "id"),
+        sa.Index("ix_club_payouts_status_created", "status", "created_at", "id"),
+    )
 
 
 class PaymentFees(AbstractSQLModel):
@@ -89,6 +113,9 @@ class PaymentFees(AbstractSQLModel):
     fee_paise = Column(BigInteger, nullable=False)
     tax_paise = Column(BigInteger, nullable=False, default=0, server_default="0")
     fetched_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()"))
+
+    # The club balance's sync: fees read since it last looked (batch 7).
+    __table_args__ = (sa.Index("ix_payment_fees_fetched", "fetched_at", "razorpay_payment_id"),)
 
 
 class PaymentRefunds(AbstractSQLModel):

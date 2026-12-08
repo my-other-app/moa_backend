@@ -217,7 +217,7 @@ async def club_totals(session, club_ids: Optional[list[int]] = None) -> dict[int
                    refunds=_q(refunds), chargebacks=_q(chargebacks))
     pq = (
         select(ClubPayouts.club_id, func.coalesce(func.sum(ClubPayouts.amount), 0), func.count(), func.max(ClubPayouts.paid_on))
-        .where(ClubPayouts.voided_at.is_(None))
+        .where(ClubPayouts.voided_at.is_(None), ClubPayouts.status == "sent")
         .group_by(ClubPayouts.club_id)
     )
     if club_ids is not None:
@@ -481,6 +481,10 @@ async def record_payout(club_id: int, body: PayoutIn, session: SessionDep, user:
                       note=(body.note or "").strip() or None, created_by=user.id)
     session.add(row)
     await session.flush()
+    from app.api.club_balance import service as balance
+
+    # Off the club's balance at once (batch 7): the next run pays the rest.
+    await balance.post(session, [balance.payout_entry(row, at=datetime.combine(body.paid_on, datetime.min.time(), IST))])
     await audit.record(
         session, actor=user, action="payout.record", entity_type="club", entity_id=club_id,
         summary=f"Recorded a payout of ₹{amount} to {club.name}"[:255],
@@ -503,6 +507,11 @@ async def void_payout(payout_id: int, body: VoidIn, session: SessionDep, user: M
     row.voided_at = datetime.now(timezone.utc)
     row.voided_by = user.id
     row.void_reason = body.reason.strip()
+    from app.api.club_balance import service as balance
+
+    # Its money back on the club's balance (batch 7), once.
+    if row.origin == "manual" or row.status in ("due", "sent"):
+        await balance.post(session, [balance.payout_back_entry(row, at=row.voided_at, note=row.void_reason)])
     await audit.record(
         session, actor=user, action="payout.void", entity_type="club", entity_id=row.club_id,
         summary=f"Voided a payout of ₹{_q(row.amount)} ({row.reference})"[:255],

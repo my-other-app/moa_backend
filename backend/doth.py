@@ -96,6 +96,8 @@ def start_loops() -> list[asyncio.Task]:
     from app.api.quests.sweep import sweep_loop as quests_sweep_loop
     # Event alerts: due digests handed to jobs, unconfirmed ones past a week deleted -- every ten minutes (batch 5).
     from app.api.event_alerts.sweep import sweep_loop as event_alerts_sweep_loop
+    # Club balances: platform-gateway sales, fees, refunds posted; the day's payout run after 06:00 IST -- every five minutes (batch 7).
+    from app.api.club_balance.service import loop as club_balance_loop
 
     return [
         asyncio.create_task(loop())
@@ -109,6 +111,7 @@ def start_loops() -> list[asyncio.Task]:
             posters_sweep_loop,
             quests_sweep_loop,
             event_alerts_sweep_loop,
+            club_balance_loop,
         )
     ]
 

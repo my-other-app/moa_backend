@@ -34,6 +34,7 @@ from app.api.analytics.router import router as analytics_router
 from app.api.club_designs.router import router as club_designs_router
 from app.api.doc_presets.router import router as doc_presets_router
 from app.api.finance.router import router as finance_router
+from app.api.club_balance.router import club_router as club_payouts_router
 from app.api.security.router import router as security_router
 from app.api.threads.router import public_router as threads_public_router, router as threads_router
 from app.api.reports.router import (
@@ -156,6 +157,7 @@ api_router.include_router(router=links_router, tags=["tracking-links"])
 api_router.include_router(router=discover_router, tags=["discover"])
 api_router.include_router(router=discover_admin_router, tags=["discover"])
 api_router.include_router(router=finance_router, tags=["finance"])
+api_router.include_router(router=club_payouts_router)
 # A club's mailbox (app/api/club_mailbox): before the threads' public
 # /clubs/{club_id}/threads, which would otherwise take /clubs/mailbox/threads,
 # and before club_router.

@@ -241,6 +241,9 @@ LOOPS = [
     # Event alerts: due digests handed to jobs, stale unconfirmed alerts deleted, every ten minutes (batch 5).
     Loop("event alerts", "app.api.event_alerts.sweep", "sweep_loop", lock_keys.EVENT_ALERTS_SWEEP, [("app.api.event_alerts.service", "hand_out")],
          kwargs={}, setup=_event_alerts_tick),
+    # Club balances: sources posted, the day's payout run when due (batch 7).
+    Loop("club balances", "app.api.club_balance.service", "loop", lock_keys.CLUB_BALANCE_SYNC, [("app.api.club_balance.service", "sync")],
+         runs=("club_balance.sync",)),
     Loop("popularity", "app.api.discover.counters", "check_loop", lock_keys.DISCOVER_POPULARITY, [("app.api.discover.popularity", "refresh")]),
     Loop("counters", "app.api.discover.counters", "check_loop", lock_keys.DISCOVER_COUNTERS,
          [("app.api.discover.counters", "reconcile"), ("app.api.discover.counters", "reconcile_more")], runs=("counters", "counters-posts")),

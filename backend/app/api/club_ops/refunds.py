@@ -138,7 +138,9 @@ def refund_out(r: ClubRefunds) -> dict:
     }
 
 
-def payment_out(log: PaymentLogs, order: PaymentOrders, reg: Optional[Reg], rows: list) -> dict:
+def payment_out(log: PaymentLogs, order: PaymentOrders, reg: Optional[Reg], rows: list, *, released: bool = False) -> dict:
+    """`released`: the event is past its payout hold (batch 7), so a refund of
+    a platform payment comes off the club's next payout."""
     return {
         "id": log.id, "registration_id": reg.id if reg is not None else None,
         "ticket_id": reg.ticket_id if reg is not None else None,
@@ -148,8 +150,18 @@ def payment_out(log: PaymentLogs, order: PaymentOrders, reg: Optional[Reg], rows
         "refundable": float(money.from_paise(refundable_paise(log, rows))),
         "method": log.payment_method, "status": _status_of(log, rows), "paid_at": log.created_at,
         "gateway": "club" if order.payment_gateway_id else "platform",
+        "from_next_payout": bool(released and not order.payment_gateway_id),
         "refunds": [refund_out(r) for r in rows],
     }
+
+
+async def payout_note(session, event: Events) -> dict:
+    """Batch 7, for the refund dialog: whether giving back money MyOtherApp's
+    Razorpay took is "taken from your next payout" (the event is past its
+    hold) or comes off what is still held for this event."""
+    from app.api.club_balance import service as balance
+
+    return await balance.event_paid_out_line(session, event)
 
 
 PAYMENT_STATUSES = ("all", "refunded", *[st.value for st in PaymentStatus])
@@ -208,14 +220,16 @@ async def event_payments(
         q = q.offset(offset).limit(limit)
     rows = (await session.execute(q)).all()
     refunds = await refunds_of(session, [log.id for log, _, _ in rows])
-    items = [payment_out(log, order, reg, refunds.get(log.id, [])) for log, order, reg in rows]
+    note = await payout_note(session, event)
+    items = [payment_out(log, order, reg, refunds.get(log.id, []), released=note["event_released"]) for log, order, reg in rows]
     totals = await payment_totals(session, event.id)
     if limit is None and status == "all" and not (search or "").strip():
         total = len(items)
     else:
         counted = _payments_where(payments_query(event.id), status, search).with_only_columns(func.count(PaymentLogs.id))
         total = int(await session.scalar(counted) or 0)
-    return {"items": items, "totals": totals, "total": total, "limit": limit, "offset": offset if limit is not None else 0}
+    return {"items": items, "totals": totals, "total": total, "limit": limit, "offset": offset if limit is not None else 0,
+            "payout": note}
 
 
 async def payment_row(session, event_id: int, payment_log_id, *, lock: bool = False):
@@ -230,7 +244,9 @@ async def payment_view(session, event_id: int, payment_log_id) -> Optional[dict]
     if row is None:
         return None
     log, order, reg = row
-    return payment_out(log, order, reg, (await refunds_of(session, [log.id])).get(log.id, []))
+    event = await session.scalar(select(Events).where(Events.id == event_id).execution_options(include_deleted=True))
+    released = (await payout_note(session, event))["event_released"] if event is not None else False
+    return payment_out(log, order, reg, (await refunds_of(session, [log.id])).get(log.id, []), released=released)
 
 
 # ─── Asking for one ──────────────────────────────────────────────────────
