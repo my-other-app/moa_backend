@@ -156,7 +156,7 @@ class ClubMailThreads(AbstractSQLModel, TimestampsMixin):
         Index("ix_club_mail_threads_club_folder_last", "club_id", "folder", text("last_message_at DESC NULLS LAST"), text("id DESC")),
         Index("ix_club_mail_threads_club_sent", "club_id", text("last_outbound_at DESC"), postgresql_where=text("last_outbound_at IS NOT NULL")),
         Index("ix_club_mail_threads_club_subject", "club_id", "subject_key"),
-        Index("ix_club_mail_threads_speaker", "club_id", "speaker_profile_id", text("last_message_at DESC"), text("id DESC"),
+        Index("ix_club_mail_threads_speaker", "club_id", "speaker_profile_id", text("last_message_at DESC NULLS LAST"), text("id DESC"),
               postgresql_where=text("speaker_profile_id IS NOT NULL")),
     )
 

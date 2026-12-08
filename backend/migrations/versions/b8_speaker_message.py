@@ -5,7 +5,7 @@ speaker (batch 8, owner decision of 8 Dec).
   foreign key to speaker_profiles ON DELETE SET NULL added NOT VALID, then
   validated.
 - ix_club_mail_threads_speaker (club_id, speaker_profile_id, last_message_at
-  DESC, id DESC) WHERE speaker_profile_id IS NOT NULL, CONCURRENTLY (an
+  DESC NULLS LAST, id DESC) WHERE speaker_profile_id IS NOT NULL, CONCURRENTLY (an
   INVALID leftover is rebuilt): the inbox filtered to one speaker.
 
 Revision ID: b8_speaker_message
@@ -38,7 +38,7 @@ def upgrade() -> None:
             op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {IX}")
         if not valid:
             op.execute(f"CREATE INDEX CONCURRENTLY {IX} ON club_mail_threads "
-                       "(club_id, speaker_profile_id, last_message_at DESC, id DESC) WHERE speaker_profile_id IS NOT NULL")
+                       "(club_id, speaker_profile_id, last_message_at DESC NULLS LAST, id DESC) WHERE speaker_profile_id IS NOT NULL")
 
 
 def downgrade() -> None:
