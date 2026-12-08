@@ -8,7 +8,8 @@ somebody looked, not who.
 
 from datetime import datetime, timezone
 
-from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, String, Text, text
+from sqlalchemy import JSON, Column, ForeignKey, Index, Integer, PrimaryKeyConstraint, String, Text, text
+from sqlalchemy.dialects.postgresql import JSONB
 from sqlalchemy.orm import relationship
 
 from app.core.utils.db_fields import TZAwareDateTime
@@ -50,4 +51,32 @@ class AdminNotifications(AbstractSQLModel):
         Index("ix_admin_notifications_read_created", "read_at", text("created_at DESC")),
         # The ten-minute duplicate check (admin_alerts.service.notify).
         Index("ix_admin_notifications_dedupe", "kind", "subscription_id", "created_at"),
+        # Each admin's own bell looks at the recent window only (migration b3_admin_alert_reads).
+        Index("ix_admin_notifications_created", "created_at"),
     )
+
+
+class AdminAlertState(AbstractSQLModel):
+    """One admin's own bell (G4): everything up to `read_through_id` is read
+    for them, and the kinds they muted ("Choose what I get"). The shared
+    `read_at` above is untouched: it still says somebody looked."""
+
+    __tablename__ = "admin_alert_state"
+
+    admin_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), primary_key=True)
+    read_through_id = Column(Integer, nullable=False, default=0, server_default="0")
+    muted_kinds = Column(JSONB, nullable=False, default=list, server_default=text("'[]'::jsonb"))
+    updated_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=text("now()"))
+
+
+class AdminAlertReads(AbstractSQLModel):
+    """One alert one admin read above their watermark. Cleared below it when
+    they mark all read, so the table stays a few rows per admin."""
+
+    __tablename__ = "admin_alert_reads"
+
+    admin_id = Column(Integer, ForeignKey("users.id", ondelete="CASCADE"), nullable=False)
+    alert_id = Column(Integer, ForeignKey("admin_notifications.id", ondelete="CASCADE"), nullable=False)
+    read_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=text("now()"))
+
+    __table_args__ = (PrimaryKeyConstraint("admin_id", "alert_id", name="pk_admin_alert_reads"),)

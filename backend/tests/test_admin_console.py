@@ -82,3 +82,38 @@ async def test_search_groups_and_caps(client, session, make_admin, make_club, ma
 
     only = (await client.get("/api/v1/admin/search", params={"q": "zephyrine", "groups": "clubs"}, headers=h)).json()
     assert set(only["groups"]) == {"clubs"}
+
+
+@pytest.mark.asyncio
+async def test_my_alerts_read_state_is_per_admin(client, session, make_admin, mint_token):
+    from app.api.admin_alerts.models import AdminNotifications
+
+    one = await make_admin(email="ma-one@example.com", role=AdminRoles.viewer)
+    two = await make_admin(email="ma-two@example.com", role=AdminRoles.support)
+    rows = [AdminNotifications(kind="payment_failed" if i % 2 else "club_applied", title=f"A{i}") for i in range(5)]
+    session.add_all(rows)
+    await session.commit()
+    h1, h2 = auth_header(await mint_token(one)), auth_header(await mint_token(two))
+
+    assert (await client.get("/api/v1/admin/my-alerts/unread-count", headers=h1)).json()["unread"] == 5
+    first = (await client.get("/api/v1/admin/my-alerts", params={"limit": 2}, headers=h1)).json()
+    assert len(first["items"]) == 2 and first["next_before"] == first["items"][-1]["id"]
+    rest = (await client.get("/api/v1/admin/my-alerts", params={"limit": 10, "before": first["next_before"]}, headers=h1)).json()
+    assert len(rest["items"]) == 3 and rest["next_before"] is None
+
+    r = await client.post(f"/api/v1/admin/my-alerts/{rows[0].id}/read", headers=h1)
+    assert r.json()["unread"] == 4
+    assert (await client.get("/api/v1/admin/my-alerts/unread-count", headers=h2)).json()["unread"] == 5
+
+    r = await client.post("/api/v1/admin/my-alerts/read-all", params={"kind": "payment_failed"}, headers=h1)
+    assert r.json()["unread"] == 2
+    r = await client.put("/api/v1/admin/my-alerts/prefs", json={"muted_kinds": ["club_applied"]}, headers=h2)
+    assert r.status_code == 200 and r.json()["muted_kinds"] == ["club_applied"]
+    assert (await client.get("/api/v1/admin/my-alerts/unread-count", headers=h2)).json()["unread"] == 2
+    assert (await client.put("/api/v1/admin/my-alerts/prefs", json={"muted_kinds": ["nope"]}, headers=h2)).status_code == 422
+
+    r = await client.post("/api/v1/admin/my-alerts/read-all", headers=h1)
+    assert r.json()["unread"] == 0
+    assert all(i["read"] for i in (await client.get("/api/v1/admin/my-alerts", headers=h1)).json()["items"])
+    shared = await session.scalar(__import__("sqlalchemy").select(AdminNotifications.read_at).where(AdminNotifications.id == rows[0].id))
+    assert shared is None

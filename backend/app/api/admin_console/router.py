@@ -4,6 +4,7 @@ from __future__ import annotations
 from typing import Optional
 
 from fastapi import APIRouter, Query
+from pydantic import BaseModel, Field
 
 from app.api.admin_console import needs_you as needs_you_mod
 from app.core.auth.dependencies import AdminAuth
@@ -45,3 +46,63 @@ async def admin_search(
 
     wanted = {g.strip() for g in groups.split(",")} if groups else None
     return await search_mod.search(session, q, per_group=per_group, groups=wanted)
+
+
+# ─── My alerts: each admin's own bell (G4) ──────────────────────────────────
+
+
+class MutedKindsIn(BaseModel):
+    muted_kinds: list[str] = Field(default_factory=list, max_length=100)
+
+
+@router.get("/my-alerts", summary="My bell: alerts with my own read state, newest first (keyset)")
+async def my_alerts(
+    session: SessionDep, user: AdminAuth,
+    unread: bool = Query(False), kind: Optional[str] = Query(None, max_length=40),
+    before: Optional[int] = Query(None, ge=1, description="next_before of the previous page"),
+    limit: int = Query(30, ge=1, le=100), include_muted: bool = Query(False),
+) -> dict:
+    from app.api.admin_console import my_alerts as mine
+
+    return await mine.list_mine(session, user.id, unread=unread, kind=kind, before=before, limit=limit, include_muted=include_muted)
+
+
+@router.get("/my-alerts/unread-count", summary="How many alerts are unread for me")
+async def my_alerts_unread(session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import my_alerts as mine
+
+    return {"unread": await mine.unread_count(session, user.id)}
+
+
+@router.post("/my-alerts/read-all", summary="Mark every alert (or one kind) read for me")
+async def my_alerts_read_all(session: SessionDep, user: AdminAuth, kind: Optional[str] = Query(None, max_length=40)) -> dict:
+    from app.api.admin_console import my_alerts as mine
+
+    updated = await mine.mark_all_read(session, user.id, kind=kind)
+    await session.commit()
+    return {"updated": updated, "unread": await mine.unread_count(session, user.id)}
+
+
+@router.post("/my-alerts/{alert_id}/read", summary="Mark one alert read for me")
+async def my_alerts_read_one(alert_id: int, session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import my_alerts as mine
+
+    await mine.mark_read(session, user.id, alert_id)
+    await session.commit()
+    return {"id": alert_id, "read": True, "unread": await mine.unread_count(session, user.id)}
+
+
+@router.get("/my-alerts/prefs", summary="Choose what I get: every kind, and which I muted")
+async def my_alerts_prefs(session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import my_alerts as mine
+
+    return await mine.prefs(session, user.id)
+
+
+@router.put("/my-alerts/prefs", summary="Mute kinds in my own bell (changes nobody else's)")
+async def my_alerts_set_prefs(body: MutedKindsIn, session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import my_alerts as mine
+
+    await mine.set_muted(session, user.id, body.muted_kinds)
+    await session.commit()
+    return await mine.prefs(session, user.id)
