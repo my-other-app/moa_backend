@@ -40,10 +40,13 @@ EXPECTED = {
 }
 
 _cache: dict = {"at": 0.0, "data": None, "asked_at": 0.0}
+#: When each template was last asked about on its own (batch 4 F).
+_asked_one: dict[str, float] = {}
 
 
 def reset_for_tests() -> None:
     _cache.update(at=0.0, data=None, asked_at=0.0)
+    _asked_one.clear()
 
 
 def _keys(waba_id: str = "") -> graph.Keys:
@@ -125,3 +128,36 @@ async def platform_templates(user: AdminAuth, refresh: bool = Query(False)) -> d
     data.setdefault("missing", [])
     _cache.update(at=now, data=data)
     return {**data, "expected": expected, "cached": False}
+
+
+@router.post("/templates/{name}/recheck", summary="Ask Meta again about one template (admin)")
+async def recheck_template(name: str, user: AdminAuth) -> dict:
+    """Delivery health's per-template "Ask Meta again" (batch 4 F, O2): reads
+    that template's status (every language) from Meta now and puts it in the
+    page's cached list. At most once a minute per template; reading only."""
+    if not whatsapp.configured():
+        raise CustomHTTPException(409, message="WhatsApp is not set up on this server.", error_code="WHATSAPP_OFF")
+    if not name or len(name) > 512:
+        raise CustomHTTPException(422, message="That is not a template name.", error_code="BAD_TEMPLATE_NAME")
+    now = time.monotonic()
+    if now - _asked_one.get(name, -REFRESH_EVERY) < REFRESH_EVERY:
+        raise CustomHTTPException(429, message="Meta was asked about this template under a minute ago.",
+                                  error_code="RECHECK_TOO_SOON")
+    _asked_one[name] = now
+    try:
+        waba = await _waba_id()
+        if not waba:
+            raise CustomHTTPException(409, message="The WhatsApp Business Account id is not known.", error_code="WABA_UNKNOWN")
+        rows = [_template_out(t) for t in await graph.list_templates(_keys(waba), name=name) if t.get("name") == name]
+    except graph.GraphError as exc:
+        raise CustomHTTPException(502, message=f"Meta did not answer: {exc.message}"[:300], error_code="META_UNREACHABLE")
+    from datetime import datetime, timezone
+
+    checked = datetime.now(timezone.utc).isoformat()
+    data = _cache.get("data")
+    if data is not None:
+        kept = [t for t in data.get("templates") or [] if t.get("name") != name]
+        data["templates"] = sorted(kept + rows, key=lambda t: (not t["expected"], t["name"] or "", t["language"] or ""))
+        have = {t["name"] for t in data["templates"]}
+        data["missing"] = [{"name": n, "purpose": p} for n, p in EXPECTED.items() if n not in have]
+    return {"name": name, "templates": rows, "found": bool(rows), "checked_at": checked}

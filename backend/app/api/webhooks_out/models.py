@@ -98,6 +98,9 @@ class WebhookEndpoints(AbstractSQLModel, TimestampsMixin):
     consecutive_failures = Column(Integer, nullable=False, default=0, server_default="0")
     last_success_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     last_failure_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: When an admin last told the club its endpoint is failing (delivery
+    #: health's "Tell the club", batch 4 F).
+    club_told_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_by_name = Column(String(120), nullable=True)
 

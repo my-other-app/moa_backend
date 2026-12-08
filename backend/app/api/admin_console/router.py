@@ -268,6 +268,15 @@ async def delivery_health(session: SessionDep, user: AdminAuth) -> dict:
     return await dh.delivery_health(session)
 
 
+@router.post("/delivery-health/webhooks/{endpoint_id}/tell-club", summary="Tell a club its webhook endpoint keeps failing (bell + mail; once a day)")
+async def delivery_health_tell_club(endpoint_id: str, request: Request, session: SessionDep, user: ModerateAuth) -> dict:
+    from app.api.admin_console import delivery_health as dh
+
+    out = await dh.tell_club(session, user, endpoint_id, request=request)
+    await session.commit()
+    return out
+
+
 # ─── Trash: badges and speakers (G28) ───────────────────────────────────────
 
 
