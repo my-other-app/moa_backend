@@ -2,7 +2,7 @@
 exact names: add fields, never rename them."""
 from typing import Literal, Optional
 
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 
 from app.api.agenda.schemas import AgendaItemOut
 from app.api.cohosts.schemas import CohostRefUrl
@@ -266,6 +266,13 @@ class EventContact(BaseModel):
     phone: Optional[str] = None
 
 
+class Rescheduled(BaseModel):
+    model_config = {"populate_by_name": True}
+
+    from_: str = Field(..., alias="from")
+    at: Optional[str] = None
+
+
 class PageEvent(BaseModel):
     """The event itself. Never the online joining link: that goes to those registered."""
     id: int
@@ -290,6 +297,9 @@ class PageEvent(BaseModel):
     #: The venue's street address and getting-there note, under the map (batch 5); null online.
     venue_address: Optional[str] = None
     venue_notes: Optional[str] = None
+    #: Moved to a new date after publishing (batch 5): {"from": the first
+    #: date, "at": when it moved}; null otherwise.
+    rescheduled: Optional[Rescheduled] = None
     has_fee: bool
     fee: Optional[float] = None
     has_prize: bool

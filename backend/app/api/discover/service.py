@@ -1603,6 +1603,8 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         # The line under the map (batch 5): none for an online event.
         venue_address=None if e.is_online else e.venue_address,
         venue_notes=None if e.is_online else e.venue_notes,
+        # Moved to a new date (batch 5): {from: the first date, at: when it moved}, else null.
+        rescheduled=dict(from_=_iso(e.rescheduled_from), at=_iso(e.rescheduled_at)) if e.rescheduled_from else None,
         has_fee=bool(e.has_fee), fee=float(e.reg_fee) if e.has_fee and e.reg_fee is not None else None,
         has_prize=bool(e.has_prize), prize_amount=float(e.prize_amount) if e.has_prize and e.prize_amount is not None else None,
         capacity=e.max_participants, going=going,

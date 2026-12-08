@@ -108,6 +108,11 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     venue_address = Column(String(300), nullable=True)
     venue_notes = Column(String(500), nullable=True)
     city_name = Column(String(80), nullable=True)
+    # Moved to a new date after it was published (batch 5, item 10): the
+    # first date it had ("Was: Sat 23 Jan") and when it moved. Set by
+    # events.service.note_reschedule; cleared when moved back.
+    rescheduled_from = Column(TZAwareDateTime(timezone=True), nullable=True)
+    rescheduled_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # Where the venue is, for "near you": read from location_link (a map
     # link) when it holds one, found from location_name by the geocoder when
     # it does not, or pinned by hand on the dashboard's map.

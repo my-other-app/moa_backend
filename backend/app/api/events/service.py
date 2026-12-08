@@ -86,6 +86,35 @@ def ensure_paid_events_allowed() -> None:
         raise CustomHTTPException(422, message="Paid events are switched off on the platform for now.", error_code="PAID_EVENTS_OFF")
 
 
+#: A start moved by less than this is a correction, not a new date.
+RESCHEDULE_MIN = timedelta(minutes=5)
+
+
+def note_reschedule(db_event, new_start, now: Optional[datetime] = None) -> None:
+    """Batch 5, item 10: a published event's start moved to a new date keeps
+    the first date it had (`rescheduled_from`, "Was: Sat 23 Jan") and when
+    it moved; moved back to that date, the notice goes. Drafts and events
+    already under way are not "rescheduled"."""
+    from app.api.closeout.models import EventStatus
+
+    old = db_event.event_datetime
+    now = now or datetime.now(timezone.utc)
+    if old is None or new_start is None or db_event.lifecycle is EventStatus.draft:
+        return
+    old, new_start = _utc(old), _utc(new_start)
+    if abs(new_start - old) < RESCHEDULE_MIN or old <= now:
+        return
+    first = _utc(db_event.rescheduled_from) if db_event.rescheduled_from else old
+    if abs(new_start - first) < RESCHEDULE_MIN:
+        db_event.rescheduled_from = db_event.rescheduled_at = None
+    else:
+        db_event.rescheduled_from, db_event.rescheduled_at = first, now
+
+
+def _utc(dt: datetime) -> datetime:
+    return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+
+
 def _venue_text(value, most: int):
     """A venue line as kept: spaces tidied, at most `most` characters; blank is None."""
     text = " ".join(str(value or "").split())
@@ -432,6 +461,7 @@ async def update_event(
             link = EventInterestsLink(event_id=event_id, interest_id=interest_id)
             session.add(link)
     db_event.name = event.name
+    note_reschedule(db_event, event.event_datetime)
     db_event.event_datetime = event.event_datetime
     db_event.duration = event.duration
     db_event.category_id = event.category_id

@@ -820,6 +820,9 @@ class EventDetailResponse(CustomBaseModel):
     city_name: str | None = Field(None)
     # The city as the breadcrumb shows it: {slug, name, state, known} (app/core/cities.py).
     city: dict | None = Field(None)
+    # Moved to a new date after publishing (batch 5): the first date it had, and when it moved.
+    rescheduled_from: datetime | None = Field(None)
+    rescheduled_at: datetime | None = Field(None)
     # The venue's pin for the dashboard's map, and where it came from:
     # 'manual', 'link' or 'geocoded' (null when there is no point yet).
     lat: float | None = Field(None)

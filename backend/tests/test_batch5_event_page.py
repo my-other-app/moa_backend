@@ -227,3 +227,35 @@ async def test_the_list_numbers_its_pages_and_a_page_too_deep_is_refused(client,
     deep = await client.get(f"{API}/events", params={"limit": 2, "page": service.MAX_OFFSET // 2 + 2})
     assert deep.status_code == 422 and deep.json()["errors"]["max_page"] == service.MAX_OFFSET // 2 + 1
     assert service.pager(5000, True, 0, 24, by_cursor=False) == {"page": 1, "pages": 42, "pages_capped": True, "max_page": 42}
+
+
+# ─── 10. Rescheduled ─────────────────────────────────────────────────────
+
+
+async def test_a_published_event_moved_to_a_new_date_says_so_and_moving_back_clears_it(client, session, make_club, mint_token):
+    from app.api.events.models import EventCategories
+
+    owner, club = await make_club(name="B5 Move Club", email="b5-move@example.com")
+    cat = EventCategories(name="B5 Move")
+    session.add(cat)
+    await session.commit()
+    h = auth_header(await mint_token(owner))
+    first = (datetime.now(timezone.utc) + timedelta(days=9)).replace(microsecond=0)
+    form = {"name": "B5 Move Night", "event_datetime": first.isoformat(), "duration": "2", "has_fee": "false",
+            "status": "published", "category_id": str(cat.id)}
+    made = (await client.post("/api/v1/events/create", data=form, headers=h)).json()
+    page = (await client.get(f"{API}/events/{made['slug']}")).json()["event"]
+    assert page["rescheduled"] is None
+    # A small correction is not a new date.
+    await client.put(f"/api/v1/events/update/{made['id']}", data={**form, "event_datetime": (first + timedelta(minutes=2)).isoformat()}, headers=h)
+    assert (await client.get(f"{API}/events/{made['slug']}")).json()["event"]["rescheduled"] is None
+    for days in (3, 5):
+        r = await client.put(f"/api/v1/events/update/{made['id']}", data={**form, "event_datetime": (first + timedelta(days=days)).isoformat()}, headers=h)
+        assert r.status_code == 200, r.text
+    moved = (await client.get(f"{API}/events/{made['slug']}")).json()["event"]["rescheduled"]
+    # The first date it had (after the small correction), not the one before the last move.
+    assert datetime.fromisoformat(moved["from"]) == first + timedelta(minutes=2) and moved["at"]
+    info = (await client.get(f"/api/v1/events/info/{made['id']}")).json()
+    assert datetime.fromisoformat(info["rescheduled_from"].replace("Z", "+00:00")) == first + timedelta(minutes=2)
+    await client.put(f"/api/v1/events/update/{made['id']}", data=form, headers=h)
+    assert (await client.get(f"{API}/events/{made['slug']}")).json()["event"]["rescheduled"] is None

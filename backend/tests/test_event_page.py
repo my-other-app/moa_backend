@@ -38,7 +38,7 @@ EVENT_KEYS = {
     # The link-preview picture: the poster made 1200 x 630 for social posting, null until made (app/api/social).
     "share_image_url",
     # Batch 5: the breadcrumb's city (app/core/cities.py), the venue's address and note.
-    "city", "venue_address", "venue_notes",
+    "city", "venue_address", "venue_notes", "rescheduled",
 }
 
 
