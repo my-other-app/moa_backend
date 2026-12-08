@@ -57,7 +57,8 @@ async def test_each_role_reaches_only_its_routes(client, make_admin, mint_token,
 def test_capability_matrix():
     finance, content = ROLE_CAPABILITIES[R.finance], ROLE_CAPABILITIES[R.content]
     assert finance == {"view", "manage_money", "handle_disputes", "see_internal"}
-    assert content == {"view", "moderate", "manage_content", "see_internal"}
+    # Content also pushes to everyone (batch 3, owner decision).
+    assert content == {"view", "moderate", "manage_content", "see_internal", "broadcast"}
     assert ROLE_CAPABILITIES[R.viewer] == {"view"}
     # Owner holds every capability any role has.
     assert set().union(*ROLE_CAPABILITIES.values()) == ROLE_CAPABILITIES[R.owner]

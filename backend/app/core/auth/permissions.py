@@ -37,8 +37,9 @@ RESET_CREDENTIALS = "reset_credentials"
 # the broadest action the API has: one response carries every user's details,
 # every payment and every password hash.
 EXPORT_DATA = "export_data"
-# A push to every device on the platform. Owner-only: it reaches every person
-# who ever installed the app, at once.
+# A push to every device on the platform: it reaches every person who ever
+# installed the app, at once. Owner and Content (owner decision, batch 3: the
+# push composer is Content's work), with a daily cap and the audit log.
 BROADCAST = "broadcast"
 # The admin portal's Sales and System groups (leads, team reports; admins,
 # activity log, jobs, developers, backups, settings). Every role but Viewer
@@ -57,7 +58,7 @@ ROLE_CAPABILITIES: dict[AdminRoles, set[str]] = {
     AdminRoles.finance: {VIEW, MANAGE_MONEY, HANDLE_DISPUTES, SEE_INTERNAL},
     # Catalogue and moderation: topics, badges, speakers, avatars,
     # announcements, flagged content.
-    AdminRoles.content: {VIEW, MODERATE, MANAGE_CONTENT, SEE_INTERNAL},
+    AdminRoles.content: {VIEW, MODERATE, MANAGE_CONTENT, SEE_INTERNAL, BROADCAST},
     AdminRoles.owner: {
         VIEW,
         MODERATE,

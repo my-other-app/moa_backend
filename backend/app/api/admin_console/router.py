@@ -8,7 +8,9 @@ from pydantic import BaseModel, Field
 
 from app.api.admin_console import needs_you as needs_you_mod
 from app.core.auth.dependencies import AdminAuth
-from app.core.auth.permissions import ContentAuth
+from app.api.admin_console.push import PUSH_RATE
+from app.core.auth.permissions import BroadcastAuth, ContentAuth
+from app.core.rate_limit import account_or_address, limiter
 from app.db.core import SessionDep
 
 router = APIRouter(prefix="/admin", tags=["admin-console"])
@@ -222,3 +224,35 @@ async def avatars_order(body: AvatarOrderIn, request: Request, session: SessionD
                        details={"ids": body.ids[:50]}, request=request)
     await session.commit()
     return {"ordered": n}
+
+
+# ─── Push to everyone (G17) ─────────────────────────────────────────────────
+
+
+class PushIn(BaseModel):
+    title: str = Field(..., min_length=1, max_length=50)
+    body: str = Field(..., min_length=1, max_length=150)
+    #: Where a tap opens: an app path ("/events/abc") or an https address.
+    link: Optional[str] = Field(None, max_length=500, pattern=r"^(/[^\s]*|https://[^\s]+)$")
+    #: Empty: everyone. Otherwise up to 4 topic ids.
+    topic_ids: list[int] = Field(default_factory=list, max_length=4)
+    image_url: Optional[str] = Field(None, max_length=1000, pattern=r"^https://[^\s]+$")
+    dry_run: bool = False
+    #: Only to my own devices; not counted against the day.
+    test: bool = False
+
+
+@router.get("/push", summary="Push composer: today's limit, what is left, reach of everyone, recent pushes")
+async def push_summary(session: SessionDep, user: BroadcastAuth) -> dict:
+    from app.api.admin_console import push
+
+    return await push.summary(session)
+
+
+@router.post("/push/broadcast", summary="Push to everyone or to topics (Content, Owner; daily cap; logged)")
+@limiter.limit(PUSH_RATE, key_func=account_or_address)
+async def push_broadcast(request: Request, body: PushIn, session: SessionDep, user: BroadcastAuth) -> dict:
+    from app.api.admin_console import push
+
+    return await push.send(session, user, title=body.title.strip(), body=body.body.strip(), link=body.link,
+                           topic_ids=body.topic_ids, dry_run=body.dry_run, test=body.test, image_url=body.image_url, request=request)

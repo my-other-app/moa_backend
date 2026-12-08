@@ -313,3 +313,37 @@ async def test_avatars_hide_order_usage(client, session, make_admin, make_user, 
     vh = auth_header(await mint_token(viewer))
     assert (await client.post(f"/api/v1/admin/avatars/{a.id}/show", headers=vh)).status_code == 403
     assert (await client.put("/api/v1/admin/avatars/order", json={"ids": [999999]}, headers=h)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_push_broadcast_dry_run_cap_and_roles(client, session, make_admin, make_user, mint_token, monkeypatch):
+    from app.api.admin_ops import runtime
+    from app.api.audit.models import AdminAuditLogs
+    from app.api.users.models import UserDeviceTokens
+
+    content = await make_admin(email="pu-content@example.com", role=AdminRoles.content)
+    support = await make_admin(email="pu-support@example.com", role=AdminRoles.support)
+    person = await make_user(email="pu-person@example.com")
+    session.add(UserDeviceTokens(user_id=person.id, fcm_token="tok-" + "x" * 40, platform="android"))
+    await session.commit()
+    h = auth_header(await mint_token(content))
+    body = {"title": "Hello", "body": "Big news", "link": "/events/abc"}
+
+    assert (await client.post("/api/v1/admin/push/broadcast", json=body, headers=auth_header(await mint_token(support)))).status_code == 403
+    dry = (await client.post("/api/v1/admin/push/broadcast", json={**body, "dry_run": True}, headers=h)).json()
+    assert dry["reach"]["devices"] == 1 and dry["left_today"] == 3
+    assert (await client.post("/api/v1/admin/push/broadcast", json={**body, "link": "javascript:x"}, headers=h)).status_code == 422
+
+    runtime._apply_values({"push_per_day": 1})
+    try:
+        sent = await client.post("/api/v1/admin/push/broadcast", json=body, headers=h)
+        assert sent.status_code == 200, sent.text
+        assert sent.json()["sent"] is True and sent.json()["left_today"] == 0
+        again = await client.post("/api/v1/admin/push/broadcast", json=body, headers=h)
+        assert again.status_code == 429 and again.json()["error_code"] == "PUSH_DAILY_LIMIT"
+        summary = (await client.get("/api/v1/admin/push", headers=h)).json()
+        assert summary["sent_today"] == 1 and summary["recent"][0]["link"] == "/events/abc"
+    finally:
+        runtime.reset_for_tests()
+    logged = await session.scalar(__import__("sqlalchemy").select(AdminAuditLogs).where(AdminAuditLogs.action == "push.broadcast"))
+    assert logged is not None and logged.actor_id == content.id
