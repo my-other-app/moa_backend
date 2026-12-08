@@ -133,6 +133,9 @@ class NotificationBroadcasts(AbstractSQLModel, TimestampsMixin):
     # Whom it went to: {"club": 12}, {"topics": [3, 5], "except_club": 12}, {"all": true}.
     audience = Column(JSONB, nullable=False)
     shared = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    #: An admin's push (batch 4 B): how many it reached when sent (devices
+    #: for everyone, people for topics), for its opened %. NULL otherwise.
+    reach = Column(Integer, nullable=True)
 
     from_club = relationship("Clubs", foreign_keys=[from_club_id])
     from_user = relationship("Users", foreign_keys=[from_user_id])
@@ -180,10 +183,27 @@ class NotificationBroadcastStates(AbstractSQLModel):
     broadcast_id = Column(UUID(as_uuid=True), ForeignKey("notification_broadcasts.id", ondelete="CASCADE"), primary_key=True)
     read_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     dismissed_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: Tapped the push (batch 4 B), and turned platform pushes off within a
+    #: day of it: each counted once per person (push_stats).
+    opened_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    turned_off_at = Column(TZAwareDateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         sa.Index("ix_notification_broadcast_states_broadcast", "broadcast_id"),
     )
+
+
+class PushStats(AbstractSQLModel):
+    """A push's opens and turn-offs (batch 4 B), in SHARDS rows per push
+    (user id mod SHARDS): a crore of taps in a minute is not one hot row.
+    Its figures are the sum of its rows."""
+
+    __tablename__ = "push_stats"
+
+    broadcast_id = Column(UUID(as_uuid=True), ForeignKey("notification_broadcasts.id", ondelete="CASCADE"), primary_key=True)
+    shard = Column(sa.SmallInteger, primary_key=True)
+    opened = Column(Integer, nullable=False, default=0, server_default="0")
+    turned_off = Column(Integer, nullable=False, default=0, server_default="0")
 
 
 class NotificationSettings(AbstractSQLModel):

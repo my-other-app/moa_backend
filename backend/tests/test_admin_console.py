@@ -336,6 +336,11 @@ async def test_push_broadcast_dry_run_cap_and_roles(client, session, make_admin,
 
     runtime._apply_values({"push_per_day": 1})
     try:
+        # A real send needs the typed word (batch 4 B); nothing is used up without it.
+        for word in (None, "send", "SENT"):
+            unconfirmed = await client.post("/api/v1/admin/push/broadcast", json={**body, "confirm": word}, headers=h)
+            assert unconfirmed.status_code == 422 and unconfirmed.json()["error_code"] == "CONFIRM_REQUIRED"
+        body = {**body, "confirm": "SEND"}
         sent = await client.post("/api/v1/admin/push/broadcast", json=body, headers=h)
         assert sent.status_code == 200, sent.text
         assert sent.json()["sent"] is True and sent.json()["left_today"] == 0
@@ -343,6 +348,19 @@ async def test_push_broadcast_dry_run_cap_and_roles(client, session, make_admin,
         assert again.status_code == 429 and again.json()["error_code"] == "PUSH_DAILY_LIMIT"
         summary = (await client.get("/api/v1/admin/push", headers=h)).json()
         assert summary["sent_today"] == 1 and summary["recent"][0]["link"] == "/events/abc"
+        assert (summary["recent"][0]["reach"], summary["recent"][0]["opened"]) == (1, 0)
+
+        # D30: the person taps it (twice: counted once) and turns platform pushes off.
+        ph = auth_header(await mint_token(person))
+        push_id = sent.json()["push_id"]
+        assert (await client.post("/api/v1/notifications/push-opened", json={"push_id": push_id}, headers=ph)).json() == {"counted": True}
+        assert (await client.post("/api/v1/notifications/push-opened", json={"push_id": push_id}, headers=ph)).json() == {"counted": False}
+        assert (await client.post("/api/v1/notifications/push-opened", json={"push_id": "new_event:1"}, headers=ph)).json() == {"counted": False}
+        assert (await client.patch("/api/v1/notifications/settings", json={"platform": False}, headers=ph)).status_code == 200
+        assert (await client.patch("/api/v1/notifications/settings", json={"platform": True}, headers=ph)).status_code == 200
+        assert (await client.patch("/api/v1/notifications/settings", json={"platform": False}, headers=ph)).status_code == 200
+        row = (await client.get("/api/v1/admin/push", headers=h)).json()["recent"][0]
+        assert (row["opened"], row["opened_pct"], row["turned_off"]) == (1, 100.0, 1)
     finally:
         runtime.reset_for_tests()
     logged = await session.scalar(__import__("sqlalchemy").select(AdminAuditLogs).where(AdminAuditLogs.action == "push.broadcast"))

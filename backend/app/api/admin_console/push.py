@@ -10,6 +10,9 @@ use of POST /notifications/test/send-all (which stays, for old clients).
 - `dry_run`: nothing is sent; answers how many devices (everyone) or people
   (topics) it would reach and how many pushes are left today.
 - `test`: sent only to the acting admin's own devices; not counted.
+- A real send needs `confirm` = "SEND", typed by the admin (batch 4 B).
+- Each recent push shows its reach, opens (and opened %) and how many turned
+  platform pushes off within a day of it (push_stats, D30).
 - The send itself is the existing fan-out (app.core.notifications.fanout.
   announce): a broadcast row, then jobs of FCM_BATCH devices each (or one
   FCM topic send with PUSH_TOPICS), after the response. The deep link goes in
@@ -101,19 +104,30 @@ async def summary(session) -> dict:
     from app.api.notifications.models import NotificationBroadcasts as B
 
     limit, sent = daily_limit(), await sent_today(session)
-    recent = (await session.execute(select(B.id, B.title, B.description, B.audience, B.created_at, B.from_user_id, B.data)
+    from app.api.admin_console import push_stats
+
+    recent = (await session.execute(select(B.id, B.title, B.description, B.audience, B.created_at, B.from_user_id, B.data, B.reach)
               .where(B.type == KIND, B.from_user_id.isnot(None)).order_by(B.created_at.desc()).limit(10))).all()
+    stats = await push_stats.figures(session, [r.id for r in recent])
     return {
         "limit_per_day": limit, "sent_today": sent, "left_today": max(0, limit - sent),
         "reach": await reach(session, []),
         "recent": [{"id": str(r.id), "title": r.title, "body": r.description, "audience": r.audience,
                     "link": (r.data or {}).get("link") if isinstance(r.data, dict) else None,
-                    "created_at": r.created_at.isoformat() if r.created_at else None, "by_user_id": r.from_user_id} for r in recent],
+                    "created_at": r.created_at.isoformat() if r.created_at else None, "by_user_id": r.from_user_id,
+                    # D30: opens (taps) and turn-offs within a day, each person once.
+                    "reach": r.reach, "opened": stats.get(r.id, (0, 0))[0],
+                    "opened_pct": push_stats.opened_pct(stats.get(r.id, (0, 0))[0], r.reach),
+                    "turned_off": stats.get(r.id, (0, 0))[1]} for r in recent],
     }
 
 
+#: What the admin types to send for real (batch 4 B).
+CONFIRM_WORD = "SEND"
+
+
 async def send(session, admin, *, title: str, body: str, link: Optional[str], topic_ids: list[int], dry_run: bool,
-               test: bool, image_url: Optional[str] = None, request=None) -> dict:
+               test: bool, image_url: Optional[str] = None, request=None, confirm: Optional[str] = None) -> dict:
     from app.api.audit import service as audit
     from app.core.notifications import delivery, fanout
     from app.core.notifications import service as push
@@ -132,6 +146,9 @@ async def send(session, admin, *, title: str, body: str, link: Optional[str], to
         return {"dry_run": True, "reach": await reach(session, [t.id for t in topics]), "limit_per_day": limit,
                 "sent_today": used, "left_today": max(0, limit - used)}
 
+    if (confirm or "").strip() != CONFIRM_WORD:
+        raise CustomHTTPException(422, message=f"Type {CONFIRM_WORD} to send this push.", error_code="CONFIRM_REQUIRED",
+                                  errors={"field": "confirm"})
     await session.execute(sa.text("SELECT pg_advisory_xact_lock(:k)"), {"k": _LOCK})
     used = await sent_today(session)
     if used >= limit:
@@ -149,5 +166,10 @@ async def send(session, admin, *, title: str, body: str, link: Optional[str], to
         ok = await fanout.announce(session, b, condition=delivery.condition([delivery.topic_topic(t.slug) for t in topics]))
     else:
         ok = await fanout.announce(session, b, topic=delivery.ALL_TOPIC)
+    if ok:
+        from app.api.admin_console import push_stats
+
+        await push_stats.keep_reach(session, b.push_id, reached.get("people") if topics else reached.get("devices"))
+        await session.commit()
     return {"sent": bool(ok), "push_id": b.push_id, "reach": reached, "limit_per_day": limit, "sent_today": used + 1,
             "left_today": max(0, limit - used - 1), "at": datetime.now(timezone.utc).isoformat()}

@@ -240,6 +240,8 @@ class PushIn(BaseModel):
     dry_run: bool = False
     #: Only to my own devices; not counted against the day.
     test: bool = False
+    #: A real send: the admin types "SEND" (batch 4 B). Not needed for dry_run or test.
+    confirm: Optional[str] = Field(None, max_length=10)
 
 
 @router.get("/push", summary="Push composer: today's limit, what is left, reach of everyone, recent pushes")
@@ -255,7 +257,8 @@ async def push_broadcast(request: Request, body: PushIn, session: SessionDep, us
     from app.api.admin_console import push
 
     return await push.send(session, user, title=body.title.strip(), body=body.body.strip(), link=body.link,
-                           topic_ids=body.topic_ids, dry_run=body.dry_run, test=body.test, image_url=body.image_url, request=request)
+                           topic_ids=body.topic_ids, dry_run=body.dry_run, test=body.test, image_url=body.image_url, request=request,
+                           confirm=body.confirm)
 
 
 @router.get("/delivery-health", summary="Delivery health: email delivered % (7 days), blocked addresses, WhatsApp templates, failing club webhooks")

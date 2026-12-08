@@ -2,7 +2,7 @@ from typing import List, Optional
 from urllib.parse import urlencode
 
 from fastapi import APIRouter, Depends, Query, Request, Response
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from app.config import settings
 from app.core.auth.dependencies import UserAuth, AdminAuth
 from app.core.response.pagination import PaginationParams, paginated_response
@@ -158,9 +158,31 @@ async def set_my_switches(body: SwitchesBody, session: SessionDep, user: UserAut
     the topics of your interests; platform: the platform's announcements.
     Off drops the kind's topics from GET /notifications/topics (and takes
     your devices out of them) and its lines from your inbox."""
+    was_on = (await topic_lists.switches(session, user.id))["platform"] if body.platform is False else False
     out = await topic_lists.set_switches(session, user.id, body.model_dump(exclude_none=True))
+    if was_on and not out["platform"]:
+        # D30: put on the admin push of the last day, if any (batch 4 B).
+        from app.api.admin_console import push_stats
+
+        await push_stats.turned_off(session, user.id)
     await session.commit()
     return SwitchesResponse(**out)
+
+
+class PushOpenedBody(BaseModel):
+    push_id: str = Field(..., min_length=1, max_length=64)
+
+
+@router.post("/push-opened", summary="The app tells us a push was tapped (its push_id)")
+@limiter.limit("60/minute", key_func=account_or_address)
+async def push_opened(request: Request, body: PushOpenedBody, session: SessionDep, user: UserAuth) -> dict:
+    """Counted once per person, for admin pushes only (the opened % on the
+    admin's push list); anything else is accepted and ignored."""
+    from app.api.admin_console import push_stats
+
+    counted = await push_stats.opened(session, user.id, body.push_id)
+    await session.commit()
+    return {"counted": counted}
 
 
 @router.get("/mutes/clubs/{club_id}", response_model=MuteResponse, summary="Whether you muted a club")
