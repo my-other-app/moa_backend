@@ -131,6 +131,8 @@ class LeadActivities(AbstractSQLModel):
     __table_args__ = (
         sa.CheckConstraint(_in("kind", ACTIVITY_KINDS), name="ck_lead_activities_kind"),
         sa.Index("ix_lead_activities_lead", "lead_id", "occurred_at"),
+        # My week: stage changes I made (migration b3_my_week_ix).
+        sa.Index("ix_lead_activities_author_stage", "author_id", "occurred_at", postgresql_where=sa.text("kind = 'stage_change'")),
         sa.Index(
             "uq_lead_activities_mail", "lead_id", "provider", "provider_message_id", unique=True,
             postgresql_where=sa.text("provider_message_id IS NOT NULL"),
@@ -179,6 +181,8 @@ class FollowUps(AbstractSQLModel):
         sa.CheckConstraint("(lead_id IS NULL) <> (case_id IS NULL)", name="ck_follow_ups_one_parent"),
         # My day and the badge: each person's open ones by date.
         sa.Index("ix_follow_ups_open", "owner_id", "due_at", postgresql_where=sa.text("NOT done")),
+        # My week: mine due in a week, done or not (migration b3_my_week_ix).
+        sa.Index("ix_follow_ups_owner_due", "owner_id", "due_at"),
         sa.Index("ix_follow_ups_lead", "lead_id", postgresql_where=sa.text("lead_id IS NOT NULL")),
         sa.Index("ix_follow_ups_case", "case_id", postgresql_where=sa.text("case_id IS NOT NULL")),
     )

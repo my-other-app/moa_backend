@@ -106,3 +106,10 @@ async def my_alerts_set_prefs(body: MutedKindsIn, session: SessionDep, user: Adm
     await mine.set_muted(session, user.id, body.muted_kinds)
     await session.commit()
     return await mine.prefs(session, user.id)
+
+
+@router.get("/my-week", summary="My day's This week: cases solved, first reply median, follow-ups done, leads moved")
+async def my_week(session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import my_week as week
+
+    return await week.my_week(session, user.id)

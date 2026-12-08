@@ -117,3 +117,32 @@ async def test_my_alerts_read_state_is_per_admin(client, session, make_admin, mi
     assert all(i["read"] for i in (await client.get("/api/v1/admin/my-alerts", headers=h1)).json()["items"])
     shared = await session.scalar(__import__("sqlalchemy").select(AdminNotifications.read_at).where(AdminNotifications.id == rows[0].id))
     assert shared is None
+
+
+@pytest.mark.asyncio
+async def test_my_week_counts_my_own_work(client, session, make_admin, mint_token):
+    from datetime import timedelta
+
+    from app.api.admin_console.my_week import week_bounds
+    from app.api.leads.models import FollowUps
+    from app.api.support.models import SupportCases
+
+    me = await make_admin(email="mw-me@example.com", role=AdminRoles.support)
+    other = await make_admin(email="mw-other@example.com", role=AdminRoles.support)
+    lo, _ = week_bounds()
+    at = lo + timedelta(minutes=30)
+    mine = SupportCases(subject="a", channel="manual", requester_kind="user", assignee_id=me.id, status="resolved",
+                        created_at=lo, first_replied_at=at, resolved_at=at)
+    session.add_all([mine, SupportCases(subject="b", channel="manual", requester_kind="user", assignee_id=other.id,
+                                        status="resolved", created_at=lo, resolved_at=at)])
+    await session.flush()
+    session.add_all([
+        FollowUps(kind="call", title="x", due_at=at, owner_id=me.id, done=True, done_at=at, case_id=mine.id),
+        FollowUps(kind="call", title="y", due_at=at, owner_id=me.id, case_id=mine.id),
+    ])
+    await session.commit()
+    body = (await client.get("/api/v1/admin/my-week", headers=auth_header(await mint_token(me)))).json()
+    week = body["this_week"]
+    assert week["cases_solved"] == 1 and week["first_reply_median_h"] == 0.5
+    assert week["follow_ups"] == {"done": 1, "of": 2} and week["leads_moved"] == 0
+    assert body["last_week"]["cases_solved"] == 0

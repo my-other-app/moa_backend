@@ -212,6 +212,9 @@ class SupportCases(AbstractSQLModel):
         sa.Index("ix_support_cases_resolved", "resolved_at", postgresql_where=sa.text("status = 'resolved'")),
         sa.Index("ix_support_cases_closed", "closed_at", postgresql_where=sa.text("status = 'closed' AND purged_at IS NULL")),
         sa.Index("ix_support_cases_requester_email", sa.text("lower(requester_email)")),
+        # My week (migration b3_my_week_ix): what I solved, and my first replies.
+        sa.Index("ix_support_cases_assignee_resolved", "assignee_id", "resolved_at", postgresql_where=sa.text("resolved_at IS NOT NULL")),
+        sa.Index("ix_support_cases_assignee_first_reply", "assignee_id", "first_replied_at", postgresql_where=sa.text("first_replied_at IS NOT NULL")),
     )
 
 
