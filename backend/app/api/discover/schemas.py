@@ -174,6 +174,17 @@ class EventSearch(BaseModel):
     topics: list[SearchTopic] = []
     # Pass as `after` for the next page (offset stops at 1,000); null on the last page.
     next_cursor: Optional[str] = None
+    #: The order used: the one asked for, or what it fell back to (relevance
+    #: without words and distance without a place are date). Null from the
+    #: search engine's answers, which keep the order asked for.
+    sort: Optional[str] = None
+    #: The numbered pager (batch 5): this page's number (null on a cursor
+    #: page), how many pages (capped at `max_page`, `pages_capped` then, or
+    #: when the total is capped), and the deepest page a number reaches.
+    page: Optional[int] = None
+    pages: int = 0
+    pages_capped: bool = False
+    max_page: int = 0
 
 
 class ClubEvents(BaseModel):

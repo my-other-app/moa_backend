@@ -203,3 +203,27 @@ async def test_the_organiser_card_counts_public_events_and_says_where_to_write(c
     assert c["events_count"] == 4  # the coming one and three held; never the draft
     assert c["events_last_year"] == 3 and c["events_per_month"] == 0.2
     assert c["message"] == {"kind": "email", "address": "hello@b5circuit.example"}
+
+
+# ─── 7. The events list's pager ──────────────────────────────────────────
+
+
+async def test_the_list_numbers_its_pages_and_a_page_too_deep_is_refused(client, session, page_world, make_event):
+    from app.api.discover import service
+
+    club, owner, now = page_world["club"], page_world["owner"], page_world["now"]
+    for i in range(4):
+        await make_event(club=club, created_by=owner, name=f"B5 Pager {i}", event_datetime=now + timedelta(days=10 + i), lifecycle=EventStatus.published)
+    await session.commit()
+    first = (await client.get(f"{API}/events", params={"q": "B5 Pager", "limit": 2, "sort": "date"})).json()
+    assert (first["total"], first["page"], first["pages"], first["pages_capped"], first["sort"]) == (4, 1, 2, False, "date")
+    assert first["max_page"] == service.MAX_OFFSET // 2 + 1
+    second = (await client.get(f"{API}/events", params={"q": "B5 Pager", "limit": 2, "sort": "date", "page": 2})).json()
+    assert second["offset"] == 2 and second["page"] == 2
+    assert [i["name"] for i in second["items"]] == ["B5 Pager 2", "B5 Pager 3"]
+    # By cursor: no page number.
+    by_cursor = (await client.get(f"{API}/events", params={"q": "B5 Pager", "limit": 2, "sort": "date", "after": first["next_cursor"]})).json()
+    assert by_cursor["page"] is None and [i["name"] for i in by_cursor["items"]] == ["B5 Pager 2", "B5 Pager 3"]
+    deep = await client.get(f"{API}/events", params={"limit": 2, "page": service.MAX_OFFSET // 2 + 2})
+    assert deep.status_code == 422 and deep.json()["errors"]["max_page"] == service.MAX_OFFSET // 2 + 1
+    assert service.pager(5000, True, 0, 24, by_cursor=False) == {"page": 1, "pages": 42, "pages_capped": True, "max_page": 42}

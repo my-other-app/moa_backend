@@ -105,6 +105,8 @@ async def events(
     offset: int = Offset,
     limit: int = Query(24, ge=1, le=60),
     after: Optional[str] = After,
+    page: Optional[int] = Query(None, ge=1, description="The numbered pager's page (1 is the first): offset = (page - 1) × limit; "
+                                "at most `max_page`. Wins over `offset`; `after` wins over both"),
 ) -> EventSearch:
     """`from`/`to`: an event matches if it touches [from 00:00, to + 1 day
     00:00) in India. 422 when `from` is after `to` or the range covers more
@@ -112,12 +114,22 @@ async def events(
     that interest or any under that topic; a topic no live one has finds
     nothing. Beside `categories`, `topics`: every topic with what is on in it."""
     service.date_range(from_, to)  # a 422 before anything is looked up
+    if page is not None and not after:
+        offset = (page - 1) * limit
+        if offset > service.MAX_OFFSET:
+            from app.response import CustomHTTPException
+
+            raise CustomHTTPException(422, message="That page is too deep: go on from the last page with the list's cursor.",
+                                      error_code="PAGE_TOO_DEEP", errors={"max_page": service.MAX_OFFSET // limit + 1})
     where = await geo.where(request, lat, lng)
-    return EventSearch(**await service.search_events(
+    found = await service.search_events(
         session, where, q=q, when=when, category=category, type_=type_, price=price,
         radius_km=radius_km, sort=sort, offset=offset, limit=limit, from_=from_, to=to, after=after,
         topic=topic, interest=interest,
-    ))
+    )
+    # The numbered pager (batch 5): "Showing 1–12 of 124", pages 1 … n.
+    found.update(service.pager(found["total"], found.get("total_capped", False), found["offset"], found["limit"], by_cursor=bool(after)))
+    return EventSearch(**found)
 
 
 @router.get("/calendar", summary="How many events each day of a month has, with the search's filters")

@@ -952,7 +952,22 @@ async def search_events(
     return dict(
         items=[card(e, now, going.get(e.id, 0), _event_km(e, here), topics.get(e.id), left.get(e.id), extras.cohosts.get(e.id), extras.applied.get(e.id)) for e in page],
         total=total, total_capped=capped, offset=offset, limit=limit, where=where, categories=cats,
-        topics=await topic_refs.facet(session, now), next_cursor=next_cursor,
+        topics=await topic_refs.facet(session, now), next_cursor=next_cursor, sort=sort,
+    )
+
+
+def pager(total: int, capped: bool, offset: int, limit: int, *, by_cursor: bool) -> dict:
+    """The numbered pager's numbers (batch 5, item 7): this page (null on a
+    cursor page, which has no number), how many pages there are, and the
+    deepest a number may go (offset stops at MAX_OFFSET; past it the list
+    goes on by cursor, "Load more"). With a capped total the page count is
+    the cap's, flagged `pages_capped` ("1, 2, … 42+")."""
+    limit = max(1, limit)
+    max_page = MAX_OFFSET // limit + 1
+    pages = -(-total // limit) if total else 0
+    return dict(
+        page=None if by_cursor else offset // limit + 1,
+        pages=min(pages, max_page), pages_capped=bool(capped) or pages > max_page, max_page=max_page,
     )
 
 
