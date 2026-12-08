@@ -811,7 +811,8 @@ async def select_avatar(session: AsyncSession, user_id: int, avatar_id: int | No
     avatar = None
     if avatar_id is not None:
         avatar = await session.scalar(
-            select(UserAvatars).where(UserAvatars.id == avatar_id, UserAvatars.is_deleted == False)  # noqa: E712
+            select(UserAvatars).where(UserAvatars.id == avatar_id, UserAvatars.is_deleted == False,  # noqa: E712
+                                      UserAvatars.is_hidden == False)  # noqa: E712
         )
         if avatar is None:
             raise CustomHTTPException(
@@ -1159,8 +1160,9 @@ async def list_avatars(session: AsyncSession):
     an admin renamed or replaced moved to the end."""
     query = (
         select(UserAvatars)
-        .where(UserAvatars.is_deleted == False)  # noqa: E712
-        .order_by(UserAvatars.id)
+        .where(UserAvatars.is_deleted == False, UserAvatars.is_hidden == False)  # noqa: E712
+        # The admins' order (Avatars page), then the rest as added.
+        .order_by(UserAvatars.position.asc().nullslast(), UserAvatars.id)
     )
     return await session.scalars(query)
 

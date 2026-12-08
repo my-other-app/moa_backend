@@ -89,6 +89,10 @@ class UserAvatars(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         ),
         nullable=False,
     )
+    #: Hidden: not offered to pick (people who have it keep it). Batch 3, AV1.
+    is_hidden = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    #: The order offered (1 first; the first 12 at sign-up); null after the ordered ones, by id.
+    position = Column(Integer, nullable=True)
 
 
 class Users(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
@@ -285,6 +289,8 @@ class UserProfiles(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
 
     __table_args__ = (
         sa.Index("ix_user_profiles_user", "user_id"),
+        # Avatars page: people using each avatar (migration b3_avatars).
+        sa.Index("ix_user_profiles_avatar", "avatar_id", postgresql_where=sa.text("avatar_id IS NOT NULL AND NOT is_deleted")),
         # One live profile per account. Two requests making the first one at
         # once used to make two, and which one an account showed was then
         # whichever Postgres returned first.

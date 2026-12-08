@@ -284,3 +284,32 @@ async def test_platform_rules_settings(client, session, make_admin, mint_token):
         assert _approval_needed() is False
     finally:
         runtime.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_avatars_hide_order_usage(client, session, make_admin, make_user, mint_token):
+    from app.api.users.models import UserAvatars, UserProfiles
+
+    content = await make_admin(email="av-content@example.com", role=AdminRoles.content)
+    viewer = await make_admin(email="av-viewer@example.com", role=AdminRoles.viewer)
+    base = UserAvatars.__table__.c["image"].type.base_path.rstrip("/")
+    a, b, c = (UserAvatars(name=n, image=f"{base}/v-{n * 32}.png") for n in ("a", "b", "c"))
+    session.add_all([a, b, c])
+    await session.flush()
+    person = await make_user(email="av-person@example.com")
+    session.add(UserProfiles(user_id=person.id, full_name="P", avatar_id=b.id))
+    await session.commit()
+    a, b, c = (type("A", (), {"id": x.id}) for x in (a, b, c))
+    session.expire_all()
+    h = auth_header(await mint_token(content))
+
+    assert (await client.put("/api/v1/admin/avatars/order", json={"ids": [c.id, a.id]}, headers=h)).json()["ordered"] == 2
+    assert (await client.post(f"/api/v1/admin/avatars/{a.id}/hide", headers=h)).json()["is_hidden"] is True
+    public = [x["id"] for x in (await client.get("/api/v1/user/avatar/list")).json()]
+    assert public == [c.id, b.id]
+    page = (await client.get("/api/v1/admin/avatars", headers=h)).json()
+    assert [x["id"] for x in page["items"]] == [c.id, a.id, b.id]
+    assert page["kpis"]["people_using_an_avatar"] == 1 and page["kpis"]["most_picked"]["id"] == b.id and page["kpis"]["hidden"] == 1
+    vh = auth_header(await mint_token(viewer))
+    assert (await client.post(f"/api/v1/admin/avatars/{a.id}/show", headers=vh)).status_code == 403
+    assert (await client.put("/api/v1/admin/avatars/order", json={"ids": [999999]}, headers=h)).status_code == 422

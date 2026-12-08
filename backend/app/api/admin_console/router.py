@@ -8,6 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.admin_console import needs_you as needs_you_mod
 from app.core.auth.dependencies import AdminAuth
+from app.core.auth.permissions import ContentAuth
 from app.db.core import SessionDep
 
 router = APIRouter(prefix="/admin", tags=["admin-console"])
@@ -174,3 +175,50 @@ async def club_checks_one(club_id: int, session: SessionDep, user: AdminAuth) ->
     if not found:
         raise CustomHTTPException(404, message="There's no such club.", error_code="CLUB_NOT_FOUND")
     return found[0]
+
+
+# ─── Avatars: hide, order, usage (G16) ─────────────────────────────────────
+
+
+class AvatarOrderIn(BaseModel):
+    ids: list[int] = Field(..., max_length=500)
+
+
+@router.get("/avatars", summary="Every avatar with people using it, hidden or shown, in the order offered")
+async def avatars_list(session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import avatars
+
+    return await avatars.listing(session)
+
+
+async def _avatar_hidden(session, user, request, avatar_id: int, hidden: bool) -> dict:
+    from app.api.admin_console import avatars
+    from app.api.audit import service as audit
+
+    row = await avatars.set_hidden(session, avatar_id, hidden)
+    await audit.record(session, actor=user, action="avatar.hide" if hidden else "avatar.show", entity_type="avatar",
+                       entity_id=avatar_id, summary=f"{'Hid' if hidden else 'Showed'} avatar “{row.name}”", request=request)
+    await session.commit()
+    return {"id": row.id, "is_hidden": bool(row.is_hidden)}
+
+
+@router.post("/avatars/{avatar_id}/hide", summary="Hide an avatar: no longer offered (people who have it keep it)")
+async def avatar_hide(avatar_id: int, request: Request, session: SessionDep, user: ContentAuth) -> dict:
+    return await _avatar_hidden(session, user, request, avatar_id, True)
+
+
+@router.post("/avatars/{avatar_id}/show", summary="Offer a hidden avatar again")
+async def avatar_show(avatar_id: int, request: Request, session: SessionDep, user: ContentAuth) -> dict:
+    return await _avatar_hidden(session, user, request, avatar_id, False)
+
+
+@router.put("/avatars/order", summary="The order avatars are offered in (the first 12 at sign-up)")
+async def avatars_order(body: AvatarOrderIn, request: Request, session: SessionDep, user: ContentAuth) -> dict:
+    from app.api.admin_console import avatars
+    from app.api.audit import service as audit
+
+    n = await avatars.reorder(session, body.ids)
+    await audit.record(session, actor=user, action="avatar.reorder", entity_type="avatar", summary=f"Reordered {n} avatars",
+                       details={"ids": body.ids[:50]}, request=request)
+    await session.commit()
+    return {"ordered": n}
