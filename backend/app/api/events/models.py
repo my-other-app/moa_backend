@@ -101,6 +101,13 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     about = Column(String, nullable=True)
     location_name = Column(String, nullable=True)
     location_link = Column(String, nullable=True)
+    # The venue's street address and a note for getting there ("Gate 2, the
+    # lift to the 3rd floor"), shown under the map (batch 5, item 5); and the
+    # city the club types when the venue's words do not say it (the
+    # breadcrumb's city otherwise comes from the venue: app/core/cities.py).
+    venue_address = Column(String(300), nullable=True)
+    venue_notes = Column(String(500), nullable=True)
+    city_name = Column(String(80), nullable=True)
     # Where the venue is, for "near you": read from location_link (a map
     # link) when it holds one, found from location_name by the geocoder when
     # it does not, or pinned by hand on the dashboard's map.

@@ -150,3 +150,40 @@ async def test_the_club_saves_an_ordered_faq_and_the_public_reads_it(client, ses
     assert [i["answer"] for i in page["faq"]] == ["Bring one if you can.", "Yes."]
     too_many = {"items": [{"question": f"Q{i}", "answer": "A"} for i in range(31)]}
     assert (await client.put(f"/api/v1/events/{e.id}/faq", json=too_many, headers=h)).status_code == 422
+
+
+# ─── 5. Venue address and notes (and the typed city) ─────────────────────
+
+
+async def test_the_venue_address_note_and_city_are_saved_shown_and_cleared(client, session, make_club, mint_token):
+    from app.api.events.models import EventCategories
+
+    owner, club = await make_club(name="B5 Venue Club", email="b5-venue@example.com")
+    cat = EventCategories(name="B5 Venue")
+    session.add(cat)
+    await session.commit()
+    h = auth_header(await mint_token(owner))
+    form = {
+        "name": "B5 Venue Night", "event_datetime": (datetime.now(timezone.utc) + timedelta(days=9)).isoformat(), "duration": "2",
+        "has_fee": "false", "status": "published", "category_id": str(cat.id), "location_name": "Thuruthu Coworks",
+    }
+    made = await client.post("/api/v1/events/create", data={
+        **form, "venue_address": "  12 MG Road,\n Panampilly Nagar ", "venue_notes": "Gate 2, lift to the 3rd floor", "city_name": "Ernakulam",
+    }, headers=h)
+    assert made.status_code in (200, 201), made.text
+    event_id, slug = made.json()["id"], made.json()["slug"]
+    assert made.json()["venue_address"] == "12 MG Road, Panampilly Nagar"
+    info = (await client.get(f"/api/v1/events/info/{event_id}")).json()
+    assert info["venue_notes"] == "Gate 2, lift to the 3rd floor" and info["city_name"] == "Ernakulam"
+    assert info["city"]["slug"] == "kochi"
+    page = (await client.get(f"{API}/events/{slug}")).json()["event"]
+    assert page["venue_address"] == "12 MG Road, Panampilly Nagar" and page["venue_notes"].startswith("Gate 2")
+    assert page["city"]["slug"] == "kochi"
+    # Left out: kept. Named in clear_fields: emptied.
+    r = await client.put(f"/api/v1/events/update/{event_id}", data={**form, "name": "B5 Venue Night 2"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["venue_address"] == "12 MG Road, Panampilly Nagar"
+    r = await client.put(f"/api/v1/events/update/{event_id}", data={**form, "clear_fields": "venue_notes,city_name"}, headers=h)
+    assert r.json()["venue_notes"] is None and r.json()["city_name"] is None
+    page = (await client.get(f"{API}/events/{slug}")).json()["event"]
+    assert page["city"] is None  # "Thuruthu Coworks" names no city and has no point

@@ -4,7 +4,7 @@ The same cities and the same matching as the website's src/seo/cities.js
 (its city pages, /events/in/{slug}), so the crumb links to a page that
 exists and lists the event:
 
-  1. the club's own `city` on the event (events.city), when it typed one;
+  1. the club's own city on the event (events.city_name), when it typed one;
   2. the city the venue's words name LAST (an address runs from the room to
      the city: "…, Payyannur, Kannur 670309" is Kannur), by its name or a
      name it also goes by (Ernakulam, Cochin, Trivandrum, …);
@@ -111,7 +111,7 @@ def of(*, is_online=False, city=None, location_name=None, venue_address=None, la
 def of_event(e) -> Optional[dict]:
     """The city of an Events row (or anything with its attributes)."""
     return of(
-        is_online=bool(getattr(e, "is_online", False)), city=getattr(e, "city", None),
+        is_online=bool(getattr(e, "is_online", False)), city=getattr(e, "city_name", None),
         location_name=getattr(e, "location_name", None), venue_address=getattr(e, "venue_address", None),
         lat=getattr(e, "lat", None), lng=getattr(e, "lng", None),
     )

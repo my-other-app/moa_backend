@@ -320,7 +320,16 @@ class EventCreate:
         # "Accept registrations paid outside MyOtherApp" (Places and money; app/api/partner).
         # Omitted: off for a new event; an edit leaves it as it is.
         external_payments_allowed: Optional[bool] = Form(None),
+        # Batch 5: the venue's address and a getting-there note, shown under
+        # the map, and the city when the venue's words do not say it.
+        # Omitted leaves them as they are; "" clears.
+        venue_address: Optional[str] = Form(None, max_length=300),
+        venue_notes: Optional[str] = Form(None, max_length=500),
+        city_name: Optional[str] = Form(None, max_length=80),
     ):
+        self.venue_address = venue_address
+        self.venue_notes = venue_notes
+        self.city_name = city_name
         self.name = name
         self.requires_approval = requires_approval
         self.high_demand_label = high_demand_label
@@ -446,6 +455,12 @@ class EventEdit(EventCreate):
         guidelines_agreement: Optional[bool] = Form(None),
         # "Accept registrations paid outside MyOtherApp". Omitted leaves it as it is.
         external_payments_allowed: Optional[bool] = Form(None),
+        # Batch 5: venue address / notes, typed city. Omitted (or empty) leaves them as they are;
+        # to empty one, name it in clear_fields ("venue_address,venue_notes,city_name").
+        venue_address: Optional[str] = Form(None, max_length=300),
+        venue_notes: Optional[str] = Form(None, max_length=500),
+        city_name: Optional[str] = Form(None, max_length=80),
+        clear_fields: Optional[str] = Form(None, max_length=200),
     ):
         super().__init__(
             name=name,
@@ -487,7 +502,11 @@ class EventEdit(EventCreate):
             allow_self_cancel=allow_self_cancel,
             guidelines_agreement=guidelines_agreement,
             external_payments_allowed=external_payments_allowed,
+            venue_address=venue_address,
+            venue_notes=venue_notes,
+            city_name=city_name,
         )
+        self.clear_fields = {f.strip() for f in (clear_fields or "").split(",") if f.strip()}
         self.clear_location_link = clear_location_link
         self.clear_point = clear_point
 
@@ -573,6 +592,10 @@ class EventCreateUpdateResponse(CustomBaseModel):
     duration: float = Field(...)
     location_name: str | None = Field(None)
     location_link: str | None = Field(None)
+    # Batch 5: the venue's address and getting-there note, and the city the club typed (null: from the venue).
+    venue_address: str | None = Field(None)
+    venue_notes: str | None = Field(None)
+    city_name: str | None = Field(None)
     # The venue's point as it stands after the save, and where it came from:
     # 'manual' (a pin), 'link' (the map link) or 'geocoded' (the venue's
     # words). A point still to be found after the save is null here.
@@ -791,6 +814,12 @@ class EventDetailResponse(CustomBaseModel):
     duration: float = Field(...)
     location_name: str | None = Field(None)
     location_link: str | None = Field(None)
+    # Batch 5: the venue's address and getting-there note, and the city the club typed (null: from the venue).
+    venue_address: str | None = Field(None)
+    venue_notes: str | None = Field(None)
+    city_name: str | None = Field(None)
+    # The city as the breadcrumb shows it: {slug, name, state, known} (app/core/cities.py).
+    city: dict | None = Field(None)
     # The venue's pin for the dashboard's map, and where it came from:
     # 'manual', 'link' or 'geocoded' (null when there is no point yet).
     lat: float | None = Field(None)

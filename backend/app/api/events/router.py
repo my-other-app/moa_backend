@@ -222,6 +222,9 @@ async def create_event(
         allow_self_cancel=event.allow_self_cancel,
         guidelines_agreement=event.guidelines_agreement,
         external_payments_allowed=event.external_payments_allowed,
+        venue_address=event.venue_address,
+        venue_notes=event.venue_notes,
+        city_name=event.city_name,
     )
     # Its first ticket type, at the event's own price and cap (app/api/ticketing).
     from app.api.ticketing import types as ticket_types

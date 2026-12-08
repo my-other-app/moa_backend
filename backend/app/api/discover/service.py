@@ -1541,6 +1541,9 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         location_link=venue[0], lat=venue[1], lng=venue[2],
         # The breadcrumb's city (app/core/cities.py; batch 5): typed by the club, else from the venue.
         city=cities.of_event(e),
+        # The line under the map (batch 5): none for an online event.
+        venue_address=None if e.is_online else e.venue_address,
+        venue_notes=None if e.is_online else e.venue_notes,
         has_fee=bool(e.has_fee), fee=float(e.reg_fee) if e.has_fee and e.reg_fee is not None else None,
         has_prize=bool(e.has_prize), prize_amount=float(e.prize_amount) if e.has_prize and e.prize_amount is not None else None,
         capacity=e.max_participants, going=going,

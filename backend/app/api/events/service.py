@@ -86,6 +86,12 @@ def ensure_paid_events_allowed() -> None:
         raise CustomHTTPException(422, message="Paid events are switched off on the platform for now.", error_code="PAID_EVENTS_OFF")
 
 
+def _venue_text(value, most: int):
+    """A venue line as kept: spaces tidied, at most `most` characters; blank is None."""
+    text = " ".join(str(value or "").split())
+    return text[:most] or None
+
+
 async def create_event(
     session: AsyncSession,
     user_id: int,
@@ -189,6 +195,9 @@ async def create_event(
         allow_self_cancel=kwargs.get("allow_self_cancel") is not False,
         guidelines_agreement=bool(kwargs.get("guidelines_agreement")),
         external_payments_allowed=bool(kwargs.get("external_payments_allowed")),
+        venue_address=_venue_text(kwargs.get("venue_address"), 300),
+        venue_notes=_venue_text(kwargs.get("venue_notes"), 500),
+        city_name=_venue_text(kwargs.get("city_name"), 80),
     )
     if status:
         from app.api.closeout.models import EventStatus
@@ -462,6 +471,14 @@ async def update_event(
         db_event.guidelines_agreement = bool(event.guidelines_agreement)
     if getattr(event, "external_payments_allowed", None) is not None:
         db_event.external_payments_allowed = bool(event.external_payments_allowed)
+    # Batch 5: omitted leaves each as it is; named in clear_fields empties it
+    # (a form cannot send an empty value apart from a missing one).
+    cleared = getattr(event, "clear_fields", None) or set()
+    for field, most in (("venue_address", 300), ("venue_notes", 500), ("city_name", 80)):
+        if field in cleared:
+            setattr(db_event, field, None)
+        elif getattr(event, field, None) is not None:
+            setattr(db_event, field, _venue_text(getattr(event, field), most))
     db_event.reg_startdate = event.reg_startdate
     db_event.reg_enddate = event.reg_enddate
     db_event.about = event.about

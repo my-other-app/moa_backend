@@ -276,6 +276,9 @@ class PageEvent(BaseModel):
     lat: Optional[float] = None
     lng: Optional[float] = None
     city: Optional[CityRef] = None
+    #: The venue's street address and getting-there note, under the map (batch 5); null online.
+    venue_address: Optional[str] = None
+    venue_notes: Optional[str] = None
     has_fee: bool
     fee: Optional[float] = None
     has_prize: bool

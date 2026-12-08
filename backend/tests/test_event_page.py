@@ -37,8 +37,8 @@ EVENT_KEYS = {
     "applied_count",
     # The link-preview picture: the poster made 1200 x 630 for social posting, null until made (app/api/social).
     "share_image_url",
-    # Batch 5: the breadcrumb's city (app/core/cities.py).
-    "city",
+    # Batch 5: the breadcrumb's city (app/core/cities.py), the venue's address and note.
+    "city", "venue_address", "venue_notes",
 }
 
 
@@ -141,7 +141,7 @@ async def test_the_page_by_slug(client, session, world):
     r = await client.get(f"{API}/events/{main.slug}")
     assert r.status_code == 200, r.text
     page = r.json()
-    assert set(page) == {"event", "club", "speakers", "agenda", "team", "team_source", "sponsors", "partners", "cohosts", "more_from_club", "similar", "quest"}
+    assert set(page) == {"event", "club", "speakers", "agenda", "team", "team_source", "sponsors", "partners", "cohosts", "more_from_club", "similar", "quest", "faq"}
     assert page["quest"] == {"enabled": False, "can_take_part": None, "held": None}
     # None named: both lists are there, empty (docs/EVENT_PARTNERS.md).
     assert page["sponsors"] == [] and page["partners"] == []
