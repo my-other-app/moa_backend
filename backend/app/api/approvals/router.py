@@ -74,6 +74,7 @@ async def list_requests(
     missing: str | None = Query(None, max_length=100, description="Missing answers: 1 for any, or a question's key"),
     sort: str = Query("submitted", pattern="^(" + "|".join(service.SORTS) + ")$", description="submitted, name or email"),
     order: str | None = Query(None, pattern="^(asc|desc)$", description="asc or desc; unset: the queue oldest first, others newest first, names A-Z"),
+    decided: str | None = Query(None, pattern="^(any|approve|decline)$", description="Decided, not sent: any, approve or decline (both kinds)"),
 ) -> RequestsPage:
     """By when they asked (the default): pending -- the queue -- oldest first,
     any other status newest first. By name or email, A to Z; `order` turns
@@ -86,7 +87,7 @@ async def list_requests(
     event = await deliveries.event_for_club(session, user, event_id)
     return await service.club_list(
         session, event, status=None if status == "all" else status, q=q, after=after, limit=limit, missing=missing,
-        sort=sort, order=order, whole_codes=door.viewer(request),
+        sort=sort, order=order, whole_codes=door.viewer(request), decided=decided,
     )
 
 

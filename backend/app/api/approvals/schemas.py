@@ -118,6 +118,10 @@ class RequestCounts(CustomBaseModel):
     total: int = 0
     #: Pending requests with a decision kept, not sent yet.
     unsent: int = 0
+    #: `unsent` by the decision kept (E1): approve, decline (told) and
+    #: decline_quiet (not told). There is no "waitlist" decision: an approve
+    #: on a full ticket type holds a place when it is sent.
+    unsent_by_outcome: dict[str, int] = {"confirmed": 0, "declined": 0, "declined_quietly": 0}
 
 
 class RequestsPage(CustomBaseModel):

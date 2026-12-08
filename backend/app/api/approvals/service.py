@@ -664,6 +664,7 @@ def descending_by_default(sort: str, status: Optional[str]) -> bool:
 def list_query(
     event_id: int, *, status: Optional[str], q: Optional[str], after=None, limit: int = 50, only_ids=None,
     sort: str = "submitted", descending: Optional[bool] = None, whole_codes: bool = False,
+    decided: Optional[str] = None,
 ):
     """A page of the event's requests from the cursor. By when they asked
     (the default): the queue (pending) oldest first, walking
@@ -678,6 +679,14 @@ def list_query(
         descending = descending_by_default(sort, status)
     if status in STATUSES:
         stmt = stmt.where(R.status == status)
+    if decided:
+        # Decided, not sent (E1): pending with a decision kept, walking
+        # ix_registration_requests_unsent. "decline" covers both declines.
+        stmt = stmt.where(R.status == PENDING, R.decision.isnot(None))
+        if decided == "approve":
+            stmt = stmt.where(R.decision == "approve")
+        elif decided == "decline":
+            stmt = stmt.where(R.decision.in_(("decline", "decline_quiet")))
     match = _search(q, whole_codes=whole_codes)
     if match is not None:
         stmt = stmt.where(match)
@@ -696,9 +705,16 @@ async def counts(session, event_id: int) -> dict:
     out.update({s: int(n) for s, n in rows})
     out["total"] = sum(out[s] for s in STATUSES)
     # Decided but not sent yet (decide-then-send), from its partial index.
-    out["unsent"] = int(await session.scalar(
-        select(func.count()).select_from(R).where(R.event_id == event_id, R.status == PENDING, R.decision.isnot(None))
-    ) or 0)
+    split = dict((await session.execute(
+        select(R.decision, func.count()).where(R.event_id == event_id, R.status == PENDING, R.decision.isnot(None))
+        .group_by(R.decision)
+    )).all())
+    out["unsent"] = int(sum(split.values()))
+    out["unsent_by_outcome"] = {
+        "confirmed": int(split.get("approve", 0)),
+        "declined": int(split.get("decline", 0)),
+        "declined_quietly": int(split.get("decline_quiet", 0)),
+    }
     return out
 
 
@@ -805,6 +821,7 @@ def _club_item(r: RegistrationRequests, ctx: dict, form, now: datetime) -> dict:
 async def club_list(
     session, event, *, status: Optional[str], q: Optional[str], after: Optional[str], limit: int, missing: Optional[str] = None,
     sort: str = "submitted", order: Optional[str] = None, whole_codes: bool = False,
+    decided: Optional[str] = None,
 ) -> dict:
     """A page of the club's list. `sort`: submitted (the default), name or
     email; `order`: asc or desc (None: the sort's own, descending_by_default)."""
@@ -819,7 +836,7 @@ async def club_list(
     cursor = decode_cursor(after, sort)
     rows = list((await session.scalars(list_query(
         event.id, status=status, q=q, after=cursor, limit=limit, only_ids=only, sort=sort, descending=descending,
-        whole_codes=whole_codes,
+        whole_codes=whole_codes, decided=decided,
     ))).all())
     more = len(rows) > limit
     rows = rows[:limit]

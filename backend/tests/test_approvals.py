@@ -203,7 +203,8 @@ async def test_the_list_pages_by_key_counts_and_searches(client, session, shop):
     await decline(client, shop, ids=[made[5]], note="Full up")
     page1 = (await listing(client, shop, limit=3)).json()
     assert [i["id"] for i in page1["items"]] == made[:3] and page1["next"]
-    assert page1["counts"] == {"pending": 6, "approved": 0, "declined": 1, "withdrawn": 0, "lapsed": 0, "closed": 0, "total": 7, "unsent": 0}
+    assert page1["counts"] == {"pending": 6, "approved": 0, "declined": 1, "withdrawn": 0, "lapsed": 0, "closed": 0, "total": 7, "unsent": 0,
+                              "unsent_by_outcome": {"confirmed": 0, "declined": 0, "declined_quietly": 0}}
     assert page1["places_left"] is None
     item = page1["items"][0]
     assert (item["full_name"], item["email"], item["status"], item["ticket_type"]["name"]) == ("Asker Number 10", "asker10@example.com", "pending", "General admission")
@@ -742,6 +743,14 @@ async def test_decide_then_send_keeps_decisions_private_until_the_club_sends_the
     by_id = {i["id"]: i for i in page["items"]}
     assert (by_id[yes["id"]]["decision"], by_id[no["id"]]["decision"], by_id[no["id"]]["decision_note"]) == ("approve", "decline", "Sorry")
     assert by_id[later["id"]]["decision"] is None
+    # E1: the split, and the "decided, not sent" filter.
+    assert page["counts"]["unsent_by_outcome"] == {"confirmed": 1, "declined": 1, "declined_quietly": 1}
+    base = f"{API}/events/registration/{shop.event.id}/requests"
+    got = lambda d: client.get(base, params={"decided": d}, headers=shop.h)  # noqa: E731
+    assert {i["id"] for i in (await got("any")).json()["items"]} == {yes["id"], no["id"], hush["id"]}
+    assert [i["id"] for i in (await got("approve")).json()["items"]] == [yes["id"]]
+    assert {i["id"] for i in (await got("decline")).json()["items"]} == {no["id"], hush["id"]}
+    assert (await got("maybe")).status_code == 422
     # A decision taken back, and made again.
     und = (await client.post(f"{API}/events/registration/{shop.event.id}/requests/undecide", json={"ids": [hush["id"]]}, headers=shop.h)).json()
     assert und["undecided"] == [hush["id"]]
