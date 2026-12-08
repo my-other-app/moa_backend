@@ -9,7 +9,7 @@ from pydantic import BaseModel, Field
 from app.api.admin_console import needs_you as needs_you_mod
 from app.core.auth.dependencies import AdminAuth
 from app.api.admin_console.push import PUSH_RATE
-from app.core.auth.permissions import BroadcastAuth, ContentAuth
+from app.core.auth.permissions import BroadcastAuth, ContentAuth, DestroyAuth, ModerateAuth
 from app.core.rate_limit import account_or_address, limiter
 from app.db.core import SessionDep
 
@@ -263,3 +263,58 @@ async def delivery_health(session: SessionDep, user: AdminAuth) -> dict:
     from app.api.admin_console import delivery_health as dh
 
     return await dh.delivery_health(session)
+
+
+# ─── Trash: badges and speakers (G28) ───────────────────────────────────────
+
+
+@router.get("/trash/badges", summary="Badges in the Trash, newest first, with who deleted them (keyset)")
+async def trash_badges(session: SessionDep, user: AdminAuth, before: Optional[str] = Query(None, max_length=80),
+                       limit: int = Query(50, ge=1, le=200)) -> dict:
+    from app.api.admin_console import trash
+
+    return await trash.badges(session, before, limit)
+
+
+@router.post("/trash/badges/{badge_id}", summary="Move a badge to the Trash (awards kept; DELETE /badges/admin/{id} deletes now)")
+async def trash_badge(badge_id: int, request: Request, session: SessionDep, user: DestroyAuth) -> dict:
+    from app.api.admin_console import trash
+
+    out = await trash.trash_badge(session, user, badge_id, request)
+    await session.commit()
+    return out
+
+
+@router.post("/trash/badges/{badge_id}/restore", summary="Restore a badge from the Trash")
+async def restore_badge(badge_id: int, request: Request, session: SessionDep, user: ModerateAuth) -> dict:
+    from app.api.admin_console import trash
+
+    out = await trash.restore_badge(session, user, badge_id, request)
+    await session.commit()
+    return out
+
+
+@router.get("/trash/speakers", summary="Speakers in the Trash, newest first, with who deleted them (keyset)")
+async def trash_speakers(session: SessionDep, user: AdminAuth, before: Optional[str] = Query(None, max_length=80),
+                         limit: int = Query(50, ge=1, le=200)) -> dict:
+    from app.api.admin_console import trash
+
+    return await trash.speakers(session, before, limit)
+
+
+@router.post("/trash/speakers/{profile_id}", summary="Move a speaker to the Trash (hidden everywhere; restore puts it back)")
+async def trash_speaker(profile_id: int, request: Request, session: SessionDep, user: DestroyAuth) -> dict:
+    from app.api.admin_console import trash
+
+    out = await trash.trash_speaker(session, user, profile_id, request)
+    await session.commit()
+    return out
+
+
+@router.post("/trash/speakers/{profile_id}/restore", summary="Restore a speaker from the Trash")
+async def restore_speaker(profile_id: int, request: Request, session: SessionDep, user: ModerateAuth) -> dict:
+    from app.api.admin_console import trash
+
+    out = await trash.restore_speaker(session, user, profile_id, request)
+    await session.commit()
+    return out

@@ -72,6 +72,11 @@ class SpeakerProfiles(AbstractSQLModel, TimestampsMixin):
     created_by_club_id = Column(Integer, ForeignKey("clubs.id", ondelete="SET NULL"), nullable=True)
     #: Set when an admin removed it on the speaker's request: hidden, contacts gone.
     removed_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: In the Trash (batch 3, S5): hidden everywhere, out of the admin list and
+    #: the merge queue; restore puts back the status it had (`status_before`).
+    deleted_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    deleted_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    status_before = Column(String(8), nullable=True)
 
     __table_args__ = (
         CheckConstraint("status IN ('active', 'hidden', 'merged')", name="ck_speaker_profiles_status"),
@@ -80,6 +85,8 @@ class SpeakerProfiles(AbstractSQLModel, TimestampsMixin):
         sa.Index("ux_speaker_profiles_claimed_by", "claimed_by_user_id", unique=True, postgresql_where=sa.text("claimed_by_user_id IS NOT NULL")),
         sa.Index("ix_speaker_profiles_name_key", "name_key"),
         sa.Index("ix_speaker_profiles_club", "created_by_club_id"),
+        # The Trash list (migration b3_trash_badges_speakers).
+        sa.Index("ix_speaker_profiles_trash", sa.text("deleted_at DESC"), sa.text("id DESC"), postgresql_where=sa.text("deleted_at IS NOT NULL")),
         # The picker's and the admin's name search (pg_trgm: LIKE '%…%' and `%`), on the matching key.
         sa.Index("ix_speaker_profiles_name_trgm", "name_key", postgresql_using="gin", postgresql_ops={"name_key": "gin_trgm_ops"}),
     )

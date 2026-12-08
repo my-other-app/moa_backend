@@ -10,8 +10,10 @@ from sqlalchemy import (
     Float,
     UniqueConstraint,
 )
+from sqlalchemy import Index, text
 from sqlalchemy.orm import relationship
 from app.db.base import AbstractSQLModel
+from app.core.utils.db_fields import TZAwareDateTime
 from app.db.mixins import TimestampsMixin
 
 
@@ -31,6 +33,16 @@ class BadgeDefinitions(AbstractSQLModel, TimestampsMixin):
     badge_type = Column(Enum(BadgeType), nullable=False)
     trigger_metric = Column(String(50), nullable=False)  # e.g. "events_attended", "events_hosted"
     threshold = Column(Float, nullable=False, default=1)
+    #: In the Trash (batch 3, S5): not awarded, not shown, awards kept;
+    #: restore brings it back as it was. DELETE /badges/admin/{id} still
+    #: deletes for good ("Delete now").
+    deleted_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    deleted_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+
+    __table_args__ = (
+        # The Trash list (migration b3_trash_badges_speakers).
+        Index("ix_badge_definitions_trash", text("deleted_at DESC"), text("id DESC"), postgresql_where=text("deleted_at IS NOT NULL")),
+    )
 
 
 class UserBadges(AbstractSQLModel, TimestampsMixin):

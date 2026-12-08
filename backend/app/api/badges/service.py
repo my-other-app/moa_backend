@@ -65,7 +65,7 @@ async def check_and_award_user_badges(session: AsyncSession, user_id: int) -> li
 
     # Get all user badge definitions
     result = await session.execute(
-        select(BadgeDefinitions).where(BadgeDefinitions.badge_type == BadgeType.user)
+        select(BadgeDefinitions).where(BadgeDefinitions.badge_type == BadgeType.user, BadgeDefinitions.deleted_at.is_(None))
     )
     definitions = result.scalars().all()
 
@@ -152,7 +152,7 @@ async def check_and_award_club_badges(session: AsyncSession, club_id: int) -> li
     metrics read, each no further than the highest threshold left.
     """
     result = await session.execute(
-        select(BadgeDefinitions).where(BadgeDefinitions.badge_type == BadgeType.club)
+        select(BadgeDefinitions).where(BadgeDefinitions.badge_type == BadgeType.club, BadgeDefinitions.deleted_at.is_(None))
     )
     definitions = result.scalars().all()
 
@@ -195,7 +195,8 @@ async def get_user_badges(session: AsyncSession, user_id: int) -> list:
     """Get all badges awarded to a user."""
     result = await session.execute(
         select(UserBadges)
-        .where(UserBadges.user_id == user_id)
+        .join(BadgeDefinitions, BadgeDefinitions.id == UserBadges.badge_id)
+        .where(UserBadges.user_id == user_id, BadgeDefinitions.deleted_at.is_(None))
         .options(joinedload(UserBadges.badge))
         .order_by(UserBadges.awarded_at.desc())
     )
@@ -206,7 +207,8 @@ async def get_club_badges(session: AsyncSession, club_id: int) -> list:
     """Get all badges awarded to a club."""
     result = await session.execute(
         select(ClubBadges)
-        .where(ClubBadges.club_id == club_id)
+        .join(BadgeDefinitions, BadgeDefinitions.id == ClubBadges.badge_id)
+        .where(ClubBadges.club_id == club_id, BadgeDefinitions.deleted_at.is_(None))
         .options(joinedload(ClubBadges.badge))
         .order_by(ClubBadges.awarded_at.desc())
     )
@@ -216,7 +218,7 @@ async def get_club_badges(session: AsyncSession, club_id: int) -> list:
 async def get_all_badge_definitions(session: AsyncSession) -> list:
     """Get all badge definitions."""
     result = await session.execute(
-        select(BadgeDefinitions).order_by(BadgeDefinitions.badge_type, BadgeDefinitions.threshold)
+        select(BadgeDefinitions).where(BadgeDefinitions.deleted_at.is_(None)).order_by(BadgeDefinitions.badge_type, BadgeDefinitions.threshold)
     )
     return result.scalars().all()
 
@@ -226,7 +228,7 @@ async def get_all_badge_definitions(session: AsyncSession) -> list:
 async def get_admin_badges(session: AsyncSession) -> list[dict]:
     """Get all badge definitions along with the count of users/clubs who claimed them."""
     result = await session.execute(
-        select(BadgeDefinitions).order_by(BadgeDefinitions.badge_type, BadgeDefinitions.threshold)
+        select(BadgeDefinitions).where(BadgeDefinitions.deleted_at.is_(None)).order_by(BadgeDefinitions.badge_type, BadgeDefinitions.threshold)
     )
     definitions = result.scalars().all()
 

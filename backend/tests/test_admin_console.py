@@ -373,3 +373,43 @@ async def test_delivery_health(client, session, make_admin, make_club, make_even
     assert body["email_7d"]["attempted"] == 2 and body["email_7d"]["bounced"] == 1
     assert body["kpis"]["email_delivered_pct_7d"] == 50.0
     assert body["kpis"]["blocked_addresses"] == 1 and body["kpis"]["club_webhooks_failing"] == 0
+
+
+@pytest.mark.asyncio
+async def test_trash_badges_and_speakers(client, session, make_admin, make_user, mint_token):
+    from app.api.badges.models import BadgeDefinitions, BadgeType, UserBadges
+    from app.api.speakers.models import SpeakerProfiles
+
+    owner = await make_admin(email="tr-owner@example.com", role=AdminRoles.owner)
+    content = await make_admin(email="tr-content@example.com", role=AdminRoles.content)
+    person = await make_user(email="tr-person@example.com")
+    badge = BadgeDefinitions(slug="tr-first", name="First", description="d", emoji="x", badge_type=BadgeType.user,
+                             trigger_metric="events_attended", threshold=1)
+    speaker = SpeakerProfiles(slug="tr-asha", name="Asha", name_key="asha")
+    session.add_all([badge, speaker])
+    await session.flush()
+    session.add(UserBadges(user_id=person.id, badge_id=badge.id))
+    await session.commit()
+    bid, sid = badge.id, speaker.id
+    h, ch = auth_header(await mint_token(owner)), auth_header(await mint_token(content))
+
+    assert (await client.post(f"/api/v1/admin/trash/badges/{bid}", headers=ch)).status_code == 403
+    r = await client.post(f"/api/v1/admin/trash/badges/{bid}", headers=h)
+    assert r.status_code == 200 and r.json()["deleted_at"]
+    mine = (await client.get(f"/api/v1/badges/user/{person.id}", headers=h))
+    if mine.status_code == 200:
+        assert all(b.get("slug") != "tr-first" for b in mine.json().get("badges", []))
+    listed = (await client.get("/api/v1/admin/trash/badges", headers=h)).json()
+    assert [i["id"] for i in listed["items"]] == [bid] and listed["items"][0]["deleted_by"]["id"] == owner.id
+    assert (await client.post(f"/api/v1/admin/trash/badges/{bid}/restore", headers=ch)).status_code == 200
+    assert (await client.get("/api/v1/admin/trash/badges", headers=h)).json()["items"] == []
+
+    r = await client.post(f"/api/v1/admin/trash/speakers/{sid}", headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["status"] == "hidden" and r.json()["status_before"] == "active"
+    admin_list = (await client.get("/api/v1/admin/speakers", headers=h)).json()
+    assert sid not in [i["id"] for i in admin_list.get("items", [])]
+    assert [i["id"] for i in (await client.get("/api/v1/admin/trash/speakers", headers=h)).json()["items"]] == [sid]
+    back = (await client.post(f"/api/v1/admin/trash/speakers/{sid}/restore", headers=h)).json()
+    assert back["status"] == "active" and back["deleted_at"] is None
+    assert (await client.post(f"/api/v1/admin/trash/speakers/{sid}/restore", headers=h)).status_code == 404

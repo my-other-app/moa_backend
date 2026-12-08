@@ -95,6 +95,8 @@ async def list_profiles(
     stats = _talk_stats()
     where = []
     where.append(SpeakerProfiles.status == status if status else SpeakerProfiles.status != MERGED)
+    # The Trash has its own list (GET /admin/trash/speakers).
+    where.append(SpeakerProfiles.deleted_at.is_(None))
     if claimed is not None:
         where.append(SpeakerProfiles.claimed_by_user_id.isnot(None) if claimed else SpeakerProfiles.claimed_by_user_id.is_(None))
     if (q or "").strip():
@@ -230,7 +232,7 @@ async def duplicates(session, status: str, limit: int = 200) -> list[dict]:
     where = [SpeakerMergeCandidates.status == status]
     if status == OPEN:
         # A pair one of which was merged since (into someone else) is no longer a question.
-        where += [a.c.status != MERGED, b.c.status != MERGED]
+        where += [a.c.status != MERGED, b.c.status != MERGED, a.c.deleted_at.is_(None), b.c.deleted_at.is_(None)]
     rows = (await session.execute(
         select(SpeakerMergeCandidates).join(a, a.c.id == SpeakerMergeCandidates.a_id).join(b, b.c.id == SpeakerMergeCandidates.b_id)
         .where(*where).order_by(SpeakerMergeCandidates.score.desc(), SpeakerMergeCandidates.id).limit(limit)
