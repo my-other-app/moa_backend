@@ -20,7 +20,7 @@ from sqlalchemy.orm import aliased
 
 from app.api.clubs.models import Clubs
 from app.api.events.models import Events
-from app.api.slugs.models import CLUB, EVENT, SlugAliases
+from app.api.slugs.models import CLUB, EVENT, TOPIC, SlugAliases
 from app.config import settings
 from app.core import public_urls
 from app.response import CustomHTTPException
@@ -209,3 +209,21 @@ async def change(session, kind: str, target_id: int, raw, actor, request=None) -
     else:
         await sites.republish_for_event(session, row.id)
     return answer
+
+
+def topic_alias_id(ref: str):
+    """Scalar subquery: the topic an old slug `ref` names (None for none).
+    Callers try the live slug first and fall back to this."""
+    return (
+        select(SlugAliases.target_id)
+        .where(SlugAliases.kind == TOPIC, SlugAliases.slug == ref)
+        .scalar_subquery()
+    )
+
+
+async def topic_slug_changed(session, topic_id: int, old: str, new: str, by_user_id: Optional[int]) -> None:
+    """Keep `old` answering for the topic now at `new`. An alias equal to the
+    new slug (this topic's or another's) goes: a live slug always wins."""
+    await session.execute(delete(SlugAliases).where(SlugAliases.kind == TOPIC, SlugAliases.slug.in_([new, old])))
+    session.add(SlugAliases(kind=TOPIC, slug=old, target_id=topic_id, created_by_user_id=by_user_id))
+    await session.flush()

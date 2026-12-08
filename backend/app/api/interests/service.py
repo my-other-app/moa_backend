@@ -110,7 +110,7 @@ async def create_interest_category(
     return category
 
 
-async def update_interest_category(session: AsyncSession, category_id: int, fields: dict) -> InterestCategory:
+async def update_interest_category(session: AsyncSession, category_id: int, fields: dict, by_user_id: Optional[int] = None) -> InterestCategory:
     """`fields`: what the request sent (name always). A slug sent as null is left as it is."""
     category = await live_topic(session, category_id)
     name = fields["name"].strip()
@@ -124,7 +124,10 @@ async def update_interest_category(session: AsyncSession, category_id: int, fiel
     _check_icon(icon, icon_type)
 
     category.name = name
-    if slug is not None:
+    if slug is not None and slug != category.slug:
+        from app.api.slugs import service as slugs
+
+        await slugs.topic_slug_changed(session, category.id, category.slug, slug, by_user_id)
         category.slug = slug
     category.icon, category.icon_type = icon, icon_type
     for key in ("color", "description"):
@@ -310,3 +313,21 @@ async def delete_interest(session: AsyncSession, interest_id: int) -> dict:
     await session.delete(interest)
     await session.commit()
     return {"message": "Interest deleted", "detached_from": detached}
+
+
+async def topic_followers(session: AsyncSession) -> list[dict]:
+    """People per live topic: distinct users who picked at least one of its
+    live interests (D26). One grouped scan of user_interests by interest."""
+    from app.api.users.models import UserInterests
+
+    rows = await session.execute(
+        select(Interests.category_id, func.count(func.distinct(UserInterests.user_id)))
+        .join(UserInterests, UserInterests.interest_id == Interests.id)
+        .where(Interests.is_deleted == False, UserInterests.is_deleted == False)  # noqa: E712
+        .group_by(Interests.category_id)
+    )
+    counts = dict(rows.all())
+    ids = (await session.scalars(
+        select(InterestCategory.id).where(InterestCategory.is_deleted == False).order_by(InterestCategory.sort_order, InterestCategory.id)  # noqa: E712
+    )).all()
+    return [{"topic_id": i, "followers": int(counts.get(i, 0))} for i in ids]

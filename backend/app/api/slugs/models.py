@@ -25,7 +25,11 @@ from app.db.base import AbstractSQLModel
 
 CLUB = "club"
 EVENT = "event"
-KINDS = (CLUB, EVENT)
+# A topic (interest category) renamed in the admin keeps its old address too
+# (D26). Topics are looked up by slug in /interests/topics/{slug}, discover and
+# search; each of those falls back to these rows.
+TOPIC = "topic"
+KINDS = (CLUB, EVENT, TOPIC)
 
 
 class SlugAliases(AbstractSQLModel):
@@ -39,7 +43,7 @@ class SlugAliases(AbstractSQLModel):
     created_by_user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     __table_args__ = (
-        CheckConstraint("kind IN ('club', 'event')", name="ck_slug_aliases_kind"),
+        CheckConstraint("kind IN ('club', 'event', 'topic')", name="ck_slug_aliases_kind"),
         Index("uq_slug_aliases_kind_slug", "kind", "slug", unique=True),
         Index("ix_slug_aliases_kind_target", "kind", "target_id"),
     )

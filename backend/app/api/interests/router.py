@@ -79,11 +79,27 @@ async def get_topic(
     slug: str = Path(..., max_length=80, description="The topic's slug (its id works too)"),
 ) -> TopicOut:
     """As one entry of /interests/topics. 404 TOPIC_NOT_FOUND for a slug no live topic has."""
-    found = topics.find(await topics.with_counts(session), slug)
+    every = await topics.with_counts(session)
+    found = topics.find(every, slug)
+    if found is None:
+        # An old address (D26): answered with the topic, whose `slug` is the
+        # new one, so the site can redirect to it.
+        from app.api.slugs import service as slugs
+        from sqlalchemy import select
+
+        old = await session.scalar(select(slugs.topic_alias_id(slug.strip().lower())))
+        found = topics.find(every, str(old)) if old is not None else None
     if found is None:
         raise CustomHTTPException(404, "Topic not found", error_code=service.TOPIC_NOT_FOUND)
     response.headers["Cache-Control"] = PUBLIC_CACHE
     return found
+
+
+@router.get("/admin/topic-followers", summary="People following each topic (admin)")
+async def topic_followers(user: ContentAuth, session: SessionDep) -> list[dict]:
+    """[{topic_id, followers}] for every live topic, in order: distinct people
+    who picked at least one of its interests (D26)."""
+    return await service.topic_followers(session)
 
 
 @router.post("/create", summary="Create a interest")
@@ -142,9 +158,10 @@ async def update_interest_category(
     request: Request = None,
 ) -> InterestCategoryCreateUpdateResponse:
     """What the body leaves out stays as it is. Changing the slug changes the
-    topic's address: links to the old one stop working."""
+    topic's address; the old one keeps answering (GET /interests/topics/{old}
+    returns the topic with its new slug; discover and search accept it too)."""
     fields = category.model_dump(exclude_unset=True)
-    updated = await service.update_interest_category(session, category_id, fields)
+    updated = await service.update_interest_category(session, category_id, fields, by_user_id=user.id)
     await audit.record(
         session, actor=user, action="topic.update", entity_type="topic",
         entity_id=category_id, summary=f"Updated topic “{updated.name}”",

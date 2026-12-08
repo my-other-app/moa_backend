@@ -121,6 +121,10 @@ async def topic_ref(session, topic: Optional[str]) -> Optional[int]:
     if ref.isascii() and ref.isdigit() and int(ref) < 2**31:
         return int(ref)
     got = await session.scalar(select(InterestCategory.id).where(InterestCategory.slug == ref, InterestCategory.is_deleted == False))  # noqa: E712
+    if got is None:
+        from app.api.slugs.service import topic_alias_id
+
+        got = await session.scalar(select(topic_alias_id(ref)))
     return got if got is not None else -1
 
 

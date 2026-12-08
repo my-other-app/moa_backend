@@ -424,7 +424,12 @@ def _topic_id(topic: str):
     ref = topic.strip().lower()
     if ref.isascii() and ref.isdigit() and int(ref) < 2**31:
         return int(ref)
-    return select(InterestCategory.id).where(InterestCategory.slug == ref, InterestCategory.is_deleted == False).scalar_subquery()  # noqa: E712
+    from app.api.slugs.service import topic_alias_id
+
+    return func.coalesce(
+        select(InterestCategory.id).where(InterestCategory.slug == ref, InterestCategory.is_deleted == False).scalar_subquery(),  # noqa: E712
+        topic_alias_id(ref),
+    )
 
 
 def picks(link, link_owner, owner, *, topic: Optional[str] = None, interest: Optional[int] = None):

@@ -451,3 +451,43 @@ async def test_an_admin_change_tells_the_site_its_topics_changed(client, tree, a
         assert got == []
     finally:
         site_revalidate.reset_for_tests()
+
+
+@pytest.mark.asyncio
+async def test_a_renamed_topic_keeps_its_old_address(client, session, tree, admin):
+    dev = tree["dev"].id
+    r = await client.put(f"{API}/category/{dev}", json={"name": "Dev", "slug": "dev"}, headers=admin)
+    assert r.status_code == 200, r.text
+
+    old = await client.get(f"{API}/topics/development")
+    assert old.status_code == 200, old.text
+    assert (old.json()["id"], old.json()["slug"]) == (dev, "dev")
+    assert (await client.get(f"{API}/topics/dev")).json()["id"] == dev
+
+    # Back again: the live slug wins and the alias of it goes.
+    await client.put(f"{API}/category/{dev}", json={"name": "Dev", "slug": "development"}, headers=admin)
+    assert (await client.get(f"{API}/topics/dev")).json()["slug"] == "development"
+    assert (await client.get(f"{API}/topics/development")).json()["id"] == dev
+
+
+@pytest.mark.asyncio
+async def test_followers_per_topic_count_people_once(client, session, tree, admin, make_user, mint_token):
+    from app.api.users.models import UserInterests
+
+    a = await make_user(email="topic-fan-a@example.com")
+    b = await make_user(email="topic-fan-b@example.com")
+    session.add_all([
+        UserInterests(user_id=a.id, interest_id=tree["web"].id),
+        UserInterests(user_id=a.id, interest_id=tree["cyber"].id),
+        UserInterests(user_id=b.id, interest_id=tree["music"].id),
+        UserInterests(user_id=b.id, interest_id=tree["gone"].id),
+    ])
+    await session.commit()
+
+    r = await client.get(f"{API}/admin/topic-followers", headers=admin)
+    assert r.status_code == 200, r.text
+    got = {row["topic_id"]: row["followers"] for row in r.json()}
+    assert got == {tree["dev"].id: 1, tree["arts"].id: 1, tree["community"].id: 0}
+
+    nobody = await client.get(f"{API}/admin/topic-followers", headers=auth_header(await mint_token(a)))
+    assert nobody.status_code in (401, 403)
