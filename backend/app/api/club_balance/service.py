@@ -171,15 +171,18 @@ async def post(session, rows: list[dict], *, open_: bool = True) -> list[int]:
     return [g.id for g in got]
 
 
-def _receipts():
-    from app.api.admin_ops.payouts import _receipts as receipts
-
-    return receipts()
+def _event_of_order():
+    """The event an order paid for: its registration's (deleted ones too),
+    one index lookup per order on ix_registrations_payment_receipt -- not the
+    whole table grouped, as the payout statement's read does."""
+    return (
+        select(func.min(Reg.event_id)).where(Reg.payment_receipt == PaymentOrders.receipt)
+        .correlate(PaymentOrders).scalar_subquery()
+    )
 
 
 def _platform_payments():
     """Payments on the platform's account for a club's event."""
-    receipts = _receipts()
     return (
         select(
             PaymentLogs.id.label("log_id"), PaymentLogs.razorpay_payment_id.label("pid"), PaymentLogs.status.label("status"),
@@ -187,8 +190,7 @@ def _platform_payments():
             Events.id.label("event_id"), Events.club_id.label("club_id"),
         )
         .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
-        .join(receipts, receipts.c.receipt == PaymentOrders.receipt)
-        .join(Events, Events.id == receipts.c.event_id)
+        .join(Events, Events.id == _event_of_order())
         .where(PaymentOrders.payment_gateway_id.is_(None), Events.club_id.isnot(None))
         .execution_options(include_deleted=True)
     )
@@ -295,7 +297,6 @@ async def sync(session, now: Optional[datetime] = None) -> dict:
                                    lambda rows: _post_payments(session, rows), now)
 
     # A club's refunds that went through.
-    receipts = _receipts()
     crq = (
         select(ClubRefunds.id, ClubRefunds.amount, ClubRefunds.processed_at, ClubRefunds.payment_log_id, PaymentLogs.razorpay_payment_id,
                Events.id.label("event_id"), Events.club_id, ClubRefunds.processed_at.label("wm_at"), ClubRefunds.id.label("wm_id"))
@@ -324,8 +325,7 @@ async def sync(session, now: Optional[datetime] = None) -> dict:
                PaymentRefunds.created_at.label("wm_at"), PaymentRefunds.id.label("wm_id"))
         .join(PaymentLogs, PaymentLogs.id == PaymentRefunds.payment_log_id)
         .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
-        .join(receipts, receipts.c.receipt == PaymentOrders.receipt)
-        .join(Events, Events.id == receipts.c.event_id)
+        .join(Events, Events.id == _event_of_order())
         .where(PaymentRefunds.razorpay_refund_id.isnot(None), PaymentOrders.payment_gateway_id.is_(None), Events.club_id.isnot(None))
         .execution_options(include_deleted=True)
     )
@@ -341,15 +341,13 @@ async def sync(session, now: Optional[datetime] = None) -> dict:
                                         admin_refunds, now)
 
     # Chargebacks lost.
-    receipts = _receipts()
     dq = (
         select(PaymentDisputes.id, PaymentDisputes.amount_paise, PaymentDisputes.closed_at, PaymentDisputes.updated_at,
                PaymentLogs.id.label("log_id"), PaymentLogs.razorpay_payment_id, Events.id.label("event_id"), Events.club_id,
                PaymentDisputes.updated_at.label("wm_at"), PaymentDisputes.id.label("wm_id"))
         .join(PaymentLogs, PaymentLogs.razorpay_payment_id == PaymentDisputes.razorpay_payment_id)
         .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
-        .join(receipts, receipts.c.receipt == PaymentOrders.receipt)
-        .join(Events, Events.id == receipts.c.event_id)
+        .join(Events, Events.id == _event_of_order())
         .where(PaymentDisputes.status == "lost", PaymentOrders.payment_gateway_id.is_(None), Events.club_id.isnot(None))
         .execution_options(include_deleted=True)
     )
