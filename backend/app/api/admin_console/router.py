@@ -147,3 +147,30 @@ async def whatsapp_to_case(conversation_id: int, request: Request, session: Sess
     case, created = await to_case.from_whatsapp(session, user, conversation_id, topic=body.topic, priority=body.priority, request=request)
     await session.commit()
     return await _case_answer(session, case, created)
+
+
+# ─── Club application checks (G8) ───────────────────────────────────────────
+
+
+@router.get("/clubs/checks", summary="Application checks for up to 50 clubs (the Applications list's Checks column)")
+async def clubs_checks(session: SessionDep, user: AdminAuth, ids: str = Query(..., max_length=600, description="Comma list of club ids")) -> dict:
+    from app.api.admin_console import club_checks
+
+    try:
+        wanted = [int(x) for x in ids.split(",") if x.strip()]
+    except ValueError:
+        from app.response import CustomHTTPException
+
+        raise CustomHTTPException(422, message="ids is a comma list of numbers.", error_code="INVALID_IDS")
+    return {"items": await club_checks.checks(session, wanted), "max_ids": club_checks.MAX_IDS}
+
+
+@router.get("/clubs/{club_id}/checks", summary="One club's application checks and similar clubs (C1)")
+async def club_checks_one(club_id: int, session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import club_checks
+    from app.response import CustomHTTPException
+
+    found = await club_checks.checks(session, [club_id])
+    if not found:
+        raise CustomHTTPException(404, message="There's no such club.", error_code="CLUB_NOT_FOUND")
+    return found[0]

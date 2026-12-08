@@ -200,3 +200,29 @@ async def test_to_case_needs_the_support_team(client, session, make_admin, mint_
     await session.commit()
     r = await client.post(f"/api/v1/admin/mail/threads/{thread.id}/to-case", headers=auth_header(await mint_token(viewer)))
     assert r.status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_club_application_checks(client, session, make_admin, make_club, mint_token):
+    from datetime import datetime as dt
+
+    admin = await make_admin(email="cc-admin@example.com", role=AdminRoles.viewer)
+    owner_a, a = await make_club(name="Trivandrum Coders Guild", email="cc-a@example.com", is_verified=False)
+    _, b = await make_club(name="Trivandrum Coders Guild Kochi", email="cc-b@example.com")
+    _, c = await make_club(name="Quiet Garden Society", email="cc-c@example.com", is_verified=False)
+    owner_a.email_verified_at = dt.now(timezone.utc)
+    await session.commit()
+    h = auth_header(await mint_token(admin))
+
+    one = (await client.get(f"/api/v1/admin/clubs/{a.id}/checks", headers=h)).json()
+    assert one["checks"]["email_confirmed"] is True
+    assert one["checks"]["known_organisation"] is False
+    assert one["checks"]["web_address_free"] is True
+    assert one["checks"]["similar_name"] is False and one["similar_clubs"][0]["id"] == b.id
+    assert one["all_clear"] is False
+
+    many = (await client.get("/api/v1/admin/clubs/checks", params={"ids": f"{c.id},{a.id}"}, headers=h)).json()["items"]
+    assert [x["club_id"] for x in many] == sorted([a.id, c.id])
+    quiet = next(x for x in many if x["club_id"] == c.id)
+    assert quiet["checks"]["similar_name"] is True and quiet["checks"]["email_confirmed"] is False
+    assert (await client.get("/api/v1/admin/clubs/999999/checks", headers=h)).status_code == 404
