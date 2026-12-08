@@ -66,6 +66,8 @@ def _setting_out(spec: runtime.Spec, row: PlatformSettings | None, names: dict[i
         "help": spec.help,
         "kind": spec.kind,
         "choices": list(spec.choices),
+        "min": spec.min_value,
+        "max": spec.max_value,
         "group": spec.group,
         "env": spec.env,
         "env_name": f"APP_{spec.key}" if spec.env else None,

@@ -44,7 +44,7 @@ BANNER_MAX = 300
 @dataclass(frozen=True)
 class Spec:
     key: str
-    kind: str  # "bool" | "text" | "choice"
+    kind: str  # "bool" | "text" | "choice" | "int"
     label: str
     help: str
     env: bool = True
@@ -55,6 +55,9 @@ class Spec:
     #: Shown with the setting: what it depends on, or what to watch first.
     note: Optional[str] = None
     group: str = "Platform"
+    #: For an "int": the smallest and largest value taken.
+    min_value: Optional[int] = None
+    max_value: Optional[int] = None
 
 
 SPECS: dict[str, Spec] = {s.key: s for s in (
@@ -88,7 +91,32 @@ SPECS: dict[str, Spec] = {s.key: s for s in (
          "An admin without two-factor must set it up before using the portal. Turning it on gives every "
          "admin without it 7 days.",
          env=False, default=True, group="Security"),
+    # The S4 frame's switches and limits (batch 3, G15). Each is read where it
+    # acts, from this process's copy (`stored`, at most REFRESH_SECONDS old).
+    Spec("clubs_need_approval", "bool", "New clubs need approval",
+         "On: a club that signs up waits for an admin to approve it. Off: it is approved as it signs up "
+         "(clubs an admin creates are approved either way).",
+         env=False, default=True, group="Platform"),
+    Spec("paid_events", "bool", "Paid events",
+         "Off: no club can make an event paid, or turn a free one paid (422 PAID_EVENTS_OFF). Events already "
+         "paid keep selling.", env=False, default=True, group="Platform"),
+    Spec("waitlists", "bool", "Waitlists",
+         "Off: every event's waiting list is closed, whatever the club set. Each event's own setting is kept "
+         "and counts again when this is back on.", env=False, default=True, group="Platform"),
+    Spec("push_per_day", "int", "Pushes to everyone per day",
+         "How many pushes to everyone (or to a topic) admins can send in one India day. 0: none.",
+         env=False, default=3, min_value=0, max_value=20, group="Delivery"),
 )}
+
+
+def switch(key: str) -> Any:
+    """A rule's value as this process last read it, else its default."""
+    spec = SPECS[key]
+    value = _state.values.get(key, spec.default)
+    try:
+        return coerce(spec, value)
+    except ValueError:
+        return spec.default
 
 #: Keys only the server writes (not editable from the page).
 GRACE_STARTED_AT = "admin_2fa_grace_started_at"
@@ -148,6 +176,18 @@ def coerce(spec: Spec, value: Any) -> Any:
         if isinstance(value, str) and value.strip().lower() in ("false", "0", "no", "off"):
             return False
         raise ValueError("must be true or false")
+    if spec.kind == "int":
+        if isinstance(value, bool):
+            raise ValueError("must be a whole number")
+        try:
+            number = int(str(value).strip())
+        except (TypeError, ValueError):
+            raise ValueError("must be a whole number") from None
+        if spec.min_value is not None and number < spec.min_value:
+            raise ValueError(f"must be at least {spec.min_value}")
+        if spec.max_value is not None and number > spec.max_value:
+            raise ValueError(f"must be at most {spec.max_value}")
+        return number
     if spec.kind == "choice":
         text = str(value or "").strip().lower()
         if text not in spec.choices:

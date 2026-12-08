@@ -103,6 +103,11 @@ async def enabled(session, event) -> bool:
     and counts again if the club turns confirming off."""
     if getattr(event, "requires_approval", False):
         return False
+    from app.api.admin_ops import runtime
+
+    if not runtime.switch("waitlists"):
+        # The platform's own switch (Settings, batch 3): off for every event.
+        return False
     row = await settings_for(session, event.id)
     if row is None or not row.enabled:
         return False

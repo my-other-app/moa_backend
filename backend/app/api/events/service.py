@@ -76,6 +76,16 @@ def check_duration(duration: Optional[float], *, was: Optional[float] = None) ->
     )
 
 
+def ensure_paid_events_allowed() -> None:
+    """422 PAID_EVENTS_OFF while the platform's switch (Settings: paid_events,
+    batch 3) is off. Asked only when an event becomes paid: one already paid
+    keeps selling."""
+    from app.api.admin_ops import runtime
+
+    if not runtime.switch("paid_events"):
+        raise CustomHTTPException(422, message="Paid events are switched off on the platform for now.", error_code="PAID_EVENTS_OFF")
+
+
 async def create_event(
     session: AsyncSession,
     user_id: int,
@@ -118,6 +128,8 @@ async def create_event(
     **kwargs,
 ):
     check_duration(duration)
+    if has_fee:
+        ensure_paid_events_allowed()
     await validate_relations(
         session,
         {
@@ -358,6 +370,8 @@ async def update_event(
     questions.check_form(form_after, before=form_before)
     # The club's plan: free to paid needs tickets; the store and swag switched
     # on need theirs. Not for a grandfathered event, judged by its new date.
+    if event.has_fee and not db_event.has_fee:
+        ensure_paid_events_allowed()
     from app.api.subscriptions import gates
 
     await gates.check_event_update(

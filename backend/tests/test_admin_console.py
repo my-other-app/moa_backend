@@ -252,3 +252,35 @@ async def test_activity_log_days_filter_and_export(client, session, make_admin, 
     assert lines[0].startswith("id,when,actor_id") and len(lines) == 2
     assert "'=cmd recent" in lines[1] and ",ok," in lines[1]
     assert (await client.get("/api/v1/admin/audit-log/export.csv", headers=auth_header(await mint_token(support)))).status_code == 403
+
+
+@pytest.mark.asyncio
+async def test_platform_rules_settings(client, session, make_admin, mint_token):
+    from app.api.admin_ops import runtime
+    from app.api.events.service import ensure_paid_events_allowed
+    from app.response import CustomHTTPException
+
+    owner = await make_admin(email="st-owner@example.com", role=AdminRoles.owner)
+    h = auth_header(await mint_token(owner))
+    try:
+        listed = {s["key"]: s for s in (await client.get("/api/v1/admin/settings", headers=h)).json()["settings"]}
+        assert listed["push_per_day"]["kind"] == "int" and listed["push_per_day"]["value"] == 3
+        assert listed["push_per_day"]["min"] == 0 and listed["push_per_day"]["max"] == 20
+        assert {"clubs_need_approval", "paid_events", "waitlists"} <= set(listed)
+
+        for bad in ("abc", 25, True):
+            r = await client.put("/api/v1/admin/settings/push_per_day", json={"value": bad}, headers=h)
+            assert r.status_code == 422, bad
+        assert (await client.put("/api/v1/admin/settings/push_per_day", json={"value": "5"}, headers=h)).json()["value"] == 5
+        assert runtime.switch("push_per_day") == 5
+
+        ensure_paid_events_allowed()
+        assert (await client.put("/api/v1/admin/settings/paid_events", json={"value": False}, headers=h)).status_code == 200
+        with pytest.raises(CustomHTTPException):
+            ensure_paid_events_allowed()
+        await client.put("/api/v1/admin/settings/clubs_need_approval", json={"value": False}, headers=h)
+        from app.api.clubs.service import _approval_needed
+
+        assert _approval_needed() is False
+    finally:
+        runtime.reset_for_tests()

@@ -90,7 +90,9 @@ async def create_club(
         about=about,
         org_id=org_id,
         user_id=club_user.id,
-        is_verified=is_admin_created,
+        # Self sign-ups wait for approval unless the platform's switch says
+        # otherwise (Settings: clubs_need_approval, batch 3).
+        is_verified=is_admin_created or not _approval_needed(),
         requested_plan=requested_plan,
         requested_cycle=requested_cycle,
         contact_phone=(contact_phone or "").strip() or None,
@@ -1449,3 +1451,9 @@ async def follower_profile(session: AsyncSession, club_id: int, user_id: int) ->
         events=events,
         totals=dict(registrations=len(events), attended=sum(1 for x in events if x["attended"]), paid=round(sum(x["paid_amount"] for x in events), 2)),
     )
+
+
+def _approval_needed() -> bool:
+    from app.api.admin_ops import runtime
+
+    return bool(runtime.switch("clubs_need_approval"))
