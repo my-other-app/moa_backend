@@ -41,6 +41,9 @@ _BELL = _rx(r"^/api/v1/clubs/alerts(?:/|$)")
 _HELP = _rx(r"^/api/v1/support(?:/|$)")
 # The access list itself: an admin may read it; only the owner changes it.
 _ACCESS_LIST = _rx(r"^/api/v1/clubs/access/?$")
+# Named teams (E6): owners and admins name them and put people on them;
+# everyone at the club reads them.
+_TEAMS = _rx(r"^/api/v1/clubs/access/teams(?:/|$)")
 _ACCESS = _rx(r"^/api/v1/clubs/access(?:/|$)")
 # The club account's own credentials and devices, and the account itself.
 _OWNER_ACCOUNT = _rx(
@@ -215,6 +218,8 @@ def allows(role: str, method: str, path: str) -> bool:
         if method in WRITES and _SOCIAL_ADMIN_WRITES.search(path):
             return False
         return not _SOCIAL_ADMIN_READS.search(path)
+    if _TEAMS.search(path):
+        return role == "admin" or method not in WRITES
     if _ACCESS.search(path):
         return role == "admin" and method == "GET" and bool(_ACCESS_LIST.search(path))
     if _COHOSTS.search(path):

@@ -19,6 +19,9 @@ class MemberRow(BaseModel):
     whatsapp: bool = False
     #: The Mail permission: reads, answers and sends from the club's mailbox.
     mail: bool = False
+    #: Their named team (E6), apart from the role; null for none.
+    team_id: Optional[int] = None
+    team_name: Optional[str] = None
 
 
 class RoleOption(BaseModel):
@@ -32,6 +35,18 @@ class AccessList(BaseModel):
     members: list[MemberRow]
     roles: list[RoleOption]
     can_manage: bool
+    #: The club's own account's team (E6); null for none.
+    owner_team: Optional[dict] = None
+
+
+class TeamIn(BaseModel):
+    name: str = Field(..., max_length=60)
+
+
+class TeamAssign(BaseModel):
+    """member_id null: the club's own account. team_id null: no team."""
+    member_id: Optional[int] = None
+    team_id: Optional[int] = None
 
 
 class InviteRequest(BaseModel):
@@ -71,6 +86,10 @@ class Me(BaseModel):
     club_name: str
     # None for the club's own account.
     member: Optional[MemberRow] = None
+    #: Their team's name (E6), and the line the dashboard shows under their
+    #: name: "Owner · Core team" (the role's label alone with no team).
+    team_name: Optional[str] = None
+    role_line: str = ""
 
 
 class PasswordChange(BaseModel):

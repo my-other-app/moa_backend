@@ -473,3 +473,46 @@ async def test_door_staff_and_co_hosts_are_judged_on_the_whole_path():
 async def test_an_ordinary_path_is_unchanged():
     req = _request("/api/v1/clubs/events/figures", b"/api/v1/clubs/events/figures")
     assert access_policy.routed_path(req) == req.url.path
+
+
+async def test_named_teams_are_kept_apart_from_roles(client, session, world):
+    admin_h, _ = await _member_session(client, world, "team-admin@example.com", "admin", "Asha Admin")
+    editor_h, _ = await _member_session(client, world, "team-editor@example.com", "editor", "Ravi Editor")
+    base = "/api/v1/clubs/access/teams"
+
+    core = await client.post(base, json={"name": "  Core   team "}, headers=world["h"])
+    assert core.status_code == 201, core.text
+    assert core.json()["name"] == "Core team"
+    design = (await client.post(base, json={"name": "Design"}, headers=admin_h)).json()
+    assert (await client.post(base, json={"name": "core TEAM"}, headers=world["h"])).json()["error_code"] == "TEAM_NAME_TAKEN"
+    assert (await client.post(base, json={"name": "Nope"}, headers=editor_h)).status_code == 403
+    for n in ("Alpha", "Beta", "Gamma"):
+        await client.post(base, json={"name": n}, headers=world["h"])
+
+    listed = (await client.get("/api/v1/clubs/access", headers=world["h"])).json()
+    ids = {m["email"]: m["id"] for m in listed["members"]}
+    put = lambda body, h=world["h"]: client.put(f"{base}/assign", json=body, headers=h)  # noqa: E731
+    assert (await put({"member_id": None, "team_id": core.json()["id"]})).status_code == 200
+    assert (await put({"member_id": ids["team-editor@example.com"], "team_id": core.json()["id"]}, admin_h)).status_code == 200
+    assert (await put({"member_id": ids["team-admin@example.com"], "team_id": design["id"]})).status_code == 200
+    assert (await put({"member_id": ids["team-admin@example.com"], "team_id": None}, editor_h)).status_code == 403
+
+    me = (await client.get("/api/v1/clubs/access/me", headers=world["h"])).json()
+    assert (me["team_name"], me["role_line"]) == ("Core team", "Owner · Core team")
+    ed = (await client.get("/api/v1/clubs/access/me", headers=editor_h)).json()
+    assert ed["role"] == "editor" and ed["team_name"] == "Core team" and ed["role_line"].endswith("· Core team")
+    rows = {m["email"]: m for m in (await client.get("/api/v1/clubs/access", headers=world["h"])).json()["members"]}
+    assert rows["team-admin@example.com"]["team_name"] == "Design"
+
+    # Paged by name; an editor reads; another club sees none of it.
+    first = (await client.get(base, params={"limit": 2}, headers=editor_h)).json()
+    assert [t["name"] for t in first["items"]] == ["Alpha", "Beta"] and first["next"]
+    rest = (await client.get(base, params={"limit": 10, "after": first["next"]}, headers=editor_h)).json()
+    assert [t["name"] for t in rest["items"]] == ["Core team", "Design", "Gamma"] and rest["next"] is None
+    assert next(t for t in rest["items"] if t["name"] == "Core team")["members"] == 2
+    assert (await client.get(base, headers=world["other_h"])).json()["items"] == []
+    assert (await client.patch(f"{base}/{design['id']}", json={"name": "X"}, headers=world["other_h"])).status_code == 404
+
+    gone = await client.delete(f"{base}/{core.json()['id']}", headers=admin_h)
+    assert gone.status_code == 200 and gone.json()["people"] == 2
+    assert (await client.get("/api/v1/clubs/access/me", headers=world["h"])).json()["role_line"] == "Owner"

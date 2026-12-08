@@ -139,7 +139,7 @@ async def _member_of_club(session, club: Clubs, member_id: int) -> ClubMembers:
     return member
 
 
-def to_row(member: ClubMembers) -> dict:
+def to_row(member: ClubMembers, team_names: dict | None = None) -> dict:
     expires = _aware(member.invite_expires_at)
     return dict(
         id=member.id,
@@ -154,6 +154,8 @@ def to_row(member: ClubMembers) -> dict:
         last_seen_at=_aware(member.last_seen_at),
         whatsapp=bool(getattr(member, "whatsapp", False)),
         mail=bool(getattr(member, "mail", False)),
+        team_id=getattr(member, "team_id", None),
+        team_name=(team_names or {}).get(getattr(member, "team_id", None)),
     )
 
 

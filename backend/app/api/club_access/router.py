@@ -1,7 +1,7 @@
 """Who can sign in to a club's dashboard: the list and its changes (the club's
 own account), what the person signed in may do (everyone), and the invite
 link's two pages (anyone holding the link)."""
-from fastapi import APIRouter, BackgroundTasks, Request, status
+from fastapi import APIRouter, BackgroundTasks, Query, Request, status
 
 from app.api.club_access import policy, service
 from app.api.club_access.schemas import (
@@ -17,6 +17,8 @@ from app.api.club_access.schemas import (
     PasswordChange,
     RoleChange,
     RoleOption,
+    TeamAssign,
+    TeamIn,
     WhatsAppPermission,
 )
 from app.api.club_access.models import DEFAULT_ROLE
@@ -61,13 +63,77 @@ async def _plan_allows(session, club: Clubs, role: str, user, *, new_seat: bool)
 
 @router.get("", summary="Everyone who can sign in to this club's dashboard")
 async def list_access(request: Request, session: SessionDep, user: ClubAuth) -> AccessList:
+    from app.api.club_access import teams
+
     club = await service.club_of(session, user)
+    named = await teams.names(session, club.id)
+    owner_team = await teams.owner_team(session, club.id)
     return AccessList(
         owner_email=user.email,
-        members=[MemberRow(**service.to_row(m)) for m in await service.members_of(session, club)],
+        members=[MemberRow(**service.to_row(m, named)) for m in await service.members_of(session, club)],
         roles=_roles(),
         can_manage=service.current_member(request) is None,
+        owner_team={"id": owner_team.id, "name": owner_team.name} if owner_team else None,
     )
+
+
+# ─── Named teams (E6, O26) ───────────────────────────────────────────────
+# Owners and admins change them (policy._TEAMS); everyone at the club reads.
+
+
+@router.get("/teams", summary="The club's named teams, a page at a time")
+async def list_teams(
+    session: SessionDep, user: ClubAuth,
+    q: str | None = Query(None, max_length=60), limit: int = Query(50, ge=1, le=100),
+    after: str | None = Query(None, max_length=300),
+) -> dict:
+    """[{id, name, members, has_owner}] by name (case ignored), then id;
+    `next` for the page after. `q`: name contains."""
+    from app.api.club_access import teams
+
+    club = await service.club_of(session, user)
+    return await teams.page(session, club.id, q=q, limit=limit, after=after)
+
+
+@router.post("/teams", status_code=status.HTTP_201_CREATED, summary="Name a new team")
+async def create_team(session: SessionDep, user: ClubAuth, body: TeamIn) -> dict:
+    from app.api.club_access import teams
+
+    club = await service.club_of(session, user)
+    team = await teams.create(session, club.id, body.name)
+    await session.commit()
+    return teams.out(team)
+
+
+@router.patch("/teams/{team_id}", summary="Rename a team")
+async def rename_team(session: SessionDep, user: ClubAuth, team_id: int, body: TeamIn) -> dict:
+    from app.api.club_access import teams
+
+    club = await service.club_of(session, user)
+    team = await teams.rename(session, club.id, team_id, body.name)
+    await session.commit()
+    return teams.out(team)
+
+
+@router.delete("/teams/{team_id}", summary="Delete a team; its people are left on none")
+async def delete_team(session: SessionDep, user: ClubAuth, team_id: int) -> dict:
+    from app.api.club_access import teams
+
+    club = await service.club_of(session, user)
+    had = await teams.delete(session, club.id, team_id)
+    await session.commit()
+    return {"deleted": team_id, "people": had}
+
+
+@router.put("/teams/assign", summary="Put someone on a team, or on none")
+async def assign_team(session: SessionDep, user: ClubAuth, body: TeamAssign) -> dict:
+    """member_id null is the club's own account (the owner). One team each."""
+    from app.api.club_access import teams
+
+    club = await service.club_of(session, user)
+    done = await teams.assign(session, club.id, member_id=body.member_id, team_id=body.team_id)
+    await session.commit()
+    return done
 
 
 @router.post("/invite", summary="Invite someone by email, with a role")
@@ -164,9 +230,18 @@ async def me(request: Request, session: SessionDep, user: ClubAuth) -> Me:
     # The club's mailbox: the owner, or a member given the Mail permission --
     # never an admin acting as the club (club_mailbox.access).
     can["mail_inbox"] = not gates.impersonated_by() and (member is None or bool(getattr(member, "mail", False)))
+    from app.api.club_access import teams
+
+    named = await teams.names(session, club.id)
+    if member is not None:
+        team_name = named.get(member.team_id)
+    else:
+        mine = await teams.owner_team(session, club.id)
+        team_name = mine.name if mine else None
     return Me(
         role=role, role_label=label, role_description=description, can=can,
-        club_id=club.id, club_name=club.name, member=MemberRow(**service.to_row(member)) if member else None,
+        club_id=club.id, club_name=club.name, member=MemberRow(**service.to_row(member, named)) if member else None,
+        team_name=team_name, role_line=" · ".join(x for x in (label, team_name) if x),
     )
 
 
