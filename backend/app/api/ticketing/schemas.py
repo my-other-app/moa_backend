@@ -158,11 +158,17 @@ class PublicTicketType(CustomBaseModel):
     is_hidden: bool = False
     #: Sold out, and its waiting list may be joined.
     waitlist: bool = False
+    #: How many wait in its line now (batch 5: "38 on the waitlist"); 0 with the list off.
+    waiting: int = 0
+    #: The place someone joining now would get ("you'd be #39"); null unless `waitlist`.
+    next_position: Optional[int] = None
 
 
 class WaitlistBrief(CustomBaseModel):
     enabled: bool = False
     offer_hours: int = 24
+    #: Everyone waiting, over the types shown (batch 5).
+    waiting: int = 0
 
 
 class WaitlistEntryPublic(CustomBaseModel):

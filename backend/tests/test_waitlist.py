@@ -93,6 +93,8 @@ async def test_joining_needs_the_list_on_and_the_type_sold_out(client, session, 
     page = (await client.get(f"{API}/events/{line.event.id}/ticket-types")).json()
     seat = next(t for t in page["types"] if t["id"] == line.seat)
     assert (seat["status"], seat["waitlist"], page["waitlist"]["enabled"]) == ("sold_out", True, True)
+    # Batch 5: "2 on the waitlist", "you'd be #3".
+    assert (seat["waiting"], seat["next_position"], page["waitlist"]["waiting"]) == (2, 3, 2)
 
 
 async def test_a_freed_place_is_offered_to_the_next_in_line_and_claimed(client, session, line):

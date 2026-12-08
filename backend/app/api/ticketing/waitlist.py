@@ -637,6 +637,15 @@ async def entries(
     return rows, total
 
 
+async def waiting_by_type(session, event_id: int) -> dict[int, int]:
+    """{ticket type id: how many wait in its line} (as `position` counts the line)."""
+    W = WaitlistEntries
+    rows = (await session.execute(
+        select(W.ticket_type_id, func.count()).where(W.event_id == event_id, W.status == WAITING).group_by(W.ticket_type_id)
+    )).all()
+    return {t: int(n) for t, n in rows}
+
+
 async def counts(session, event_id: int) -> dict:
     W = WaitlistEntries
     rows = (await session.execute(

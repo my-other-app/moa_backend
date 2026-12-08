@@ -72,6 +72,13 @@ async def public(
             "is_hidden": bool(t.is_hidden),
             "waitlist": wl_on and status == "sold_out",
         })
+    # How many wait for each type, for "38 on the waitlist" and "you'd be #39"
+    # (batch 5): one grouped count on the line's index (ix_waitlist_line).
+    waiting = await waitlist.waiting_by_type(session, event.id) if wl_on else {}
+    for s in shown:
+        n = waiting.get(s["id"], 0)
+        s["waiting"] = n
+        s["next_position"] = n + 1 if s["waitlist"] else None
     visible = [t for t in types if not t.is_hidden]
     out = {
         "types": shown,
@@ -82,6 +89,7 @@ async def public(
         "waitlist": {
             "enabled": wl_on,
             "offer_hours": settings_row.offer_hours if settings_row is not None else DEFAULT_OFFER_HOURS,
+            "waiting": sum(waiting.get(s["id"], 0) for s in shown),
         },
         "viewer_waitlist": [],
         "requires_approval": bool(getattr(event, "requires_approval", False)),
