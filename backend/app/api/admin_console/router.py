@@ -256,3 +256,10 @@ async def push_broadcast(request: Request, body: PushIn, session: SessionDep, us
 
     return await push.send(session, user, title=body.title.strip(), body=body.body.strip(), link=body.link,
                            topic_ids=body.topic_ids, dry_run=body.dry_run, test=body.test, image_url=body.image_url, request=request)
+
+
+@router.get("/delivery-health", summary="Delivery health: email delivered % (7 days), blocked addresses, WhatsApp templates, failing club webhooks")
+async def delivery_health(session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import delivery_health as dh
+
+    return await dh.delivery_health(session)

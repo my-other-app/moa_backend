@@ -347,3 +347,29 @@ async def test_push_broadcast_dry_run_cap_and_roles(client, session, make_admin,
         runtime.reset_for_tests()
     logged = await session.scalar(__import__("sqlalchemy").select(AdminAuditLogs).where(AdminAuditLogs.action == "push.broadcast"))
     assert logged is not None and logged.actor_id == content.id
+
+
+@pytest.mark.asyncio
+async def test_delivery_health(client, session, make_admin, make_club, make_event, make_registration, make_user, mint_token):
+    from app.api.deliveries.models import Deliveries, DeliveryChannel, DeliveryKind, DeliveryOutcome, DeliveryStatus
+    from app.core.mail.suppression import EmailSuppressions
+
+    admin = await make_admin(email="dh-admin@example.com", role=AdminRoles.viewer)
+    _, club = await make_club(name="DH Club", email="dh-club@example.com")
+    event = await make_event(club=club, name="DH Event", created_by=admin)
+    guest = await make_user(email="dh-guest@example.com")
+    reg = await make_registration(event=event, user=guest)
+    session.add_all([
+        Deliveries(event_id=event.id, registration_id=reg.id, kind=DeliveryKind.ticket, channel=DeliveryChannel.email,
+                   status=DeliveryStatus.sent),
+        Deliveries(event_id=event.id, registration_id=reg.id, kind=DeliveryKind.certificate, channel=DeliveryChannel.email,
+                   status=DeliveryStatus.sent, outcome=DeliveryOutcome.bounced),
+        Deliveries(event_id=event.id, registration_id=reg.id, kind=DeliveryKind.reminder, channel=DeliveryChannel.whatsapp,
+                   status=DeliveryStatus.failed),
+        EmailSuppressions(email="dead@example.com", reason="bounce"),
+    ])
+    await session.commit()
+    body = (await client.get("/api/v1/admin/delivery-health", headers=auth_header(await mint_token(admin)))).json()
+    assert body["email_7d"]["attempted"] == 2 and body["email_7d"]["bounced"] == 1
+    assert body["kpis"]["email_delivered_pct_7d"] == 50.0
+    assert body["kpis"]["blocked_addresses"] == 1 and body["kpis"]["club_webhooks_failing"] == 0
