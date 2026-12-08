@@ -443,11 +443,11 @@ async def following_feed(session, user, limit: int, after: str | None = None) ->
     Order: created_at descending, then events before posts at the same
     moment, then id ascending. Each followed club gives at most `limit` + 1
     of each kind past the cursor (a LATERAL top-k per club, through
-    ix_club_threads_club_newest and ix_events_club_created), and the two are
+    ix_club_threads_club_newest and ix_events_club_published), and the two are
     merged here: the work is the followed clubs times the page, never every
-    post or event they ever made. An event's "made" time is its created_at
-    (no publish time is kept: a draft published later sorts by when it was
-    started, as sort=newest does)."""
+    post or event they ever made. An event's "made" time is when it was first
+    published (batch 6, events.published_at; the item's created_at carries
+    it), so a draft published today is today's news, as sort=newest."""
     from app.api.closeout.models import EventStatus
     from app.api.discover import service as discover
     from app.api.events.models import Events
@@ -471,19 +471,19 @@ async def following_feed(session, user, limit: int, after: str | None = None) ->
         at, kind, key = start
         try:
             if kind == "e":
-                event_conds.append(cursors.after([(Events.created_at, True), (Events.id, False)], [at, int(key)]))
+                event_conds.append(cursors.after([(Events.published_at, True), (Events.id, False)], [at, int(key)]))
                 post_conds.append(ClubThreads.created_at <= at)
             else:
-                event_conds.append(Events.created_at < at)
+                event_conds.append(Events.published_at < at)
                 post_conds.append(cursors.after([(ClubThreads.created_at, True), (ClubThreads.id, False)], [at, uuid.UUID(key)]))
         except ValueError:
             raise CustomHTTPException(422, message="Invalid request", errors={"after": "This cursor is not one this list gave out."})
     k = limit + 1
 
-    async def top(model, conds):
+    async def top(model, conds, made):
         lateral = (
-            select(model.id.label("id"), model.created_at.label("created_at"))
-            .where(*conds).order_by(model.created_at.desc(), model.id).limit(k).lateral()
+            select(model.id.label("id"), made.label("created_at"))
+            .where(*conds).order_by(made.desc(), model.id).limit(k).lateral()
         )
         return (await session.execute(
             select(lateral.c.id, lateral.c.created_at).select_from(followed).join(lateral, true())
@@ -491,7 +491,8 @@ async def following_feed(session, user, limit: int, after: str | None = None) ->
         )).all()
 
     merged = sorted(
-        [("e", i, at) for i, at in await top(Events, event_conds)] + [("p", i, at) for i, at in await top(ClubThreads, post_conds)],
+        [("e", i, at) for i, at in await top(Events, event_conds, Events.published_at)]
+        + [("p", i, at) for i, at in await top(ClubThreads, post_conds, ClubThreads.created_at)],
         key=lambda r: (-r[2].timestamp(), r[0], r[1] if r[0] == "e" else str(r[1])),
     )
     more = len(merged) > limit

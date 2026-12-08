@@ -113,6 +113,13 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # events.service.note_reschedule; cleared when moved back.
     rescheduled_from = Column(TZAwareDateTime(timezone=True), nullable=True)
     rescheduled_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    # When it first left draft (batch 6, A1): set by the database
+    # (trg_events_published_at, below) on the first write that gives it a
+    # status other than draft, never moved after; the events published
+    # before were filled from created_at. NULL = never published. The
+    # "made" time of the Following feed, sort=newest and event alerts, so a
+    # draft started weeks ago and published today counts as new today.
+    published_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # Where the venue is, for "near you": read from location_link (a map
     # link) when it holds one, found from location_name by the geocoder when
     # it does not, or pinned by hand on the dashboard's map.
@@ -281,8 +288,11 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         sa.Index("ix_events_shown_created", "created_at", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live')")),
         # The app's Following feed (batch 5, threads.service.following_feed): each followed club's
         # newest public events, merged with its posts by when each was made.
-        sa.Index("ix_events_club_created", "club_id", "created_at", "id",
+        # Batch 6: by when each was published (ix_events_club_created, by created_at, replaced).
+        sa.Index("ix_events_club_published", "club_id", "published_at", "id",
                  postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live', 'closed', 'archived')")),
+        # sort=newest and event alerts (batch 6): what can be shown, the latest published first.
+        sa.Index("ix_events_shown_published", "published_at", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live')")),
         # sort=popular: what can be shown, the most popular first (discover.popularity).
         sa.Index("ix_events_shown_popular", sa.text("popularity DESC"), "event_datetime", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live')")),
         # The rows whose map link may still give a point, least recently tried first (geo.missing).
@@ -826,3 +836,25 @@ MISSING_KEYS_SQL = (
 
 for _sql in MISSING_KEYS_SQL:
     sa_event.listen(EventRegistrationsLink.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))
+
+
+#: An event's first publish time, kept by the database so every path that
+#: publishes (dashboard, duplicate, MCP, partner API, the status clock) sets
+#: it alike (batch 6, A1; migration b6_published_at).
+PUBLISHED_AT_SQL = (
+    """
+    CREATE OR REPLACE FUNCTION moa_events_published_at() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF NEW.published_at IS NULL AND NEW.status IS DISTINCT FROM 'draft' THEN
+        NEW.published_at := now();
+      END IF;
+      RETURN NEW;
+    END $$
+    """,
+    """
+    CREATE TRIGGER trg_events_published_at BEFORE INSERT OR UPDATE OF status ON events
+    FOR EACH ROW EXECUTE FUNCTION moa_events_published_at()
+    """,
+)
+for _sql in PUBLISHED_AT_SQL:
+    sa_event.listen(Events.__table__, "after_create", DDL(_sql).execute_if(dialect="postgresql"))

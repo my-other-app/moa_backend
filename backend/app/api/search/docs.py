@@ -17,7 +17,7 @@ The filters mirror the SQL they stand for (app.api.discover.service):
 - has_point / _geo: has_point is "lat and lng are set" (an event without one
   is never inside a radius); _geo only for an event held in person
   with a point, so an online event sorts with the unplaced, as km is None;
-- starts_at, ends_at, created_at: microseconds since 1970, exact (whole
+- starts_at, ends_at, created_at, published_at: microseconds since 1970, exact (whole
   numbers below 2^53, so a filter compares them as Postgres does).
 
 `h`, a hash of everything else, lets the reconcile compare a document with
@@ -34,7 +34,7 @@ from sqlalchemy import text
 
 #: Changes when the documents or the indexes' settings change shape: an
 #: index built for another version is built again (sync.ensure_built).
-DOC_VERSION = 1
+DOC_VERSION = 2  # 2: published_at (batch 6)
 
 _ENDS = "timezone('UTC', timezone('UTC', e.event_datetime) + e.duration * INTERVAL '1 hour')"
 
@@ -45,6 +45,7 @@ SELECT e.id, e.name, e.location_name, e.event_tag, e.status::text AS lifecycle, 
        (extract(epoch FROM e.event_datetime) * 1000000)::bigint AS starts_at,
        (extract(epoch FROM {_ENDS}) * 1000000)::bigint AS ends_at,
        (extract(epoch FROM e.created_at) * 1000000)::bigint AS created_at,
+       (extract(epoch FROM coalesce(e.published_at, e.created_at)) * 1000000)::bigint AS published_at,
        c.name AS club_name, c.location_name AS club_location, (coalesce(c.listed, false) AND NOT coalesce(e.hidden_from_discovery, false)) AS listed,
        k.name AS category
 FROM events e
@@ -150,6 +151,7 @@ async def event_docs(session, ids: list[int]) -> tuple[list[dict], list[int]]:
             fee=float(r.reg_fee) if r.has_fee and r.reg_fee is not None else None,
             has_point=has_point, starts_at=int(r.starts_at), ends_at=int(r.ends_at),
             created_at=int(r.created_at) if r.created_at is not None else 0,
+            published_at=int(r.published_at) if r.published_at is not None else 0,
             lifecycle=r.lifecycle, listed=bool(r.listed), popularity=float(r.popularity or 0.0),
         )
         if has_point and not r.is_online:

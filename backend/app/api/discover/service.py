@@ -691,8 +691,9 @@ def card(
         high_demand=bool(e.high_demand_label),
         url=public_urls.event_url(e.slug),
         summary=summary_of(e.about),
-        # No publish time is kept; when the event was made stands in for it (sort=newest).
         created_at=_iso(e.created_at),
+        # When it was first published (batch 6): sort=newest's and the alerts' "new".
+        published_at=_iso(e.published_at or e.created_at),
         updated_at=_iso(e.updated_at),
         topics=[dict(t) for t in topics or ()],
         # The clubs co-hosting it, in the order they accepted (app/api/cohosts).
@@ -863,7 +864,8 @@ def _sort_keys(sort: str, q: Optional[str]) -> tuple[list[tuple], list[str]]:
     if sort == "relevance":
         return [(_relevance(q), True), *by_date], ["float", "dt", "int"]
     if sort == "newest":
-        return [(Events.created_at, True), (Events.id, True)], ["dt", "int"]
+        # Newest PUBLISHED first (batch 6; created_at before): every shown event has one.
+        return [(Events.published_at, True), (Events.id, True)], ["dt", "int"]
     return by_date, ["dt", "int"]
 
 
@@ -1623,6 +1625,7 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         url=public_urls.event_url(e.slug),
         summary=summary_of(e.about),
         created_at=_iso(e.created_at),
+        published_at=_iso(e.published_at or e.created_at),
         updated_at=_iso(e.updated_at),
     )
     if e.lifecycle is EventStatus.cancelled:

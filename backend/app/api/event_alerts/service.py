@@ -279,6 +279,12 @@ async def send_confirm(session, alert_id) -> bool:
     return True
 
 
+def _published(card: dict) -> datetime | None:
+    """A card's publish time (its made time on an answer from before batch 6)."""
+    at = card.get("published_at") or card.get("created_at")
+    return datetime.fromisoformat(at) if at else None
+
+
 async def _search_hits(session, row: EventAlerts) -> list[dict]:
     from app.api.discover import service as discover
 
@@ -290,7 +296,9 @@ async def _search_hits(session, row: EventAlerts) -> list[dict]:
         topic=f.get("topic"), interest=f.get("interest"),
     )
     mark = row.watermark or row.confirmed_at or row.created_at
-    hits = [c for c in found["items"] if c.get("created_at") and datetime.fromisoformat(c["created_at"]) > mark]
+    # "New" = published after the watermark (batch 6: a draft started weeks ago
+    # and published today is new today), as sort=newest orders them.
+    hits = [c for c in found["items"] if _published(c) and _published(c) > mark]
     return hits[:DIGEST_MAX]
 
 
@@ -300,7 +308,7 @@ async def _club_next_hit(session, row: EventAlerts, now: datetime) -> list[dict]
 
     mark = row.watermark or row.confirmed_at or row.created_at
     rows = await discover._rows(session, discover.filtered(now, await discover.upcoming.since(session, now), club_id=row.club_id)
-                                .where(Events.created_at > mark, Events.id != (row.source_event_id or 0)).limit(1))
+                                .where(Events.published_at > mark, Events.id != (row.source_event_id or 0)).limit(1))
     return await discover.cards(session, rows, now) if rows else []
 
 
@@ -339,7 +347,7 @@ async def digest(session, alert_id) -> dict:
         headers={"List-Unsubscribe": f"<{unsubscribe_link}>", "List-Unsubscribe-Post": "List-Unsubscribe=One-Click"},
     )
     row.last_sent_at, row.sent_count = now, row.sent_count + 1
-    row.watermark = max(datetime.fromisoformat(c["created_at"]) for c in hits)
+    row.watermark = max(_published(c) for c in hits)
     if row.kind == "club_next":
         _end(row, "sent")
     await session.commit()

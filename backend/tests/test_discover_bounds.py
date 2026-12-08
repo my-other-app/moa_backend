@@ -624,7 +624,7 @@ async def test_cards_carry_a_summary_and_their_dates_and_newest_comes_first(clie
     for i, days_ago in enumerate((30, 2, 10)):
         e = Events(slug=f"nw-{uuid.uuid4().hex[:8]}", name=f"Newest Night {i}", images=[], event_datetime=now + timedelta(days=5 + i), duration=2.0,
                    club_id=club.id, category_id=tech.id, lifecycle=EventStatus.published, about=f"<p>Night {i}: <b>talks</b> and demos.</p>",
-                   created_at=now - timedelta(days=days_ago))
+                   created_at=now - timedelta(days=days_ago), published_at=now - timedelta(days=days_ago))
         session.add(e)
         made.append(e)
     await session.commit()
@@ -635,9 +635,10 @@ async def test_cards_carry_a_summary_and_their_dates_and_newest_comes_first(clie
     assert card["summary"] == "Night 1: talks and demos."
     assert datetime.fromisoformat(card["created_at"]) == made[1].created_at
     assert datetime.fromisoformat(card["updated_at"]) == made[1].updated_at
-    # Without words: everything on, the latest made first.
+    assert datetime.fromisoformat(card["published_at"]) == made[1].published_at
+    # Without words: everything on, the latest published first (batch 6; made, before).
     newest = (await client.get(f"{API}/events", params={"sort": "newest"})).json()["items"]
-    made_at = [datetime.fromisoformat(x["created_at"]) for x in newest]
+    made_at = [datetime.fromisoformat(x["published_at"]) for x in newest]
     assert made_at == sorted(made_at, reverse=True)
     # The front page's cards and the event's own page carry them too.
     home = (await client.get(f"{API}/home")).json()

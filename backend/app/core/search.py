@@ -385,9 +385,9 @@ EVENT_SETTINGS = {
     "searchableAttributes": ["name", "club_name", "interests", "topics", "category", "tags", "location", "club_location"],
     "filterableAttributes": [
         "id", "club_id", "category_id", "topic_ids", "interest_ids", "city", "is_online", "has_fee", "fee", "has_point",
-        "starts_at", "ends_at", "created_at", "lifecycle", "listed", "_geo",
+        "starts_at", "ends_at", "created_at", "published_at", "lifecycle", "listed", "_geo",
     ],
-    "sortableAttributes": ["starts_at", "created_at", "popularity", "id", "_geo"],
+    "sortableAttributes": ["starts_at", "created_at", "published_at", "popularity", "id", "_geo"],
 }
 
 #: The clubs index: every club not deleted; `listed` is a filter.

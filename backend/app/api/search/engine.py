@@ -171,7 +171,7 @@ def _and(parts: list[str]) -> str:
 _EVENT_SORTS = {
     "date": ["starts_at:asc", "id:asc"],
     "popular": ["popularity:desc", "starts_at:asc", "id:asc"],
-    "newest": ["created_at:desc", "id:desc"],
+    "newest": ["published_at:desc", "id:desc"],
     "relevance": None,
 }
 

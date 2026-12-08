@@ -76,9 +76,10 @@ class EventCard(BaseModel):
     # The description as one line of plain text, at most 200 characters (cut
     # at a word, with an ellipsis): enough for a feed without the event page.
     summary: Optional[str] = None
-    # When the event was made (no publish time is kept; sort=newest orders
-    # by this) and last changed, ISO 8601.
+    # When the event was made, first published (batch 6: sort=newest and
+    # event alerts order by this) and last changed, ISO 8601.
     created_at: Optional[str] = None
+    published_at: Optional[str] = None
     updated_at: Optional[str] = None
     # The distinct topics of the event's interests, in topic order.
     topics: list[TopicRef] = []
@@ -329,6 +330,7 @@ class PageEvent(BaseModel):
     url: str
     summary: Optional[str] = None
     created_at: Optional[str] = None
+    published_at: Optional[str] = None
     updated_at: Optional[str] = None
 
 

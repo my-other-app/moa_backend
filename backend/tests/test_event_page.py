@@ -24,7 +24,7 @@ EVENT_KEYS = {
     "capacity", "going", "seats_left", "reg_opens_at", "reg_closes_at", "status", "registration_open",
     "category", "interests", "guidelines", "contact", "url",
     # For the site's feeds: the description as one plain line, and the dates.
-    "summary", "created_at", "updated_at",
+    "summary", "created_at", "published_at", "updated_at",
     # The topics of its interests (Topics).
     "topics",
     # The club's "High demand" label (docs/APPROVALS.md §7): a chip, never a number.
