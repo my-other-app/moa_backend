@@ -33,6 +33,7 @@ import sqlalchemy as sa
 from sqlalchemy import func, select
 
 from app.api import hot_reads
+from app.db import lock_keys
 from app.response import CustomHTTPException
 
 KIND = "platform"
@@ -40,7 +41,7 @@ REACH_SECONDS = 300.0
 MAX_TOPICS = 4
 PUSH_RATE = "10/hour"
 #: An advisory lock key for the daily cap's check-and-take.
-_LOCK = 0x50555348  # "PUSH"
+_LOCK = lock_keys.ADMIN_PUSH_DAILY
 
 
 def _today_start() -> datetime:

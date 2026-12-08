@@ -487,6 +487,20 @@ ROUTES = {
     "PUT /api/v1/events/{event_id}/games/cards/heroes/order": ALLOW,
     "PUT /api/v1/events/{event_id}/games/hunt": ALLOW,
     "GET /api/v1/games/{event_id}/public": PUBLIC,
+    # Classified in batch 6 (routes added earlier without a row here). Each finds
+    # its event through the club's own event access, as its siblings above do.
+    "POST /api/v1/events/{event_id}/games/settings/footer-image": ALLOW,
+    "DELETE /api/v1/events/{event_id}/games/settings/footer-image": ALLOW,
+    "POST /api/v1/events/{event_id}/live/screen/footer-image": ALLOW,
+    "DELETE /api/v1/events/{event_id}/live/screen/footer-image": ALLOW,
+    "GET /api/v1/events/registration/{event_id}/counts": ALLOW,
+    "GET /api/v1/events/{event_id}/check-ins/export.csv": ALLOW,
+    "GET /api/v1/events/{event_id}/deliveries/export.csv": ALLOW,
+    "GET /api/v1/events/{event_id}/idcards/jobs/summary": ALLOW,
+    "GET /api/v1/events/{event_id}/live/feedback/texts": ALLOW,
+    # A volunteer (an app account, not a club) confirming their own place.
+    "POST /api/v1/events/volunteer/confirm/{event_id}": PUBLIC,
+    "DELETE /api/v1/events/volunteer/confirm/{event_id}": PUBLIC,
 }
 
 

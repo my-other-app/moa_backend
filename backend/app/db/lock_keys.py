@@ -130,6 +130,9 @@ LIVE_NOTIFY = 7_301_011
 #: Two people saving or removing each other at once take turns, so both rows
 #: end with the right `mutual`: (this, a 32-bit hash of the pair) (app/api/profiles/network.py).
 NETWORK_PAIR = 7_420_501
+#: The admin "push to everyone" daily cap's check-and-take, one admin at a time
+#: (app/api/admin_console/push.py). Its value since batch 3 ("PUSH" in ASCII).
+ADMIN_PUSH_DAILY = 0x50555348
 
 
 def all_keys() -> dict[str, int]:

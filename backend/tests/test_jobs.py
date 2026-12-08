@@ -354,6 +354,12 @@ def test_the_platforms_jobs_have_the_priorities_and_limits_chosen(monkeypatch):
         "quests.notify": (H, 4), "quests.notify_held": (H, 4), "quests.evaluate": (N, 2), "quests.recompute": (N, 1),
         # Event alerts (batch 5, app/api/event_alerts): the confirmation is waited for; the digest is not.
         "event_alerts.confirm_mail": (H, 4), "event_alerts.digest": (L, 4),
+        # Admin mails (batches 2–4): a reset link and a mail to a club owner are
+        # waited for; "ask an owner" rides beside its in-app bell alert.
+        "admin_ops.password_reset_request": (H, 4), "admin_ops.password_reset_email": (H, 4),
+        "admin.owner_mail": (H, 4), "support.ask_owner_mail": (N, 4),
+        # Download my data (batch 4, app/api/data_exports): built and expired in the background.
+        "user.data_export.build": (L, 4), "user.data_export.expire": (L, 4),
     }
     monkeypatch.setattr(settings, "JOBS_LIMITS", "")
     found = {n: (h.priority, jobs.limit_for(h, 4)) for n, h in jobs.handlers().items() if not n.startswith("test.")}
