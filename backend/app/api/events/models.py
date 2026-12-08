@@ -562,6 +562,10 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
     #: The UTM tags the page carried when no tracking link matched (E3):
     #: {source, medium, campaign, content}, each at most 80 characters.
     utm = Column(sa.JSON, nullable=True)
+    #: Registered at the door (E4): the desk or a door's walk-up form
+    #: (app/api/checkins.walkup). Older walk-ups are known by their
+    #: placeholder address (links.source.WALKUP_DOMAIN) only.
+    walk_up = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     volunteer_id = Column(Integer, ForeignKey("volunteers.id"), nullable=True)
 
     is_won = Column(Boolean, nullable=False, default=False)

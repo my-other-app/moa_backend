@@ -1215,6 +1215,24 @@ async def list_messages(session, event: Events, *, page: int = 1, page_size: int
     return {"items": rows, "total": total, "page": page, "page_size": page_size}
 
 
+async def outcome_counts(session, message_ids: list) -> dict:
+    """{message_id: (delivered, bounced)} for one page of messages (E4):
+    delivered counts delivered or read, bounced counts bounced or
+    complained. One grouped read on ix_message_deliveries' message_id."""
+    from app.api.deliveries.models import DeliveryOutcome as O
+
+    if not message_ids:
+        return {}
+    rows = (await session.execute(
+        select(
+            MessageDeliveries.message_id,
+            func.count().filter(MessageDeliveries.outcome.in_((O.delivered, O.read))),
+            func.count().filter(MessageDeliveries.outcome.in_((O.bounced, O.complained))),
+        ).where(MessageDeliveries.message_id.in_(message_ids)).group_by(MessageDeliveries.message_id)
+    )).all()
+    return {mid: (int(d), int(b)) for mid, d, b in rows}
+
+
 async def message_of(session, event: Events, message_id) -> Messages:
     msg = await session.scalar(select(Messages).where(Messages.id == message_id, Messages.event_id == event.id))
     if msg is None:

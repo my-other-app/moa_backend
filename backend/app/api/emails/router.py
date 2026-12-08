@@ -258,7 +258,13 @@ async def list_messages(
 ) -> MessagePage:
     event = await deliveries.event_for_club(session, user, event_id)
     data = await service.list_messages(session, event, page=page, page_size=page_size, order=order, kind=kind)
-    return MessagePage(items=[service.message_out(m) for m in data["items"]], total=data["total"], page=data["page"], page_size=data["page_size"])
+    outcomes = await service.outcome_counts(session, [m.id for m in data["items"]])
+    items = []
+    for m in data["items"]:
+        out = service.message_out(m)
+        out["delivered_count"], out["bounced_count"] = outcomes.get(m.id, (0, 0))
+        items.append(out)
+    return MessagePage(items=items, total=data["total"], page=data["page"], page_size=data["page_size"])
 
 
 @messages_router.post("", summary="Email the guests something now")

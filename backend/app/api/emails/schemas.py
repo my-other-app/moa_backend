@@ -44,6 +44,10 @@ class MessageOut(Wire):
     skipped_count: int
     created_at: datetime
     created_by_name: Optional[str] = None
+    #: What the providers' webhooks said (E4): delivered (or read), and
+    #: bounced (or complained). On the message list; null elsewhere.
+    delivered_count: Optional[int] = None
+    bounced_count: Optional[int] = None
 
 
 class JourneyStageOut(Wire):

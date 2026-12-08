@@ -187,7 +187,7 @@ async def test_preview_shows_a_sample_guest_or_a_real_one(client, world):
     assert ctx.json()["sampleValues"]["organiser_email"] == "hello@yukthi.in"
 
 
-async def test_sending_a_journey_email_reaches_everyone_with_an_address(client, world, outbox, background):
+async def test_sending_a_journey_email_reaches_everyone_with_an_address(client, session, world, outbox, background):
     reminder = _stage(await _journey(client, world), "REMINDER")["template"]
     # The reminder starter goes to guests not yet inside; here, to everyone.
     assert reminder["audience"]["who"] == "NOT_CHECKED_IN"
@@ -204,6 +204,21 @@ async def test_sending_a_journey_email_reaches_everyone_with_an_address(client, 
     (msg,) = history.json()["items"]
     assert (msg["status"], msg["sentCount"], msg["skippedCount"], msg["failedCount"]) == ("SENT", 3, 1, 0)
     assert msg["scheduled"] is False
+    assert (msg["deliveredCount"], msg["bouncedCount"]) == (0, 0)
+    # E4: what the providers said, on the list.
+    from sqlalchemy import select as _select, update as _update
+    from app.api.emails.models import MessageDeliveries
+    from app.api.deliveries.models import DeliveryOutcome, DeliveryStatus
+
+    ids = (await session.scalars(
+        _select(MessageDeliveries.id).where(MessageDeliveries.status == DeliveryStatus.sent).order_by(MessageDeliveries.id)
+    )).all()
+    assert len(ids) == 3
+    await session.execute(_update(MessageDeliveries).where(MessageDeliveries.id.in_(ids[:2])).values(outcome=DeliveryOutcome.delivered))
+    await session.execute(_update(MessageDeliveries).where(MessageDeliveries.id == ids[2]).values(outcome=DeliveryOutcome.bounced))
+    await session.commit()
+    again = (await client.get(f"/api/v1/events/{world['event'].id}/messages", headers=world["club"])).json()["items"][0]
+    assert (again["deliveredCount"], again["bouncedCount"]) == (2, 1)
 
     detail = await client.get(f"/api/v1/events/{world['event'].id}/messages/{msg['id']}", headers=world["club"])
     rows = {d["name"]: d for d in detail.json()["deliveries"]}

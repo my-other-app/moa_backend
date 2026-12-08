@@ -43,7 +43,7 @@ async def lines(session, rows: Iterable) -> dict:
     out = {}
     for r in rows:
         line = named.get(getattr(r, "tracking_link_id", None)) or from_utm(getattr(r, "utm", None))
-        if not line and (getattr(r, "email", None) or "").endswith("@" + WALKUP_DOMAIN):
+        if not line and (getattr(r, "walk_up", False) or (getattr(r, "email", None) or "").endswith("@" + WALKUP_DOMAIN)):
             line = "Walk-up at the door"
         out[r.id] = line or None
     return out

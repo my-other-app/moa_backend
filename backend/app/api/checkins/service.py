@@ -477,6 +477,8 @@ async def walkup(session, event: Events, body, actor: GateActor, background_task
         store_picks=body.store or None, by_organiser=True,
     )
     reg = await registration_of(session, event, data["event_registration_id"])
+    reg.walk_up = True
+    await session.commit()
     from app.api.ledger import book as ledger_book
     from app.api.ledger import service as ledger
 

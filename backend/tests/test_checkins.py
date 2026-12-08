@@ -431,3 +431,17 @@ async def test_the_auto_door_shuts_at_the_events_own_time(client, world):
     got = await client.patch(_url(world, "/gate-settings"), json={"close_after_minutes": 0}, headers=h)
     assert got.json()["close_after_minutes"] == 0
     assert not service.door_open(event, end + timedelta(minutes=1))
+
+
+async def test_walk_ups_have_a_chip_a_filter_and_a_source(client, session, world):
+    h = world["club"]
+    r = await client.post(_url(world, "/gate/walkup"), json={"name": "Door Guest", "email": "door-guest@example.com", "phone": "9876500011", "client_ref": uuid.uuid4().hex}, headers=h)
+    assert r.status_code == 200, r.text
+    counts = (await client.get(f"/api/v1/events/registration/{world['event'].id}/counts", headers=h)).json()
+    assert counts["walk_ups"] == 1 and counts["total"] == 3
+    base = f"/api/v1/events/registration/{world['event'].id}/list"
+    only = (await client.get(base, params={"walk_up": "true"}, headers=h)).json()
+    items = only.get("items") or only.get("data") or only.get("results")
+    assert [(i["email"], i["source"]) for i in items] == [("door-guest@example.com", "Walk-up at the door")]
+    rest = (await client.get(base, params={"walk_up": "false"}, headers=h)).json()
+    assert len(rest.get("items") or rest.get("data") or rest.get("results")) == 2

@@ -755,6 +755,7 @@ async def list_event_registrations(
     role: RegistrationRole | None = None,
     delivery: str | None = None,
     missing: str | None = None,
+    walk_up: bool | None = None,
     sort: str = "name",
     order: str | None = None,
     whole_codes: bool = False,
@@ -810,6 +811,12 @@ async def list_event_registrations(
         from app.core.utils import answer_search
 
         conditions.append(answer_search.registrations_match(search))
+    if walk_up is not None:
+        # Made at the door (app/api/checkins: a placeholder address there).
+        from app.api.links.source import WALKUP_DOMAIN
+
+        made_at_door = EventRegistrationsLink.walk_up | EventRegistrationsLink.email.like("%@" + WALKUP_DOMAIN)
+        conditions.append(made_at_door if walk_up else ~made_at_door)
     if delivery == "not_delivered":
         # Nothing sent, nothing that worked, or something that came back. A
         # guest reached on any channel is not here.
@@ -1301,8 +1308,11 @@ async def guest_counts(session: AsyncSession, user_id: int, event_id: int, as_ad
     async def build() -> dict:
         R = EventRegistrationsLink
         live = [R.event_id == event_id, R.is_deleted == False]  # noqa: E712
-        total, came, paid = (await session.execute(
-            select(func.count(), func.count().filter(R.is_attended == True), func.count().filter(R.is_paid == True)).where(*live)  # noqa: E712
+        from app.api.links.source import WALKUP_DOMAIN
+
+        total, came, paid, walk_ups = (await session.execute(
+            select(func.count(), func.count().filter(R.is_attended == True), func.count().filter(R.is_paid == True),  # noqa: E712
+                   func.count().filter(R.walk_up | R.email.like("%@" + WALKUP_DOMAIN))).where(*live)
         )).one()
         roles = {getattr(r, "value", r): int(n) for r, n in (await session.execute(select(R.role, func.count()).where(*live).group_by(R.role))).all()}
         reached = select(Deliveries.registration_id).where(
@@ -1316,6 +1326,8 @@ async def guest_counts(session: AsyncSession, user_id: int, event_id: int, as_ad
             "total": int(total), "attended": int(came), "not_attended": int(total) - int(came),
             "paid": int(paid), "unpaid": int(total) - int(paid), "roles": roles,
             "missing_answers": int(missing or 0), "not_delivered": int(not_reached or 0),
+            # E4: registered at the door (the Walk-ups chip; ?walk_up=true).
+            "walk_ups": int(walk_ups or 0),
         }
 
     return await hot_reads.kept(("guest-counts", event_id), GUEST_COUNTS_SECONDS, build)
