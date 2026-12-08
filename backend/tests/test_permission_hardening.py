@@ -306,6 +306,14 @@ async def test_retention_is_never_sooner_than_a_day_after_the_end(client, sessio
 #: Admin-only writes that ask for no capability, and why that is right.
 ANY_ADMIN_WRITES = {
     "POST /api/v1/admin/club-domains/{domain_id}/recheck": "reads Cloudflare again and moves the domain on as the sweep would: no change of an admin's making",
+    # Batch 3: an admin's own bell (read marks, mutes) changes nobody else's state.
+    "POST /api/v1/admin/my-alerts/read-all": "marks the acting admin's own alerts read",
+    "POST /api/v1/admin/my-alerts/{alert_id}/read": "marks one of the acting admin's own alerts read",
+    "PUT /api/v1/admin/my-alerts/prefs": "mutes kinds in the acting admin's own bell",
+    # Batch 3: opening a case is the support desk's write; to_case asks the
+    # team rights (support=True) in the handler, as TEAM_DESK_WRITES do.
+    "POST /api/v1/admin/mail/threads/{thread_id}/to-case": "desk team rights checked in admin_console.to_case",
+    "POST /api/v1/admin/whatsapp/inbox/{conversation_id}/to-case": "desk team rights checked in admin_console.to_case",
 }
 #: The team desk's writes (app/api/support, app/api/leads): what an admin may
 #: do there is decided by the team they are in and whose case or lead it is,

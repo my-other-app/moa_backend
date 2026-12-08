@@ -126,10 +126,10 @@ async def test_the_admin_list_shows_a_role_less_admin(client, make_admin, mint_t
 ])
 async def test_a_viewer_sees_no_sales_or_system(client, make_admin, mint_token, path):
     viewer = await make_admin(email="viewer-ss@example.com", role=R.viewer)
-    support = await make_admin(email="support-ss@example.com", role=R.support)
+    finance = await make_admin(email="finance-ss@example.com", role=R.finance)
     refused = await client.get(path, headers=auth_header(await mint_token(viewer)))
     assert refused.status_code == 403 and refused.json()["error_code"] == "INSUFFICIENT_ADMIN_ROLE", refused.text
-    allowed = await client.get(path, headers=auth_header(await mint_token(support)))
+    allowed = await client.get(path, headers=auth_header(await mint_token(finance)))
     assert allowed.status_code != 403, allowed.text
 
 
@@ -178,3 +178,31 @@ async def test_an_existing_short_admin_password_still_signs_in(client, make_admi
     await session.commit()
     response = await client.post("/api/v1/auth/token", data={"username": "pw-old@example.com", "password": "Ten-chars1"})
     assert response.status_code == 200, response.text
+
+
+@pytest.mark.asyncio
+@pytest.mark.parametrize("path", [
+    "/api/v1/admin/admins", "/api/v1/admin/audit-log", "/api/v1/admin/jobs", "/api/v1/admin/settings",
+    "/api/v1/admin/backups", "/api/v1/admin/integrations/clubs", "/api/v1/admin/leads", "/api/v1/admin/jobs-summary",
+])
+async def test_support_cannot_open_sales_or_system(client, make_admin, mint_token, path):
+    """Batch 3 owner decision: Support, like Viewer, sees no Sales or System."""
+    support = await make_admin(email="support-sys@example.com", role=R.support)
+    r = await client.get(path, headers=auth_header(await mint_token(support)))
+    assert r.status_code == 403, (path, r.status_code)
+    assert r.json().get("error_code") == "INSUFFICIENT_ADMIN_ROLE"
+
+
+@pytest.mark.asyncio
+async def test_support_in_the_sales_team_keeps_leads(client, make_admin, mint_token, session):
+    from app.api.support.models import AdminTeamMembers, AdminTeams
+
+    support = await make_admin(email="support-sales@example.com", role=R.support)
+    if await session.get(AdminTeams, "sales") is None:
+        session.add(AdminTeams(key="sales", label="Sales"))
+        await session.flush()
+    session.add(AdminTeamMembers(user_id=support.id, team="sales"))
+    await session.flush()
+    h = auth_header(await mint_token(support))
+    assert (await client.get("/api/v1/admin/leads", headers=h)).status_code == 200
+    assert (await client.get("/api/v1/admin/settings", headers=h)).status_code == 403

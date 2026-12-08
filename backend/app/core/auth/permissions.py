@@ -52,7 +52,7 @@ HANDLE_DISPUTES = "handle_disputes"
 
 ROLE_CAPABILITIES: dict[AdminRoles, set[str]] = {
     AdminRoles.viewer: {VIEW},
-    AdminRoles.support: {VIEW, MODERATE, HANDLE_DISPUTES, SEE_INTERNAL},
+    AdminRoles.support: {VIEW, MODERATE, HANDLE_DISPUTES},
     # Money pages: payments, payouts, refunds, subscriptions, revenue,
     # disputes. Reads everything (VIEW), changes only money.
     AdminRoles.finance: {VIEW, MANAGE_MONEY, HANDLE_DISPUTES, SEE_INTERNAL},
@@ -94,7 +94,7 @@ def _under(path: str, prefixes: tuple[str, ...]) -> bool:
 
 async def ensure_section_access(session, request, user) -> None:
     """403 INSUFFICIENT_ADMIN_ROLE when an admin without SEE_INTERNAL (a
-    Viewer) asks for a Sales or System path. A viewer an owner put in the
+    Viewer or Support) asks for a Sales or System path. A viewer an owner put in the
     sales team keeps Leads, and one in any team keeps Team reports: the team
     is the owner's explicit choice."""
     if can(user, SEE_INTERNAL) or request is None:
