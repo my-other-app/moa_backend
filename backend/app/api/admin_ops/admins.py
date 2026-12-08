@@ -70,6 +70,12 @@ class AcceptIn(BaseModel):
     password: str = Field(..., max_length=200)
 
 
+def _role_value(user) -> str | None:
+    """The role's name, or None for an admin no owner has given one yet."""
+    role = role_of(user)
+    return role.value if role is not None else None
+
+
 def _role(value: str) -> AdminRoles:
     try:
         return AdminRoles(value)
@@ -124,7 +130,7 @@ async def list_admins(session: SessionDep, user: AdminAuth) -> dict:
         "id": a.id,
         "full_name": a.full_name,
         "email": a.email,
-        "role": role_of(a).value,
+        "role": _role_value(a),
         "two_factor": bool(a.totp_enabled),
         "is_active": bool(a.is_active),
         "is_you": a.id == user.id,
@@ -235,6 +241,8 @@ async def resend_invite(user_id: int, session: SessionDep, user: ManageAdminsAut
     if target is None or _type(target) != UserTypes.admin.value:
         raise CustomHTTPException(404, message="No such admin", error_code="ADMIN_NOT_FOUND")
     role = role_of(target)
+    if role is None:
+        raise CustomHTTPException(409, message="Give this admin a role first.", error_code="ADMIN_ROLE_REQUIRED")
     token = await _new_invite(session, target, role=role, by=user, promoted=True)
     await _mail_invite(session, target, token, by=user, role=role)
     await audit.record(session, actor=user, action="admin.invite_resent", entity_type="user", entity_id=target.id,
@@ -254,10 +262,11 @@ async def remove_admin(user_id: int, session: SessionDep, user: ManageAdminsAuth
         raise CustomHTTPException(404, message="No such admin", error_code="ADMIN_NOT_FOUND")
     if role_of(target) is AdminRoles.owner and target.is_active and await _owners(session) <= 1:
         raise CustomHTTPException(409, message="This is the last owner; make someone else an owner first.", error_code="LAST_OWNER")
-    role = role_of(target).value
+    role = _role_value(target)
     target.user_type = UserTypes.app_user
-    # Least privilege should anything make it an admin again without choosing a role.
-    target.admin_role = AdminRoles.viewer
+    # No role: should anything make it an admin again without choosing one,
+    # it has no access (O1).
+    target.admin_role = None
     # Every session it holds ends at its next request.
     target.token_version = (target.token_version or 0) + 1
     await session.execute(

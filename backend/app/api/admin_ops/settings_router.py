@@ -105,7 +105,7 @@ async def list_settings(session: SessionDep, user: AdminAuth) -> dict:
         "secrets": runtime.secrets_health(),
         "history": await _history(session),
         "refresh_seconds": runtime.REFRESH_SECONDS,
-        "can_edit": role_of(user).value == "owner",
+        "can_edit": getattr(role_of(user), "value", None) == "owner",
     }
 
 
@@ -179,7 +179,8 @@ async def ops_me(session: SessionDep, user: DependsAuth) -> dict:
     banner = await runtime.read(session, "maintenance_banner", "")
     return {
         "features": list(FEATURES),
-        "role": role_of(user).value,
+        # None: an admin waiting for an owner to give them a role (no access).
+        "role": getattr(role_of(user), "value", None),
         "two_factor": (await two_factor.standing(session, user)).as_dict(),
         "maintenance_banner": (banner or None),
     }

@@ -193,6 +193,15 @@ def check_user_type(required_roles: Union[str, List[str]], optional=False):
                 error_code="ACCOUNT_SUSPENDED",
             )
 
+        # An admin with no role has no access (owner decision O1): refused on
+        # every admin-only or club route. The routes any account may call --
+        # /auth/me, two-factor setup, sign out -- stay open, so the admin can
+        # still sign in and see that they are waiting for a role.
+        if user_type == "admin" and "app_user" not in required_roles:
+            from app.core.auth.permissions import ensure_has_role
+
+            ensure_has_role(current_user)
+
         # A club's own routes (ClubAuth, VolunteerAuth) admit an admin too, and
         # behind them an admin may act on any club's records -- so the admin's
         # role must allow what the request does: reading needs VIEW, changing

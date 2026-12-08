@@ -30,7 +30,7 @@ from app.api.events.models import Events
 from app.api.payments.models import PaymentLogs
 from app.core import money
 from app.core.auth.dependencies import AdminAuth
-from app.core.auth.permissions import ModerateAuth
+from app.core.auth.permissions import DisputesAuth
 from app.core.validations.exceptions import RequestValidationError
 from app.db.core import SessionDep
 from app.response import CustomHTTPException
@@ -265,7 +265,7 @@ class NoteIn(BaseModel):
 
 
 @router.post("/{dispute_id}/notes", summary="Add a note to a dispute (moderate)", status_code=201)
-async def add_note(dispute_id: int, body: NoteIn, session: SessionDep, user: ModerateAuth, request: Request) -> dict:
+async def add_note(dispute_id: int, body: NoteIn, session: SessionDep, user: DisputesAuth, request: Request) -> dict:
     row = await _row(session, dispute_id, lock=True)
     notes = list(row.notes or [])
     if len(notes) >= NOTES_MAX:

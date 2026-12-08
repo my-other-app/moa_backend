@@ -352,6 +352,12 @@ async def _make_user(session, *, email, user_type=UserTypes.app_user, username=N
         password=get_password_hash(password),
         user_type=user_type,
     )
+    # An admin is always made with a role (as the invite does); no role means
+    # no access (O1). Tests that want a role-less admin set it to None.
+    if user_type == UserTypes.admin:
+        from app.api.users.models import AdminRoles
+
+        user.admin_role = AdminRoles.owner
     session.add(user)
     await session.flush()
     return user

@@ -50,6 +50,12 @@ class AdminRoles(enum.Enum):
     support = "support"
     # Everything, including refunds, deletion and impersonation.
     owner = "owner"
+    # Money: payments, payouts, refunds, subscriptions, revenue, disputes.
+    # Reads everything; changes nothing outside money.
+    finance = "finance"
+    # Catalogue and moderation: topics, badges, speakers, avatars,
+    # announcements, flagged content. No money, no deletion, no impersonation.
+    content = "content"
 
 
 class SigninProviders(enum.Enum):
@@ -133,10 +139,10 @@ class Users(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # account deletes itself, as App Review requires.
     apple_refresh_token = Column(sa.Text, nullable=True)
 
-    admin_role = Column(
-        Enum(AdminRoles), nullable=False, default=AdminRoles.owner,
-        server_default="owner",
-    )
+    # NULL = no role: an admin without one has no access until an owner
+    # gives them one (owner decision O1, migration admin_roles_finance_content).
+    # No default: every path that makes an admin sets the role explicitly.
+    admin_role = Column(Enum(AdminRoles), nullable=True)
     # The name, username and address, lowercased and unaccented, for the
     # admin's search (app.api.search.text). Kept by a trigger; only SQL reads it.
     search_text = deferred(Column(sa.Text, nullable=True))

@@ -40,10 +40,20 @@ EXPORT_DATA = "export_data"
 # A push to every device on the platform. Owner-only: it reaches every person
 # who ever installed the app, at once.
 BROADCAST = "broadcast"
+# Working Razorpay disputes (notes, evidence). Its own capability because it
+# is both money and day-to-day support work: Support kept it from MODERATE,
+# Finance needs it, and Content (which moderates) must not have it.
+HANDLE_DISPUTES = "handle_disputes"
 
 ROLE_CAPABILITIES: dict[AdminRoles, set[str]] = {
     AdminRoles.viewer: {VIEW},
-    AdminRoles.support: {VIEW, MODERATE},
+    AdminRoles.support: {VIEW, MODERATE, HANDLE_DISPUTES},
+    # Money pages: payments, payouts, refunds, subscriptions, revenue,
+    # disputes. Reads everything (VIEW), changes only money.
+    AdminRoles.finance: {VIEW, MANAGE_MONEY, HANDLE_DISPUTES},
+    # Catalogue and moderation: topics, badges, speakers, avatars,
+    # announcements, flagged content.
+    AdminRoles.content: {VIEW, MODERATE, MANAGE_CONTENT},
     AdminRoles.owner: {
         VIEW,
         MODERATE,
@@ -55,25 +65,39 @@ ROLE_CAPABILITIES: dict[AdminRoles, set[str]] = {
         RESET_CREDENTIALS,
         EXPORT_DATA,
         BROADCAST,
+        HANDLE_DISPUTES,
     },
 }
 
 
-def role_of(user) -> AdminRoles:
+def role_of(user) -> AdminRoles | None:
     """
-    Defaults to owner for anything unset.
+    The admin's role, or None when they have none.
 
-    Existing admins predate this column, and the alternative -- defaulting to
-    viewer -- would have locked the platform out of itself on deploy.
+    No role means no access (owner decision O1, 8 Dec): an admin is let in
+    only once an owner gives them a role. It used to default to owner; the
+    migration admin_roles_finance_content gave every admin that existed then
+    an explicit role, so nobody was locked out by the change.
     """
     value = getattr(user, "admin_role", None)
     if value is None:
-        return AdminRoles.owner
+        return None
     return value if isinstance(value, AdminRoles) else AdminRoles(value)
 
 
 def can(user, capability: str) -> bool:
-    return capability in ROLE_CAPABILITIES.get(role_of(user), set())
+    role = role_of(user)
+    return role is not None and capability in ROLE_CAPABILITIES.get(role, set())
+
+
+def ensure_has_role(user) -> None:
+    """403 ADMIN_ROLE_REQUIRED for an admin no owner has given a role yet."""
+    if role_of(user) is None:
+        raise CustomHTTPException(
+            status_code=status.HTTP_403_FORBIDDEN,
+            message="You have no admin role yet. Ask an owner to give you one.",
+            error_code="ADMIN_ROLE_REQUIRED",
+        )
 
 
 def ensure_can(user, capability: str) -> None:
@@ -173,3 +197,4 @@ ContentAuth = Annotated[object, Depends(requires(MANAGE_CONTENT))]
 ResetCredentialsAuth = Annotated[object, Depends(requires(RESET_CREDENTIALS))]
 ExportDataAuth = Annotated[object, Depends(requires(EXPORT_DATA))]
 BroadcastAuth = Annotated[object, Depends(requires(BROADCAST))]
+DisputesAuth = Annotated[object, Depends(requires(HANDLE_DISPUTES))]
