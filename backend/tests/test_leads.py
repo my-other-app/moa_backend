@@ -75,7 +75,9 @@ async def test_only_the_owner_changes_a_lead_and_owners_reassign(client, session
     r = await client.patch(f"{API}/admin/leads/{lid}", json={"value_inr": 50000}, headers=desk.h["sales2"])
     assert r.status_code == 403 and r.json()["error_code"] == "NOT_YOUR_LEAD"
     assert (await client.patch(f"{API}/admin/leads/{lid}", json={"value_inr": 1}, headers=desk.h["outsider"])).status_code == 403
-    assert (await client.get(f"{API}/admin/leads/{lid}", headers=desk.h["outsider"])).status_code == 200
+    assert (await client.get(f"{API}/admin/leads/{lid}", headers=desk.h["sales2"])).status_code == 200
+    # A Support-role admin outside the sales team does not open Sales (owner, 8 Dec).
+    assert (await client.get(f"{API}/admin/leads/{lid}", headers=desk.h["outsider"])).status_code == 403
     r = await client.patch(f"{API}/admin/leads/{lid}", json={"owner_id": desk.sales2.id}, headers=desk.h["sales"])
     assert r.status_code == 403 and r.json()["error_code"] == "OWNER_REQUIRED"
     r = await client.patch(f"{API}/admin/leads/{lid}", json={"owner_id": desk.sales2.id}, headers=desk.h["owner"])
@@ -124,14 +126,14 @@ async def test_contacts_activities_and_files(client, session, desk):
     c = await client.post(f"{API}/admin/leads/{lid}/contacts", json={"name": "Ravi", "email": "Ravi@RoboticsGuild.org", "is_primary": True},
                           headers=desk.h["sales"])
     assert c.status_code == 201 and c.json()["email"] == "ravi@roboticsguild.org"
-    contacts = (await client.get(f"{API}/admin/leads/{lid}/contacts", headers=desk.h["outsider"])).json()
+    contacts = (await client.get(f"{API}/admin/leads/{lid}/contacts", headers=desk.h["sales2"])).json()
     assert [x["is_primary"] for x in contacts] == [True, False]
     a = await client.post(f"{API}/admin/leads/{lid}/activities", json={"kind": "whatsapp", "body": "Sent the deck", "contact_id": c.json()["id"]},
                           headers=desk.h["sales"])
     assert a.status_code == 201 and a.json()["needs_follow_up"] is True
     f = await client.post(f"{API}/admin/leads/{lid}/files", files={"file": ("proposal.pdf", PDF, "application/pdf")}, headers=desk.h["sales"])
     assert f.status_code == 201 and f.json()["content_type"] == "application/pdf"
-    got = await client.get(f.json()["url"], headers=desk.h["outsider"])
+    got = await client.get(f.json()["url"], headers=desk.h["sales2"])
     assert got.status_code == 200 and got.content == PDF and got.headers["content-security-policy"] == "default-src 'none'; sandbox"
     gone = await client.delete(f"{API}/admin/leads/{lid}/contacts/{c.json()['id']}", headers=desk.h["sales"])
     assert gone.status_code == 200
@@ -160,7 +162,7 @@ async def test_the_board_the_table_filters_and_excel(client, session, desk):
     await client.patch(f"{API}/admin/leads/{b['id']}", json={"stage": "proposal"}, headers=desk.h["sales2"])
     await client.post(f"{API}/admin/follow-ups", json={"lead_id": a["id"], "kind": "call", "title": "Late call",
                                                        "due_at": (NOW - timedelta(hours=30)).isoformat()}, headers=desk.h["sales"])
-    board = (await client.get(f"{API}/admin/leads?view=board", headers=desk.h["outsider"])).json()
+    board = (await client.get(f"{API}/admin/leads?view=board", headers=desk.h["sales2"])).json()
     assert board["by_stage"]["new"] == 1 and board["by_stage"]["proposal"] == 1 and board["total"] == 2
     assert (await client.get(f"{API}/admin/leads?type=sponsor", headers=desk.h["sales"])).json()["total"] == 1
     assert (await client.get(f"{API}/admin/leads?owner=me", headers=desk.h["sales"])).json()["total"] == 1

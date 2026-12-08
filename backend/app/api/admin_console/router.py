@@ -122,6 +122,9 @@ async def my_week(session: SessionDep, user: AdminAuth) -> dict:
 # ─── Mail / WhatsApp into a support case (G6) ────────────────────────────────
 
 
+from app.api.support.schemas import ToLeadIn  # noqa: E402
+
+
 class ToCaseIn(BaseModel):
     topic: Optional[str] = Field(None, max_length=30)
     priority: Optional[str] = Field(None, pattern="^(low|normal|high|urgent)$")
@@ -151,6 +154,35 @@ async def whatsapp_to_case(conversation_id: int, request: Request, session: Sess
     case, created = await to_case.from_whatsapp(session, user, conversation_id, topic=body.topic, priority=body.priority, request=request)
     await session.commit()
     return await _case_answer(session, case, created)
+
+
+@router.post("/mail/threads/{thread_id}/to-lead", summary="Turn a shared-inbox thread into a sales lead (through its case)", status_code=201)
+async def mail_to_lead(thread_id: int, body: ToLeadIn, request: Request, session: SessionDep, user: AdminAuth) -> dict:
+    """N3 "Turn into a lead" (batch 6): the thread's case (made once, as
+    to-case does), then that case's lead, as `POST /support/cases/{id}/to-lead`.
+    Support-desk rights (a case is made); the lead's own checks as there."""
+    from app.api.admin_console import to_case
+    from app.api.leads import service as leads
+    from app.api.support import cases, teams
+    rights = await teams.rights_of(session, user)
+    rights.require("turn a mail into a lead", support=True)
+    case, _ = await to_case.from_mail(session, user, thread_id, topic=None, priority=None, request=request)
+    case = await cases.get_case(session, case.id, lock=True)
+    lead = await leads.from_case(session, case, body.type, user, rights, name=body.name, force=body.force)
+    await cases.audit(session, user, "case.to_lead", case, f"Case #{case.number} became lead {lead.name}", {"lead_id": lead.id, "thread_id": thread_id},
+                      request=request)
+    await session.commit()
+    return await leads.detail(session, lead, rights)
+
+
+@router.get("/mail/threads/{thread_id}/lead-match", summary="'Already a lead': leads whose contact is the sender, or whose domain is the sender's (D9)")
+async def mail_lead_match(thread_id: int, session: SessionDep, user: AdminAuth) -> dict:
+    from app.api.admin_console import lead_match
+    from app.api.support import teams
+
+    rights = await teams.rights_of(session, user)
+    rights.require("see the leads", support=True, sales=True)
+    return await lead_match.for_thread(session, thread_id)
 
 
 # ─── Club application checks (G8) ───────────────────────────────────────────

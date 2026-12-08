@@ -661,6 +661,10 @@ async def linked(session, lead: Leads) -> dict:
             .order_by(Events.event_datetime.desc()).limit(20)
         )).all()
         out["events_at_venue"] = [{"id": i, "name": n, "event_datetime": d, "path": f"/events/{i}"} for i, n, d in rows]
+    # "Already an organisation" (D35, batch 6).
+    from app.api.admin_console.lead_match import orgs_for_lead
+
+    out["organisations"] = [{**o, "path": f"/organizations/{o['id']}"} for o in await orgs_for_lead(session, lead)]
     return out
 
 

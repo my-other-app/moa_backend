@@ -314,6 +314,8 @@ ANY_ADMIN_WRITES = {
     # team rights (support=True) in the handler, as TEAM_DESK_WRITES do.
     "POST /api/v1/admin/mail/threads/{thread_id}/to-case": "desk team rights checked in admin_console.to_case",
     "POST /api/v1/admin/whatsapp/inbox/{conversation_id}/to-case": "desk team rights checked in admin_console.to_case",
+    # Batch 6: the thread's case (support team, as to-case), then its lead (leads.from_case's own checks).
+    "POST /api/v1/admin/mail/threads/{thread_id}/to-lead": "desk team rights checked in the handler and admin_console.to_case",
     # Batch 4: "Ask Meta again" only reads one template from Meta into the page's
     # cache (as GET /admin/whatsapp/templates?refresh=true does), once a minute.
     "POST /api/v1/admin/whatsapp/templates/{name}/recheck": "reads Meta's status of one template: no change of an admin's making",

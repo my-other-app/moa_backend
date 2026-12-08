@@ -35,9 +35,10 @@ async def conversations(
     session: SessionDep, admin: ModerateAuth,
     club_id: Optional[int] = Query(None), event_id: Optional[int] = Query(None), unread: bool = Query(False),
     q: Optional[str] = Query(None, max_length=80), page: int = Query(1, ge=1), page_size: int = Query(30, ge=1, le=100),
+    opted_out: Optional[bool] = Query(None, description="true: the 'Wrote STOP' tab (D10, batch 6); false: leave them out"),
 ) -> dict:
     return await service.list_conversations(session, club_id=club_id, event_id=event_id, unread=unread, q=q, page=page,
-                                            page_size=page_size)
+                                            page_size=page_size, opted_out=opted_out)
 
 
 @router.get("/unread", summary="How many conversations and messages wait unread (for the sidebar)")

@@ -346,14 +346,20 @@ def conversation_out(conv: PlatformWaConversations, events: dict, clubs: dict, n
         "about": {"event_id": conv.about_event_id, "event_name": events.get(conv.about_event_id),
                   "club_id": conv.about_club_id, "club_name": clubs.get(conv.about_club_id)},
         "opted_out": conv.opted_out_at is not None,
+        "opted_out_at": _aware(conv.opted_out_at).isoformat() if conv.opted_out_at else None,
+        # The 24-hour window's end (D10): free text until then, templates after.
+        "window_expires_at": window_expires_at(conv).isoformat() if window_expires_at(conv) else None,
         "can_send": can_send(conv, now),
     }
 
 
 async def list_conversations(session, *, club_id: Optional[int] = None, event_id: Optional[int] = None, unread: bool = False,
-                             q: Optional[str] = None, page: int = 1, page_size: int = 30) -> dict:
+                             q: Optional[str] = None, page: int = 1, page_size: int = 30, opted_out: Optional[bool] = None) -> dict:
     C = PlatformWaConversations
     query = select(C)
+    if opted_out is not None:
+        # "Wrote STOP" (D10): ix_platform_wa_conversations_opted_out (batch 6).
+        query = query.where(C.opted_out_at.isnot(None) if opted_out else C.opted_out_at.is_(None))
     if club_id is not None:
         query = query.where(C.about_club_id == club_id)
     if event_id is not None:
