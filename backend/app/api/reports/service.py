@@ -377,6 +377,7 @@ async def report(session, reporter, *, target_type: str, target_id, reason: str,
         raise
 
     count = (await open_counts(session, [(target_type, key)])).get((target_type, key), 1)
+    await tell_club(session, row, target.preview)
     from app.api.admin_alerts import service as admin_alerts
 
     what = {"thread": "A post", "comment": "A comment", "user": "A user", "club": "A club", "profile": "A profile"}[target_type]
@@ -392,6 +393,46 @@ async def report(session, reporter, *, target_type: str, target_id, reason: str,
     )
     await session.commit()
     return row, True
+
+
+# ─── The club's side (D11, batch 6) ─────────────────────────────────────
+
+
+async def tell_club(session, row: ContentReports, preview: str | None) -> None:
+    """A report on a club's post or comment goes to the club's bell, once per
+    thing (dedupe); every report on it records when the club was told."""
+    if row.club_id is None or row.target_type not in ("thread", "comment"):
+        return
+    from app.api.club_alerts import service as club_alerts
+
+    what = "post" if row.target_type == "thread" else "comment"
+    made = await club_alerts.notify(
+        session, row.club_id, "content_reported", title=f"A {what} on your page was reported",
+        body=(preview or "")[:300], data={"target_type": row.target_type, "target_id": row.target_id},
+        dedupe_key=f"reported:{row.target_type}:{row.target_id}",
+    )
+    if made is not None:
+        row.club_told_at = _now()
+    else:
+        row.club_told_at = await session.scalar(
+            select(func.min(ContentReports.club_told_at)).where(
+                ContentReports.target_type == row.target_type, ContentReports.target_id == row.target_id,
+                ContentReports.club_told_at.isnot(None),
+            )
+        )
+
+
+async def club_removed(session, target_type: str, target_id, by_user_id) -> int:
+    """The club's moderators took a reported post or comment down: noted on
+    its open reports (the admin sees "The club removed it"). In the caller's
+    transaction; ix_content_reports_target."""
+    result = await session.execute(
+        update(ContentReports).where(
+            ContentReports.target_type == target_type, ContentReports.target_id == str(target_id),
+            ContentReports.status == "open", ContentReports.club_action.is_(None),
+        ).values(club_action="removed", club_action_at=_now(), club_action_by=by_user_id)
+    )
+    return int(result.rowcount or 0)
 
 
 # ─── The admin's queue ──────────────────────────────────────────────────
@@ -470,6 +511,11 @@ async def items(session, rows: list[ContentReports]) -> list[dict]:
                 # D11: reports on this author's things made before this one,
                 # and how many of those were upheld (removed or suspended).
                 "author_earlier": earlier.get(r.id) if r.target_author_id is not None else None,
+                # D11 (batch 6): when the club was told, and what its moderators did.
+                "club_told_at": r.club_told_at,
+                "club_action": r.club_action,
+                "club_action_at": r.club_action_at,
+                "club_action_by": r.club_action_by,
             }
         )
     return out

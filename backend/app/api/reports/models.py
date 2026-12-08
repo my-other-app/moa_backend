@@ -55,6 +55,13 @@ class ContentReports(AbstractSQLModel, TimestampsMixin):
     resolved_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     resolution = Column(String(20), nullable=True)
     resolution_note = Column(String(500), nullable=True)
+    # D11 (batch 6): when the club's bell was told about a report on its post
+    # or comment, and what the club's own moderators did about it (they
+    # removed it) and when, by whom.
+    club_told_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    club_action = Column(String(20), nullable=True)
+    club_action_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    club_action_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 
     __table_args__ = (
         CheckConstraint(_in("target_type", TARGET_TYPES), name="ck_content_reports_target_type"),

@@ -409,3 +409,23 @@ async def test_reason_filter_and_the_authors_earlier_reports(client, session, wo
     await _report(client, h["fan"], "thread", thread["id"], reason="spam")
     on_thread = next(i for i in (await client.get(f"{API}/admin/reports?reason=spam&status=open", headers=world["admin_h"])).json()["items"])
     assert on_thread["target_type"] == "thread" and on_thread["author_earlier"] == {"reports": 0, "upheld": 0} and on_thread["held"] is False
+
+
+async def test_the_club_is_told_once_and_its_removal_shows_on_the_reports(client, session, world):
+    """D11 (batch 6): a report on the club's comment goes to the club's bell
+    once; every report records when; the club removing it is noted on them."""
+    from app.api.club_alerts.models import ClubAlerts
+
+    h, comment, thread = world["h"], world["comment"], world["thread"]
+    assert (await _report(client, h["fan"], "comment", comment["id"])).status_code == 201
+    assert (await _report(client, h["fan2"], "comment", comment["id"], reason="spam")).status_code == 201
+    alerts = (await session.scalars(select(ClubAlerts).where(ClubAlerts.club_id == world["club"].id, ClubAlerts.kind == "content_reported"))).all()
+    assert len(alerts) == 1
+    rows = (await session.scalars(select(ContentReports).where(ContentReports.target_id == comment["id"]))).all()
+    assert all(r.club_told_at is not None for r in rows) and len({r.club_told_at for r in rows}) == 1
+    r = await client.delete(f"{API}/clubs/threads/{thread['id']}/comments/{comment['id']}", headers=world["club_h"])
+    assert r.status_code == 200, r.text
+    listing = (await client.get(f"{API}/admin/reports", params={"status": "open"}, headers=world["admin_h"])).json()
+    items = listing["items"] if isinstance(listing, dict) else listing
+    mine = [i for i in items if i["target_id"] == comment["id"]]
+    assert mine and all(i["club_action"] == "removed" and i["club_action_by"] == world["owner"].id and i["club_told_at"] for i in mine)

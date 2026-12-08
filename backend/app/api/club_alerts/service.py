@@ -39,6 +39,7 @@ KINDS: dict[str, str] = {
     "social_expiring": "A connected social account's access ends within seven days (LinkedIn every 60 days)",
     "social_failed": "A social post failed and needs a person: retry, reconnect, fix the picture or share it by hand",
     "webhook_disabled": "A webhook endpoint failed for three days and was turned off (app/api/webhooks_out); turn it back on once it is fixed",
+    "content_reported": "Someone reported one of the club's posts or comments to MyOtherApp (batch 6, D11); the club may remove it itself",
     "webhook_failing": "MyOtherApp's team told the club one of its webhook endpoints keeps failing (delivery health, batch 4 F)",
 }
 

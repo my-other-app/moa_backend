@@ -11,6 +11,7 @@ from sqlalchemy.dialects.postgresql import INTERVAL
 
 from app.response import CustomHTTPException
 from app.api.events import questions
+from app.api.events import reschedule_mail  # noqa: F401 (registers its job, batch 6 A2)
 from app.api.events.access import ensure_event_access
 from app.api.events.schemas import (
     EventAdditionalDetail,

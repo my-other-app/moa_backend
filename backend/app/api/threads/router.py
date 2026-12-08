@@ -73,7 +73,7 @@ async def update_thread(session: SessionDep, user: ClubAuth, thread_id: str, pat
 @router.delete("/{thread_id}", summary="Remove a post")
 async def delete_thread(session: SessionDep, user: ClubAuth, thread_id: str) -> dict:
     club = await _club_for(session, user)
-    await service.delete(session, await service.thread_for_club(session, club, thread_id))
+    await service.delete(session, await service.thread_for_club(session, club, thread_id), by_user_id=user.id)
     return {"deleted": True}
 
 

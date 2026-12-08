@@ -117,6 +117,12 @@ class AdminReport(CustomBaseModel):
     #: Earlier reports on the author's things, and how many were upheld
     #: (D11); null when there is no author.
     author_earlier: Optional[AuthorEarlier] = None
+    #: D11 (batch 6): when the club's bell was told (its posts and comments
+    #: only), and what its own moderators did ("removed"), when and who.
+    club_told_at: Optional[datetime] = None
+    club_action: Optional[str] = None
+    club_action_at: Optional[datetime] = None
+    club_action_by: Optional[int] = None
 
 
 class AdminReportsPage(CustomBaseModel):

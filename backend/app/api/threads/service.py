@@ -300,10 +300,11 @@ async def update(session, club: Clubs, t: ClubThreads, *, pinned: bool | None, b
     return _out(t, club, options, False, None)
 
 
-async def delete(session, t: ClubThreads) -> None:
+async def delete(session, t: ClubThreads, by_user_id: int | None = None) -> None:
     t.is_deleted = True
     t.deleted_at = _now()
     t.pinned = False
+    await reports.club_removed(session, "thread", t.id, by_user_id)
     await session.commit()
 
 
@@ -639,4 +640,6 @@ async def remove_comment(session, t: ClubThreads, club: Clubs, comment_id, *, by
     # The post's count follows by trigger, once, however many removals race.
     c.is_deleted = True
     c.deleted_at = _now()
+    if as_club:
+        await reports.club_removed(session, "comment", c.id, getattr(by_user, "id", None))
     await session.commit()
