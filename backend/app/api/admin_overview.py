@@ -195,12 +195,40 @@ async def _today(session: AsyncSession) -> dict:
     new_users = await _scalar(
         session, select(func.count(Users.id)).where(Users.created_at >= start)
     )
+    # D1 (batch 6): today's money split. Tickets and store from the payment
+    # parts (batch 4; a payment from before the split counts as all ticket);
+    # plans from the plan charges (charged_at index), credit packs from their
+    # paid purchases (paid_at index). All platform-wide, the same day as above.
+    from app.api.message_quota.models import MessageCreditPurchases
+    from app.api.subscriptions.models import SubscriptionCharges
+
+    store = await _scalar(
+        session,
+        select(func.coalesce(func.sum(PaymentLogs.merch_amount), 0)).where(CAPTURED, PaymentLogs.created_at >= start),
+    )
+    plans_paise = await _scalar(
+        session,
+        select(func.coalesce(func.sum(SubscriptionCharges.amount_paise), 0)).where(
+            SubscriptionCharges.charged_at >= start, SubscriptionCharges.status != "failed"
+        ),
+    )
+    packs_paise = await _scalar(
+        session,
+        select(func.coalesce(func.sum(MessageCreditPurchases.amount_paise), 0)).where(MessageCreditPurchases.paid_at >= start),
+    )
+    collected_split = {
+        "tickets": Decimal(str(collected or 0)) - Decimal(str(store or 0)),
+        "store": Decimal(str(store or 0)),
+        "plans": Decimal(int(plans_paise or 0)) / 100,
+        "credit_packs": Decimal(int(packs_paise or 0)) / 100,
+    }
 
     return {
         "events_today": int(live_now),
         "registrations": int(registrations),
         "check_ins": int(check_ins),
         "collected": collected,
+        "collected_split": collected_split,
         "new_users": int(new_users),
     }
 

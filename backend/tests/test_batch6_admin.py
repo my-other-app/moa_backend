@@ -74,3 +74,32 @@ async def test_the_whatsapp_inbox_has_a_wrote_stop_tab_and_the_window_end(client
     one = next(c for c in rest["items"] if c["id"] == talk.id)
     assert stop.id not in {c["id"] for c in rest["items"]}
     assert datetime.fromisoformat(one["window_expires_at"]) == (now - timedelta(hours=1)) + timedelta(hours=24)
+
+
+async def test_collected_today_is_split_into_tickets_store_plans_and_packs(client, session, make_admin, make_user, make_event,
+                                                                           make_registration, make_club, mint_token):
+    """D1: Home's 'Collected today · Tickets ₹… · plans ₹…'."""
+    from datetime import datetime, timezone
+    from decimal import Decimal
+
+    from app.api import admin_overview
+    from app.api.message_quota.models import MessageCreditPurchases
+    from app.api.subscriptions.models import SubscriptionCharges
+    from tests.admin_ops_support import captured_payment
+
+    admin_overview.reset_cache()
+    club_user, club = await make_club(name="B6 Money Club", email="b6-money@example.com")
+    _, _, _, log = await captured_payment(session, make_user=make_user, make_event=make_event, make_registration=make_registration,
+                                          club=club, club_user=club_user, amount=700)
+    log.merch_amount, log.ticket_amount = Decimal("200"), Decimal("500")
+    now = datetime.now(timezone.utc)
+    session.add(SubscriptionCharges(club_id=club.id, amount_paise=99900, razorpay_payment_id="pay_b6plan", status="captured", charged_at=now))
+    session.add(SubscriptionCharges(club_id=club.id, amount_paise=50000, razorpay_payment_id="pay_b6fail", status="failed", charged_at=now))
+    session.add(MessageCreditPurchases(club_id=club.id, channel="email", quantity=1000, amount_paise=25000, status="paid",
+                                       refunded_paise=0, razorpay_order_id="order_b6pack", paid_at=now))
+    await session.commit()
+    h = auth_header(await mint_token(await make_admin(email="b6-money-admin@example.com", role=AdminRoles.owner)))
+    today = (await client.get("/api/v1/admin/overview", headers=h)).json()["today"]
+    split = {k: float(v) for k, v in today["collected_split"].items()}
+    assert float(today["collected"]) == 700
+    assert split == {"tickets": 500.0, "store": 200.0, "plans": 999.0, "credit_packs": 250.0}
