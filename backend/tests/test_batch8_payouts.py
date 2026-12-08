@@ -112,3 +112,47 @@ async def test_commission_is_set_on_a_plan_stamped_on_new_orders_and_taken_after
     assert st["summary"]["commission"] == 14.65
     mine = (await client.get(f"{API}/clubs/finance/payouts/{done['ids'][0]}", headers=shop["h"])).json()
     assert any(e["commission_paise"] == -1465 for e in mine["events"])
+
+
+# ─── Negative balance: carried, flagged after 30 days ────────────────────
+
+
+async def test_a_negative_balance_carries_and_is_flagged_after_thirty_days(client, session, shop, make_admin, mint_token):  # noqa: F811
+    from app.api.club_balance.models import REFUND, ClubBalanceNegative
+    from app.api.admin_console import needs_you
+
+    club_id = shop["club"].id
+    await balance.sync(session, NOW)
+    await balance.run(session, NOW)
+    # A refund after the payout bigger than anything left: below zero.
+    await balance.post(session, [{"entry_key": "refund:test:big", "kind": REFUND, "amount_paise": -90000, "club_id": club_id,
+                                  "event_id": shop["old"].id, "source": "test", "source_id": "big", "occurred_at": NOW}])
+    await session.commit()
+    assert await balance.mark_negative(session, NOW) >= 1
+    row = await session.get(ClubBalanceNegative, club_id)
+    assert row.amount_paise == -90000
+    first_since = row.since
+    # Again later: the day it went below is kept, the amount follows.
+    await balance.mark_negative(session, NOW + timedelta(hours=1))
+    await session.refresh(row)
+    assert row.since == first_since
+    assert (await balance.run(session, NOW + timedelta(days=1)))["payouts"] == 0  # nothing paid while negative
+
+    h = await role_headers(make_admin, mint_token)
+    q = {x["key"]: x for x in (await needs_you.build(session))["queues"]}
+    assert q["negative_balances"]["count"] == 0  # not 30 days yet
+    await session.execute(ClubBalanceNegative.__table__.update().where(ClubBalanceNegative.club_id == club_id)
+                           .values(since=NOW - timedelta(days=31)))
+    await session.commit()
+    session.expire_all()
+    q = {x["key"]: x for x in (await needs_you.build(session))["queues"]}
+    assert q["negative_balances"]["count"] == 1 and q["negative_balances"]["amount_paise"] == -90000
+    lst = (await client.get(f"{API}/admin/payouts/negative", headers=h["viewer"])).json()
+    assert [i["club"]["id"] for i in lst["items"]] == [club_id] and lst["items"][0]["days"] >= 30
+
+    # Back above zero: the flag goes.
+    await balance.post(session, [{"entry_key": "payout_back:test", "kind": "payout_back", "amount_paise": 95000, "club_id": club_id,
+                                  "source": "test", "source_id": "back", "occurred_at": NOW}])
+    await session.commit()
+    await balance.mark_negative(session, NOW + timedelta(hours=2))
+    assert await session.get(ClubBalanceNegative, club_id, populate_existing=True) is None

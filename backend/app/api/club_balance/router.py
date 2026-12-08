@@ -189,6 +189,37 @@ async def switch_runs(body: RunsIn, session: SessionDep, user: ManageAdminsAuth,
     return {"runs_on": service.runs_on(), "next_payout_run_at": nxt.isoformat() if nxt else None}
 
 
+@admin_router.get("/negative", summary="Clubs carrying a negative balance, longest first (admin, Needs you)")
+async def negative_balances(
+    session: SessionDep, user: AdminAuth,
+    days: int = Query(service.NEGATIVE_FLAG_DAYS, ge=0, le=3650, description="Only clubs negative at least this many days"),
+    limit: int = Query(50, ge=1, le=200), after: Optional[str] = Query(None, max_length=200),
+) -> dict:
+    """Batch 8: a negative balance carries forward; after 30 days the club is
+    flagged. Keyset on (since, club_id) over ix_club_balance_negative_since."""
+    from datetime import timedelta
+
+    from app.api.club_balance.models import ClubBalanceNegative as Neg
+
+    now = datetime.now(timezone.utc)
+    q = select(Neg).where(Neg.since <= now - timedelta(days=days))
+    if after:
+        start = cursors.decode(after, "negative", ["dt", "int"])
+        q = q.where(cursors.after([(Neg.since, False), (Neg.club_id, False)], start))
+    got = list((await session.scalars(q.order_by(Neg.since, Neg.club_id).limit(limit + 1))).all())
+    rows, more = got[:limit], len(got) > limit
+    clubs = await _clubs(session, {r.club_id for r in rows})
+    return {
+        "items": [{
+            "club": {"id": r.club_id, "name": getattr(clubs.get(r.club_id), "name", None), "slug": getattr(clubs.get(r.club_id), "slug", None)},
+            "amount_paise": int(r.amount_paise), "amount": service.rupees(r.amount_paise),
+            "negative_since": service._aware(r.since).isoformat(), "days": (now - service._aware(r.since)).days,
+        } for r in rows],
+        "next": cursors.encode("negative", [rows[-1].since, rows[-1].club_id]) if more and rows else None,
+        "limit": limit, "flag_days": service.NEGATIVE_FLAG_DAYS,
+    }
+
+
 # ─── Admin: M4 payouts list ──────────────────────────────────────────────
 
 

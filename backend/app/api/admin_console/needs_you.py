@@ -17,6 +17,10 @@ on a busy day), never a scan of the history:
   with the commonest error as `top_reason` (batch 7);
 - payouts due (batch 7): the payout run's records not marked sent yet
   (ix_club_payouts_status_created);
+- negative balances (batch 8): clubs whose released balance has been below
+  zero for 30 days or more (club_balance_negative, ix_club_balance_negative_since),
+  with the total owed back as `amount_paise`; the list is
+  GET /admin/payouts/negative;
 - mail: inbox threads with unread messages (ix_platform_mail_threads_unread);
 - WhatsApp: chats with unread messages from people who did not write STOP
   (ix_platform_wa_conversations_unread);
@@ -83,7 +87,11 @@ SELECT
      SELECT name FROM jobs WHERE dead AND updated_at >= statement_timestamp() - interval '24 hours'
    ) j GROUP BY name ORDER BY count(*) DESC, name LIMIT 1) AS jobs_top_name,
   (SELECT count(*) FROM club_payouts WHERE status = 'due' AND voided_at IS NULL) AS payouts_n,
-  (SELECT min(created_at) FROM club_payouts WHERE status = 'due' AND voided_at IS NULL) AS payouts_oldest
+  (SELECT min(created_at) FROM club_payouts WHERE status = 'due' AND voided_at IS NULL) AS payouts_oldest,
+  (SELECT count(*) FROM club_balance_negative WHERE since <= statement_timestamp() - interval '30 days') AS negative_n,
+  (SELECT min(since) FROM club_balance_negative WHERE since <= statement_timestamp() - interval '30 days') AS negative_oldest,
+  (SELECT coalesce(sum(amount_paise), 0) FROM club_balance_negative
+     WHERE since <= statement_timestamp() - interval '30 days') AS negative_paise
 """
 
 
@@ -108,6 +116,9 @@ async def build(session) -> dict:
         {"key": "jobs_stuck", "label": "Stuck jobs", "count": int(r["jobs_stuck"]), "oldest_at": _iso(r["jobs_oldest"]),
          "dead_today": int(r["jobs_dead_today"]), "job_name": r["jobs_top_name"]},
         {"key": "payouts_due", "label": "Payouts to record", "count": int(r["payouts_n"]), "oldest_at": _iso(r["payouts_oldest"])},
+        {"key": "negative_balances", "label": "Clubs negative 30+ days", "count": int(r["negative_n"]),
+         "oldest_at": _iso(r["negative_oldest"]), "amount_paise": int(r["negative_paise"]),
+         "amount": float(int(r["negative_paise"])) / 100},
         {"key": "duplicate_speakers", "label": "Possible duplicate speakers", "count": int(r["speakers_n"]),
          "oldest_at": _iso(r["speakers_oldest"])},
     ]

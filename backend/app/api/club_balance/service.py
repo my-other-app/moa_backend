@@ -66,6 +66,7 @@ from app.api.club_balance.models import (
     REFUND,
     SALE,
     ClubBalanceEntries as E,
+    ClubBalanceNegative as Neg,
     ClubBalanceOpen as O,
     ClubPayoutItems as Items,
 )
@@ -90,6 +91,8 @@ LOOP_SECONDS = 300
 TAKEN = (PaymentStatus.captured, PaymentStatus.refunded, PaymentStatus.disputed)
 SYNC_LOCK = lock_keys.CLUB_BALANCE_SYNC
 RUN_LOCK = lock_keys.PAYOUT_RUN
+#: A club negative this long is flagged in admin Needs you (owner, 8 Dec).
+NEGATIVE_FLAG_DAYS = 30
 
 
 def _now() -> datetime:
@@ -411,10 +414,37 @@ async def sync(session, now: Optional[datetime] = None) -> dict:
     # Payouts recorded by hand, and every payout voided, failed or returned.
     done["payouts"] = await _sync_payouts(session)
 
+    done["negative"] = await mark_negative(session, now)
+
     stmt = pg_insert(ScheduledRuns.__table__).values(name=SYNC_JOB, started_at=now, finished_at=_now(), result=state)
     await session.execute(stmt.on_conflict_do_update(index_elements=["name"], set_={"started_at": now, "finished_at": _now(), "result": state}))
     await session.commit()
     return done
+
+
+async def mark_negative(session, now: Optional[datetime] = None) -> int:
+    """Keeps club_balance_negative: every club whose released open entries
+    sum below zero, with the day it first went below (kept while it stays
+    there) and the amount now. Open entries are the unpaid ones, a short
+    list; the clubs negative are a handful. Returns how many are negative."""
+    now = now or _now()
+    hold = hold_days()
+    rows = (await session.execute(
+        select(O.club_id, func.sum(O.amount_paise)).outerjoin(Events, Events.id == O.event_id).where(_released(now, hold))
+        .group_by(O.club_id).having(func.sum(O.amount_paise) < 0).execution_options(include_deleted=True)
+    )).all()
+    negative = {c: int(a) for c, a in rows}
+    if negative:
+        stmt = pg_insert(Neg.__table__).values([
+            {"club_id": c, "since": now, "amount_paise": a, "checked_at": now} for c, a in negative.items()
+        ])
+        await session.execute(stmt.on_conflict_do_update(
+            index_elements=["club_id"], set_={"amount_paise": stmt.excluded.amount_paise, "checked_at": now}))
+        await session.execute(Neg.__table__.delete().where(Neg.club_id.notin_(list(negative))))
+    else:
+        await session.execute(Neg.__table__.delete())
+    await session.commit()
+    return len(negative)
 
 
 def payout_entry(p: ClubPayouts, *, at: Optional[datetime] = None) -> dict:

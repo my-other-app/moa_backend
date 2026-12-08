@@ -110,6 +110,21 @@ class ClubPayoutItems(AbstractSQLModel):
     __table_args__ = (Index("ix_club_payout_items_payout", "payout_id"),)
 
 
+class ClubBalanceNegative(AbstractSQLModel):
+    """A club whose released balance is below zero, and since when (batch 8).
+    Kept by the sync: a club back at zero or above loses its row. After
+    NEGATIVE_FLAG_DAYS the club is in admin Needs you."""
+
+    __tablename__ = "club_balance_negative"
+
+    club_id = Column(Integer, primary_key=True)
+    since = Column(TZAwareDateTime(timezone=True), nullable=False)
+    amount_paise = Column(BigInteger, nullable=False)
+    checked_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=text("now()"))
+
+    __table_args__ = (Index("ix_club_balance_negative_since", "since", "club_id"),)
+
+
 APPEND_ONLY_FN = """
 CREATE OR REPLACE FUNCTION moa_club_balance_append_only() RETURNS trigger LANGUAGE plpgsql AS $$
 BEGIN
