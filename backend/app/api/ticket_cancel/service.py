@@ -11,7 +11,11 @@ Only a free ticket, before the event starts, not checked in, on an event
 whose club leaves "Let guests give their ticket back" on
 (events.allow_self_cancel). Anything paid -- the ticket, a payment on it, a
 store order -- is refused as `paid` and the page names the organiser's
-email: no money ever moves here (Razorpay is live; refunds are the club's).
+email, UNLESS the club turned on paid self-cancel for the event (batch 4,
+events.paid_self_cancel, until paid_self_cancel_until or the start): then a
+ticket paid on the club's own Razorpay, with no store pieces on it, is
+refunded in full less the gateway's fee, through that account, as a club
+refund (club_ops.refunds, source self_cancel), and taken off the list.
 
 Giving it back takes the guest off the list exactly as the club's "Take
 someone off the list" does (registration.service.take_off_list): the
@@ -44,10 +48,13 @@ PURPOSE = "ticket-cancel"
 EMAIL_JOB = "tickets.cancelled_email"
 REASON_MAX = 300
 
-PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID = (
-    "paid", "started", "checked_in", "already_cancelled", "not_allowed", "invalid",
+PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID, DEADLINE = (
+    "paid", "started", "checked_in", "already_cancelled", "not_allowed", "invalid", "deadline",
 )
-REASONS = (PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID)
+REASONS = (PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID, DEADLINE)
+#: When the fee Razorpay took is not known (not on the payment, and Razorpay
+#: did not say): 2% and GST on it, in basis points of the amount.
+FEE_ESTIMATE_BPS = 236
 #: The 409's message for each refusal (the website words its own).
 MESSAGES = {
     PAID: "This ticket was paid for, so it can't be cancelled here. Write to the organiser for a refund.",
@@ -56,6 +63,7 @@ MESSAGES = {
     ALREADY_CANCELLED: "This ticket was given back already.",
     NOT_ALLOWED: "The organiser doesn't take tickets back here. Write to them if you can't come.",
     INVALID: "This link is not valid.",
+    DEADLINE: "The last day to cancel this paid ticket has passed. Write to the organiser if you can't come.",
 }
 #: An event in one of these no longer takes changes from its guests.
 _SETTLED = (EventStatus.cancelled, EventStatus.closed, EventStatus.archived)
@@ -114,6 +122,82 @@ async def _load(session, token: str, *, lock: bool = False):
     return reg, reg.event
 
 
+async def _store_money(session, reg: EventRegistrationsLink) -> bool:
+    from app.api.store.models import EventStoreOrders
+
+    return bool(await session.scalar(
+        select(func.count()).select_from(EventStoreOrders)
+        .where(EventStoreOrders.registration_id == reg.id, EventStoreOrders.status.in_(("pending", "paid")))
+    ))
+
+
+async def _captured(session, reg: EventRegistrationsLink) -> list:
+    """The captured payments on the ticket's receipt, with their orders."""
+    from app.api.payments.models import PaymentLogs, PaymentOrders, PaymentStatus
+
+    if not reg.payment_receipt:
+        return []
+    return list((await session.execute(
+        select(PaymentLogs, PaymentOrders).join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
+        .where(PaymentOrders.receipt == reg.payment_receipt, PaymentLogs.status == PaymentStatus.captured,
+               PaymentLogs.is_deleted == False)  # noqa: E712
+    )).all())
+
+
+async def _paid_refusal(session, reg, event, now: datetime) -> Optional[str]:
+    """For a paid ticket: None when the guest may give it back for a refund."""
+    if not getattr(event, "paid_self_cancel", False) or (event.lifecycle or EventStatus.published) in _SETTLED:
+        return PAID
+    until = event.paid_self_cancel_until
+    if until is not None and now > until:
+        return DEADLINE
+    if not reg.is_paid or await _store_money(session, reg):
+        # Not paid yet (nothing to give back), or store pieces ride on it.
+        return PAID
+    paid = await _captured(session, reg)
+    if not paid or any(order.payment_gateway_id is None for _log, order in paid):
+        # Only money the club's own Razorpay took is given back here.
+        return PAID
+    return None
+
+
+async def _fee_paise(session, log, order) -> int:
+    """What Razorpay kept on this payment: as it said at capture, else asked
+    now through the account that took it, else estimated."""
+    from app.core import money
+
+    fee = (log.payment_details or {}).get("fee") if isinstance(log.payment_details, dict) else None
+    if fee is None:
+        try:
+            from app.api.payment_gateways import service as gateways
+            from app.api.payments import rzp
+
+            account = await gateways.for_order(session, order)
+            fetched = await rzp.call(account.client.payment.fetch, log.razorpay_payment_id) or {}
+            fee = fetched.get("fee")
+        except Exception:  # noqa: BLE001 - an estimate is better than no refund
+            fee = None
+    amount = money.to_paise(log.amount)
+    if fee is None:
+        fee = (amount * FEE_ESTIMATE_BPS + 9999) // 10000
+    return max(0, min(int(fee), amount))
+
+
+async def refund_quote(session, reg) -> Optional[dict]:
+    """What a paid self-cancel gives back: paid, the fee kept, the refund (rupees)."""
+    from app.core import money
+
+    paid = await _captured(session, reg)
+    if not paid:
+        return None
+    total = sum(money.to_paise(log.amount) for log, _o in paid)
+    fee = 0
+    for log, order in paid:
+        fee += await _fee_paise(session, log, order)
+    return {"paid": float(money.from_paise(total)), "fee": float(money.from_paise(fee)),
+            "refund": float(money.from_paise(max(0, total - fee)))}
+
+
 async def _paid(session, reg: EventRegistrationsLink) -> bool:
     """Any money on it: the ticket, a payment made or started for it, or a store order."""
     from app.api.store.models import EventStoreOrders
@@ -147,7 +231,7 @@ async def refusal(session, reg: Optional[EventRegistrationsLink], event: Optiona
     if event.event_datetime is not None and now >= event.event_datetime:
         return STARTED
     if await _paid(session, reg):
-        return PAID
+        return await _paid_refusal(session, reg, event, now)
     if not getattr(event, "allow_self_cancel", True) or (event.lifecycle or EventStatus.published) in _SETTLED:
         return NOT_ALLOWED
     return None
@@ -178,6 +262,10 @@ async def preview(session, token: str) -> dict:
         "ticket_code_masked": mask_code(reg.ticket_id) if reg is not None else None,
         "cancellable": reason is None,
         "reason": reason,
+        # A paid ticket given back: what comes back, after the gateway's fee.
+        "refund": await refund_quote(session, reg) if reason is None and reg is not None and reg.is_paid else None,
+        "paid_cancel_until": event.paid_self_cancel_until.isoformat()
+        if event is not None and event.paid_self_cancel and event.paid_self_cancel_until else None,
         "organiser_email": _organiser_email(event),
     }
 
@@ -195,6 +283,10 @@ async def cancel(session, token: str, reason_text: Optional[str]) -> dict:
             errors={"reason": reason, "organiser_email": _organiser_email(event)} if reason == PAID else {"reason": reason},
         )
     note = (reason_text or "").strip()[:REASON_MAX] or None
+    refunded = None
+    if reg.is_paid:
+        refunded = await _refund_paid(session, reg, event, note)
+        reg, event = await _load(session, token, lock=True)
     session.add(TicketCancellations(
         registration_id=reg.id, event_id=event.id, user_id=reg.user_id, full_name=reg.full_name, email=reg.email,
         ticket_id=reg.ticket_id, reason=note, cancelled_at=_now(),
@@ -212,7 +304,52 @@ async def cancel(session, token: str, reason_text: Optional[str]) -> dict:
     # Off the list exactly as the club's "Take someone off the list" takes them (commits).
     await registrations.take_off_list(session, reg)
     logger.info("registration %s given back by its guest (event %s)", reg.id, event.id)
-    return {"cancelled": True}
+    return {"cancelled": True, **({"refund": refunded} if refunded is not None else {})}
+
+
+async def _refund_paid(session, reg, event, note: Optional[str]) -> dict:
+    """Each captured payment on the ticket refunded, less its fee, through
+    the account that took it (club_ops.refunds: a club refund with source
+    self_cancel, so the club sees it in its refunds). 502 REFUND_FAILED, and
+    the ticket kept, when Razorpay refuses."""
+    from types import SimpleNamespace
+
+    from app.api.club_ops import refunds as club_refunds
+    from app.api.club_ops.models import FAILED, SELF_CANCEL
+    from app.core import money
+
+    guest = SimpleNamespace(
+        user=None, user_id=reg.user_id, member_id=None, impersonated_by=None,
+        name=f"{reg.full_name} (guest)"[:120], details=lambda: {"self_cancel": True, "registration_id": str(reg.id)},
+    )
+    paid = await _captured(session, reg)
+    plan = []
+    for log, order in paid:
+        fee = await _fee_paise(session, log, order)
+        plan.append((log.id, money.to_paise(log.amount) - fee, fee))
+    await session.commit()
+    back = kept = 0
+    for log_id, want, fee in plan:
+        kept += fee
+        if want <= 0:
+            continue
+        r = await club_refunds.request_refund(
+            session, event, log_id, amount=money.from_paise(want), reason=("Guest cancelled: " + (note or ""))[:500].strip(),
+            actor=guest, client_ref=uuid.uuid5(uuid.NAMESPACE_URL, f"self-cancel:{reg.id}:{log_id}"), source=SELF_CANCEL,
+        )
+        if r.status == FAILED:
+            raise CustomHTTPException(
+                502, message="The refund didn't go through. Your ticket is still yours; try again in a while.",
+                error_code="REFUND_FAILED",
+            )
+        back += want
+        from app.api.payments.models import PaymentLogs
+
+        log = await session.get(PaymentLogs, log_id)
+        if log is not None and log.refund_method is None:
+            log.refund_method = "self_cancel"
+            await session.commit()
+    return {"refund": float(money.from_paise(back)), "fee": float(money.from_paise(kept))}
 
 
 async def given_back(session, event_id: int, *, limit: int = 500) -> list[dict]:

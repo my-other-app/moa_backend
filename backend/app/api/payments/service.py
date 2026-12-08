@@ -410,6 +410,10 @@ async def apply_payment(
     log.amount = money.from_paise(details.get("amount"))
     log.payment_method = details.get("method")
     log.payment_details = method_details(details)
+    if details.get("fee") is not None:
+        # Razorpay's fee (with its tax), in paise: what a guest's paid
+        # self-cancel keeps back (app/api/ticket_cancel).
+        log.payment_details = {**(log.payment_details or {}), "fee": int(details.get("fee") or 0)}
 
     if status != "captured":
         log.status = _payment_status(status)

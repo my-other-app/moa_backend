@@ -301,3 +301,68 @@ async def test_off_the_list_by_either_way_withdraws_the_confirmed_request(client
     assert await approvals.open_request(session, world.event.id, email=world.reg2.email) is None
     # Only an approved request is touched: a pending one of someone else stays as it was.
     assert PENDING not in {mine.status, theirs.status}
+
+
+# ─── Paid self-cancel (batch 4) ──────────────────────────────────────────
+
+
+async def test_a_paid_ticket_is_given_back_less_the_fee_through_the_clubs_razorpay(
+    client, session, world, mail, make_user, make_registration, monkeypatch,
+):
+    from app.api.club_ops.models import ClubRefunds
+    from app.api.payment_gateways import service as gateways
+    from app.api.payment_gateways.models import ClubPaymentGateways
+    from app.api.payments.models import PaymentLogs
+    from tests.club_ops_helpers import FakeRazorpay, captured
+
+    world.event.has_fee, world.event.reg_fee, world.event.max_participants = True, 500, None
+    await session.commit()
+    pay = await captured(session, make_user, make_registration, world.event, amount=500.0)
+    token = cancelling.token_for(pay.reg.id)
+    settings_url = f"{API}/events/registration/{world.event.id}/cancellations/settings"
+
+    # Off by default: refused as paid, as before.
+    assert (await client.get(f"{API}/tickets/cancel/{token}")).json()["reason"] == "paid"
+    # Turning it on needs the club's own Razorpay.
+    r = await client.put(settings_url, json={"paid": True}, headers=world.h)
+    assert r.status_code == 422 and r.json()["error_code"] == "CLUB_GATEWAY_NEEDED"
+    gateway = ClubPaymentGateways(club_id=world.club.id, mode="keys", key_id="rzp_live_SelfCancel01", key_secret_enc="x",
+                                  status="active", webhook_token=uuid.uuid4().hex, webhook_secret_enc="x")
+    session.add(gateway)
+    await session.commit()
+    own = FakeRazorpay()
+    monkeypatch.setattr(gateways, "client_for", lambda g: own)
+    late = await client.put(settings_url, json={"paid": True, "until": _soon(9).isoformat()}, headers=world.h)
+    assert late.status_code == 422 and late.json()["error_code"] == "DEADLINE_AFTER_START"
+    assert (await client.put(settings_url, json={"paid": True, "until": _soon(2).isoformat()}, headers=world.h)).status_code == 200
+    assert (await client.put(settings_url, json={"paid": True}, headers=world.other_h)).status_code in (403, 404)
+
+    # A ticket paid on the platform's account is not given back here.
+    assert (await client.get(f"{API}/tickets/cancel/{token}")).json()["reason"] == "paid"
+
+    own_pay = await captured(session, make_user, make_registration, world.event, amount=500.0, gateway_id=gateway.id)
+    own_pay.log.payment_details = {"fee": 1180}  # ₹11.80, as Razorpay said at capture
+    await session.commit()
+    own.holds(own_pay.log)
+    own_token = cancelling.token_for(own_pay.reg.id)
+    view = (await client.get(f"{API}/tickets/cancel/{own_token}")).json()
+    assert view["cancellable"] is True and view["refund"] == {"paid": 500.0, "fee": 11.8, "refund": 488.2}
+
+    done = await client.post(f"{API}/tickets/cancel/{own_token}", json={"reason": "Exams"})
+    assert done.status_code == 200, done.text
+    assert done.json()["refund"] == {"refund": 488.2, "fee": 11.8}
+    assert own.refunds == [(own_pay.log.razorpay_payment_id, 48820)]
+    refund = await session.scalar(select(ClubRefunds).where(ClubRefunds.payment_log_id == own_pay.log.id))
+    assert refund.source == "self_cancel" and refund.status == "succeeded"
+    log = await session.scalar(select(PaymentLogs).where(PaymentLogs.id == own_pay.log.id).execution_options(populate_existing=True))
+    assert log.refund_method == "self_cancel"
+    assert (await _reg(session, own_pay.reg.id)).is_deleted is True
+    # Pressed again: given back already, nothing refunded twice.
+    again = await client.post(f"{API}/tickets/cancel/{own_token}")
+    assert again.status_code == 409 and len(own.refunds) == 1
+
+    # After the deadline: refused with its reason.
+    world.event.paid_self_cancel_until = datetime.now(timezone.utc) - timedelta(minutes=1)
+    await session.commit()
+    third = await captured(session, make_user, make_registration, world.event, amount=500.0, gateway_id=gateway.id)
+    assert (await client.get(f"{API}/tickets/cancel/{cancelling.token_for(third.reg.id)}")).json()["reason"] == "deadline"

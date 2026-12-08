@@ -21,6 +21,8 @@ _HOST_ONLY_WRITES = _rx(
     # Money out: a refund, and retrying one.
     r"^/api/v1/events/\d+/payments/[^/]+/refund$",
     r"^/api/v1/events/\d+/refunds(?:/|$)",
+    # Paid self-cancel: guests refunded from the host's Razorpay.
+    r"^/api/v1/events/registration/\d+/cancellations/settings$",
     # Cancelling the event refunds everyone; and its retry.
     r"^/api/v1/events/\d+/cancel(?:/|$)",
     # Deleting it.

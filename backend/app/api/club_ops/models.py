@@ -42,6 +42,8 @@ class CompetitionPlacings(AbstractSQLModel, TimestampsMixin):
 #: club_refunds.source
 CLUB = "club"
 CANCELLATION = "cancellation"
+#: A guest giving a paid ticket back by the link (app/api/ticket_cancel).
+SELF_CANCEL = "self_cancel"
 #: club_refunds.status. PROCESSING: Razorpay is being asked right now (shown
 #: as pending); one left there by a crash is retried once it is STALE.
 PENDING = "pending"

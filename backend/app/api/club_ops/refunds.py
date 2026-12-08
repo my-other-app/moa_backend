@@ -267,6 +267,7 @@ def check_window(event: Events, actor) -> None:
 
 async def request_refund(
     session, event: Events, payment_log_id, *, amount: Optional[Decimal], reason: str, actor, client_ref=None, request=None,
+    source: str = CLUB,
 ) -> ClubRefunds:
     """A club's refund of all (`amount` None) or part of one payment, asked
     and carried out now. The same `client_ref` again answers with the first."""
@@ -307,7 +308,7 @@ async def request_refund(
 
     refund = ClubRefunds(
         id=uuid.uuid4(), club_id=event.club_id, event_id=event.id, registration_id=reg.id if reg is not None else None,
-        payment_log_id=log.id, amount=money.from_paise(want), reason=reason.strip()[:500], source=CLUB, status=PENDING,
+        payment_log_id=log.id, amount=money.from_paise(want), reason=reason.strip()[:500], source=source, status=PENDING,
         client_ref=client_ref, requested_by=actor.user_id, member_id=actor.member_id, impersonated_by=actor.impersonated_by,
         requested_by_name=actor.name, attempts=0,
     )

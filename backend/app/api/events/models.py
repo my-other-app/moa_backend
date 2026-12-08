@@ -84,6 +84,12 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # "Let guests give their ticket back": a free ticket, by the link in its
     # emails, before the start (app/api/ticket_cancel). On unless the club turns it off.
     allow_self_cancel = Column(Boolean, nullable=False, default=True, server_default=sa.true())
+    # Paid self-cancel (batch 4): a guest may give a PAID ticket back by the
+    # link, until `paid_self_cancel_until` (else until the event starts), and
+    # is refunded in full less the gateway's fee through the club's own
+    # Razorpay (app/api/ticket_cancel). Off unless the club turns it on.
+    paid_self_cancel = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    paid_self_cancel_until = Column(TZAwareDateTime(timezone=True), nullable=True)
     # "Accept registrations paid outside MyOtherApp": the Integrations API may
     # then register someone on this paid event with a payment the club took
     # itself (app/api/partner). Recorded as external, never as our income.
