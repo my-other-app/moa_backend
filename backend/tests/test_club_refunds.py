@@ -83,7 +83,7 @@ async def test_a_full_refund_goes_through_razorpay_unpays_the_ticket_and_tells_t
     assert world.rz.refunds == [(world.pay.log.razorpay_payment_id, 10000)]
     await session.refresh(world.pay.log)
     await session.refresh(world.pay.reg)
-    assert world.pay.log.status == PaymentStatus.refunded
+    assert world.pay.log.status == PaymentStatus.refunded and world.pay.log.refund_method == "club"
     assert world.pay.reg.is_paid is False and float(world.pay.reg.paid_amount) == 0
     assert await _ledger_refunded(session, world.pay.log.razorpay_payment_id) == 10000
     told = [m for m in world.mails if world.pay.reg.email in m["recipients"]]
@@ -251,3 +251,22 @@ async def test_the_payments_list_pages_filters_and_totals_in_sql(client, session
     found = (await client.get(_url(world), params={"search": more[2].reg.email, "limit": 10}, headers=world.h)).json()
     assert [i["id"] for i in found["items"]] == [str(more[2].log.id)]
     assert (await client.get(_url(world), params={"status": "nope"}, headers=world.h)).status_code == 422
+
+
+async def test_a_club_refunds_only_within_the_owners_window_after_the_event(client, session, world):
+    """refund_window_days (Settings): days after the event's end a club may
+    still give money back; after it, 422 REFUND_WINDOW_CLOSED."""
+    from datetime import datetime, timedelta, timezone
+
+    from app.api.admin_ops import runtime
+
+    world.event.event_datetime = datetime.now(timezone.utc) - timedelta(days=40)
+    world.event.duration = 2
+    await session.commit()
+    closed = await _refund(client, world)
+    assert closed.status_code == 422 and closed.json()["error_code"] == "REFUND_WINDOW_CLOSED"
+    runtime._apply_values({"refund_window_days": 60})
+    try:
+        assert (await _refund(client, world)).status_code == 200
+    finally:
+        runtime._apply_values({})

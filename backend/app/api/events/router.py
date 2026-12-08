@@ -168,6 +168,7 @@ async def create_event(
     store_item_ids = None
     if user.club is not None:
         await gates.check_event_create(session, user.club.id, has_fee=event.has_fee, actor=user)
+        event.max_participants = await gates.check_event_size(session, user.club.id, event.max_participants, actor=user)
         # The store and the handouts switched on from the start need the
         # plan's features (a new event is never grandfathered), and the items
         # it offers must be the club's, within the plan's room.

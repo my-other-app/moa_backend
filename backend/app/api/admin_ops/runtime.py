@@ -106,6 +106,13 @@ SPECS: dict[str, Spec] = {s.key: s for s in (
     Spec("push_per_day", "int", "Pushes to everyone per day",
          "How many pushes to everyone (or to a topic) admins can send in one India day. 0: none.",
          env=False, default=3, min_value=0, max_value=20, group="Delivery"),
+    Spec("free_event_size", "int", "Places per event on the free plan",
+         "The most places a club on the free plan may open for one event (422 FREE_EVENT_TOO_BIG above it; an "
+         "event made without a limit gets this one). 0: no limit. Events already open keep their places until "
+         "they are changed.", env=False, default=0, min_value=0, max_value=100000, group="Platform"),
+    Spec("refund_window_days", "int", "Days after an event a club may refund",
+         "How many days after an event ends a club may still give money back (422 REFUND_WINDOW_CLOSED after). "
+         "Admins can always refund.", env=False, default=30, min_value=1, max_value=365, group="Platform"),
 )}
 
 

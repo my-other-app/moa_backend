@@ -473,6 +473,7 @@ async def create_event(caller, body):
     category = await _category(session, body.category)
     # The plan's checks the dashboard's create route makes, as the club.
     await gates.check_event_create(session, club.id, has_fee=bool(fields.get("has_fee")))
+    fields["max_participants"] = await gates.check_event_size(session, club.id, fields.get("max_participants"))
     poster = await fetch_image(body.poster_url, "poster_url") if body.poster_url else None
     reservation = await ext_ids.reserve(session, caller, "event", external)
     try:

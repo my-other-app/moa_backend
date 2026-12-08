@@ -53,6 +53,8 @@ async def duplicate(session: SessionDep, user: ClubAuth, event_id: int, body: Du
     check_duration(body.duration or source.duration)
     # A new event: this month's count, and paid tickets when the copy is paid.
     await gates.check_event_create(session, source.club_id, has_fee=bool(source.has_fee), actor=user)
+    # The copy's places, within the free plan's (a copy without a limit is checked after it is made).
+    places = await gates.check_event_size(session, source.club_id, source.max_participants, actor=user)
     allowed = await gates.duplicate_allowances(session, source.club_id, actor=user)
     copied = await duplicate_event(
         session, source, user, name=body.name, event_datetime=body.event_datetime, duration=body.duration,
@@ -65,4 +67,10 @@ async def duplicate(session: SessionDep, user: ClubAuth, event_id: int, body: Du
     cap = await gates.cap(session, source.club_id, "ticket_types_per_event", actor=user)
     n = await ticket_types.copy_from(session, source, copied["id"], allow_more=cap is None or cap > 1)
     copied["copied"]["ticket_types"] = n
+    if places != source.max_participants:
+        from app.api.events.models import Events
+
+        copy = await session.get(Events, copied["id"])
+        copy.max_participants = places
+        await session.commit()
     return Duplicated(**copied)

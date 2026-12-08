@@ -819,6 +819,10 @@ async def create_event_draft(call: Call, args: dict) -> dict:
         additional_details=[], lifecycle=EventStatus.draft, status_clock=True,
     )
     _apply(event, {k: v for k, v in args.items() if k not in ("category",)})
+    try:
+        event.max_participants = await gates.check_event_size(call.session, call.club.id, event.max_participants)
+    except CustomHTTPException as e:
+        raise from_http(e)
     call.session.add(event)
     await call.session.flush()
     await _record(call, "mcp.event.draft_created", entity_type="event", entity_id=event.id, summary=f"Draft event “{event.name}” created by {call.principal.client_name}", tool="create_event_draft")
@@ -866,7 +870,13 @@ async def update_event_draft(call: Call, args: dict) -> dict:
     else:
         changed = []
     form_before = list(event.additional_details or [])
+    places_before = event.max_participants
     changed += _apply(event, fields)
+    if event.max_participants != places_before:
+        try:
+            await gates.check_event_size(call.session, event.club_id, event.max_participants, before=places_before, creating=False)
+        except CustomHTTPException as e:
+            raise from_http(e)
     if "questions" in changed:
         # A new version of the questions (app/api/missing_answers), as the dashboard's save writes one.
         from app.api.missing_answers import service as missing_answers

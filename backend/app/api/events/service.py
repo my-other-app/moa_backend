@@ -378,6 +378,9 @@ async def update_event(
         session, db_event, has_fee=event.has_fee, merch_enabled=getattr(event, "merch_enabled", None),
         swag_enabled=getattr(event, "swag_enabled", None), event_datetime=event.event_datetime, actor=actor,
     )
+    event.max_participants = await gates.check_event_size(
+        session, db_event.club_id, event.max_participants, before=db_event.max_participants, creating=False, actor=actor,
+    )
     # The club's store items it offers, when the form sends them: checked
     # before anything changes, against the event as it will be (its new date).
     store_item_ids = None

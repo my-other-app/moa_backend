@@ -663,6 +663,47 @@ async def check_event_create(session, club_id: Optional[int], *, has_fee: bool, 
     await require_within(session, club_id, "events_per_month", actor=actor)
 
 
+FREE_EVENT_TOO_BIG = "FREE_EVENT_TOO_BIG"
+
+
+async def on_free_plan(session, club_id: int) -> bool:
+    """A club whose plan (or the default it falls back on) costs nothing: a
+    paid plan, or a trial of one, is not free."""
+    ent = await entitlements(session, club_id)
+    plan = ent.plan
+    return plan is None or not ((plan.price_monthly_paise or 0) > 0 or (plan.price_yearly_paise or 0) > 0)
+
+
+async def check_event_size(
+    session, club_id: Optional[int], places: Optional[int], *, before: Optional[int] = None,
+    creating: bool = True, actor=None,
+) -> Optional[int]:
+    """The places a free-plan club opens for one event, within the owner's
+    `free_event_size` (Settings; 0 is no limit). Returns the places to use:
+    a new event sent without a limit gets the cap. On an update only a
+    change is judged, so an event already open keeps its places. Admins are
+    never held to it. 422 FREE_EVENT_TOO_BIG."""
+    from app.api.admin_ops import runtime
+
+    cap = int(runtime.switch("free_event_size") or 0)
+    if not cap or not club_id or bypassed(actor):
+        return places
+    if not creating and places == before:
+        return places
+    if not await on_free_plan(session, club_id):
+        return places
+    if places is None and creating:
+        return cap
+    if places is None or places > cap:
+        raise CustomHTTPException(
+            422,
+            message=f"On the free plan an event can have at most {cap} places. Upgrade for bigger events.",
+            error_code=FREE_EVENT_TOO_BIG,
+            errors={"max_participants": f"at most {cap}", "limit_value": cap, "upgrade_url": upgrade_url()},
+        )
+    return places
+
+
 async def check_event_update(
     session, event, *, has_fee=None, merch_enabled=None, swag_enabled=None, event_datetime=None, actor=None
 ) -> None:

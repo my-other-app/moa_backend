@@ -240,6 +240,31 @@ def _refuse(status_code: int, code: str, message: str) -> CustomHTTPException:
     return CustomHTTPException(status_code, message=message, error_code=code)
 
 
+def refund_window_ends(event: Events) -> Optional[datetime]:
+    """The last moment a club may refund for this event: its end plus the
+    owner's `refund_window_days` (Settings)."""
+    from app.api.admin_ops import runtime
+
+    if event.event_datetime is None:
+        return None
+    start = event.event_datetime if event.event_datetime.tzinfo else event.event_datetime.replace(tzinfo=timezone.utc)
+    days = int(runtime.switch("refund_window_days") or 0)
+    return start + timedelta(hours=float(event.duration or 0)) + timedelta(days=days)
+
+
+def check_window(event: Events, actor) -> None:
+    """422 REFUND_WINDOW_CLOSED once the window is over. An admin acting as
+    the club is not held to it."""
+    if getattr(actor, "impersonated_by", None):
+        return
+    ends = refund_window_ends(event)
+    if ends is not None and datetime.now(timezone.utc) > ends:
+        raise _refuse(
+            422, "REFUND_WINDOW_CLOSED",
+            f"Refunds for this event closed on {ends.date().isoformat()}. Ask MyOtherApp support for help.",
+        )
+
+
 async def request_refund(
     session, event: Events, payment_log_id, *, amount: Optional[Decimal], reason: str, actor, client_ref=None, request=None,
 ) -> ClubRefunds:
@@ -254,6 +279,7 @@ async def request_refund(
                 raise _refuse(409, "CLIENT_REF_USED", "That refund was already asked for another payment.")
             return earlier
 
+    check_window(event, actor)
     row = await payment_row(session, event.id, payment_log_id, lock=True)
     if row is None:
         raise _refuse(404, "PAYMENT_NOT_FOUND", "Payment not found")
