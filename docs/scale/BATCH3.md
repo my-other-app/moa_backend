@@ -34,12 +34,39 @@ Tests: one file at a time on a private DB (`moa_backend_test_b3`). Access: batch
 
 ## Migrations
 
-**Interim proof (items 1–13, local Postgres 16, 8 Dec):** scratch DB `moa_b3_chain`: `upgrade admin_password_resets` from empty → `upgrade head` → `downgrade admin_password_resets` → `upgrade head`, all clean; all 12 new indexes `indisvalid = true`; the 6 new columns present.
+**Final proof (all 13, local Postgres 16, 8 Dec):** fresh scratch DB `moa_b3_chain`: `upgrade admin_password_resets` from empty → `upgrade head` (13 steps) → `downgrade admin_password_resets` (13 steps) → `upgrade head` (13), all clean; `heads` = `b3_clubs_org_ix` (one head); all 16 new indexes `indisvalid = true`, no invalid index anywhere. Scratch DB and the test DB (`moa_backend_test_b3`) dropped afterwards. Not run against prod: deploy with migrate=true as usual.
 
-Chain after `admin_password_resets`: `b3_queue_ix` → `b3_delivery_health_ix` → `b3_admin_alert_reads` → `b3_my_week_ix` → `b3_thread_case_link` → `b3_avatars` → `b3_trash_badges_speakers` → `b3_door_open_before` → `b3_door_shut_default` → `b3_trial_ends_ix` → `b3_feedback_reviews` → `b3_moderation` → `b3_clubs_org_ix` → …
+Chain after `admin_password_resets`: `b3_queue_ix` → `b3_delivery_health_ix` → `b3_admin_alert_reads` → `b3_my_week_ix` → `b3_thread_case_link` → `b3_avatars` → `b3_trash_badges_speakers` → `b3_door_open_before` → `b3_door_shut_default` → `b3_trial_ends_ix` → `b3_feedback_reviews` → `b3_moderation` → `b3_clubs_org_ix` (head).
+
+Every index is CREATE INDEX CONCURRENTLY in an autocommit block that rebuilds an INVALID leftover; column adds use constant defaults (no rewrite) under `lock_timeout 3s`; every downgrade is written and was run.
 
 ## Frontend notes
 
 - Sidebar "Needs you N" = `total`; each Home row reads `queues[]`.
+- **Message audiences (club FE):** exactly `"CONFIRMED"` and `"WAITING_FOR_REVIEW"` as `who`. WAITING_FOR_REVIEW is count-only: a send answers 422 `REVIEW_AUDIENCE_NOT_SENDABLE` (grey the Send button for it).
+- **Door:** gate settings carry `open_before_minutes` (new events 30, older 1440) and `close_after_minutes` (new events 30); both 0–10080.
+- **Stage:** read `stage` (adds `ended`) wherever `status` is shown; `status` is unchanged.
+- **Admin FE needs (coordinator's list), coverage:**
+  - per-organisation counts → item 24 (`clubs_count`, `events_count`, `followers_count` on `/orgs/admin/list`);
+  - payment source tabs (D19) → **partly**: Failed / Refunded = existing `status=` on `/payments/admin/list`; Club gateways = existing `gateway=club`; Plan charges = existing `GET /admin/revenue/charges`. Tickets vs Store is **open**: every payment order is `source=event_registration` (merch rides on the registration), so splitting them needs a rule from the owner (e.g. "has merch lines"). "UPI ••21" refund method also open (not stored).
+  - audit "last N days" → item 8 (`days`);
+  - paying clubs + current plan → item 26;
+  - club application checks → item 7;
+  - extra event views + capacity → item 25 (+ `stage`, `hidden_from_discovery`).
+- **Saved views (O9, kept):** they are browser-side (`apps/admin/src/components/saved-views.tsx`, localStorage of the query string), so they work on every new list endpoint here, all plain GET query params (`view`, `days`, `paying`, `unread`, `kind`, …). Do not save the keyset `before` cursor in a view.
+- **Old analytics overview:** nothing dropped or changed (`/admin/analytics`, admin_overview, admin_insights untouched).
 
 ## Notes / risks
+
+- Pre-existing failures, not from this batch (fail on the base too): `test_cov_notifications::test_an_announcement_with_nobody_to_reach_says_so`, `test_cohost_routes::test_every_club_side_event_route_is_in_the_table` (11 older routes unclassified; the 2 new feedback routes are classified), test_security / test_backups setup errors (batch 2).
+- Support role: SEE_INTERNAL removed. Team exceptions remain: a Support admin in the sales team still opens Leads, one in a desk team keeps Team reports. Say if those should go too.
+- WAITING_FOR_REVIEW cannot be sent: message deliveries are per registration (registration_id NOT NULL). Sending to the review queue needs a delivery row per request (a migration) or the existing review emails.
+- Door shut: new events' door (and the live→closed sweep, which reads the same number) now closes 30 min after the end instead of 240. Existing events keep their value.
+- Club Blocked hides through `clubs.listed`; search reindexes the club and its events through the existing outbox triggers. A blocked club's existing guests, tickets and door still work (by design: reversible).
+- Hold "while we check" covers threads and comments only; profiles keep "Hide profile" (resolve remove_content).
+- Paused pushes cover club post pushes, live-room pushes and event-update pushes; quests/speakers/social notifications are platform-side and are not paused.
+- Feedback choice questions: an older app/site survey form shows only rating/nps/text; guests on an old client skip choice questions (the answers they give still save).
+- DPDP export: tables are found from metadata by person columns (`user_id`, `reporter_id`, …). A table whose person column has no index is a sequential scan, bounded by a 15 s timeout per table (written as `error: timeout` in the file).
+- Trials ending / extend trial: Razorpay checkout trials are listed (kind `checkout`) but cannot be extended here (409 TRIAL_AT_RAZORPAY).
+- Owner questions still open: S4 "free event size" and "refund window" meaning; D19 Tickets vs Store rule.
+- Nothing pushed or deployed.
