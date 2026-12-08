@@ -16,6 +16,10 @@ took the refund. What changed is posted to the money ledger in the same
 transaction (ledger.service.partial_refund, sync_registration) and written
 to the admin audit log. MANAGE_MONEY for every refund; any admin may look.
 
+Batch 4 H (owner: "clubs refund"): the ticket and store refunds answer 403
+CLUBS_REFUND while the runtime setting `admin_ticket_refunds` is off (its
+default). A plan subscription's charge stays refundable: platform money.
+
 The `refund.processed` webhook that follows a partial refund changes
 nothing: a ticket payment is only taken back by it once Razorpay holds it
 refunded in full, and a subscription charge's running total is the same
@@ -164,10 +168,12 @@ def _razorpay_refused(exc: Exception) -> CustomHTTPException:
 
 @router.post("/payments/{log_id}", summary="Refund part of a payment: some of the ticket, one store order, or the rest (money)")
 async def refund_payment_part(log_id: UUID, body: PaymentRefundIn, session: SessionDep, user: MoneyAuth, request: Request) -> dict:
+    from app.api.club_ops.access import refuse_admin_refund
     from app.api.payment_gateways import service as gateways
     from app.api.payments import service as payments
     from app.api.payments.handlers import registration_for_order
 
+    refuse_admin_refund()  # batch 4 H: clubs refund their guests (403 CLUBS_REFUND)
     log = await _log(session, log_id)
     if log.status != PaymentStatus.captured:
         raise CustomHTTPException(409, message="Only a captured payment can be refunded", error_code="NOT_REFUNDABLE")

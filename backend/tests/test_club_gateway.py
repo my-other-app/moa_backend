@@ -449,7 +449,7 @@ async def test_keys_refused_while_making_an_order_fail_over_to_the_platform(clie
 
 
 async def test_verify_and_refund_use_the_orders_own_account_after_the_club_changes_it(
-    client, session, world, make_user, make_registration
+    client, session, world, make_user, make_registration, admin_refunds_on
 ):
     await _connect(client, world.h)
     payer, reg = await _payer(session, make_user, make_registration, world.event)

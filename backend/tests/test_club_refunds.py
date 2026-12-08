@@ -200,7 +200,8 @@ async def test_only_owners_and_admins_of_the_club_handle_refunds(client, session
     assert row.member_id is not None
 
 
-async def test_myotherapp_admins_need_the_money_role_signed_in_or_acting_as_the_club(client, session, world, make_admin, mint_token):
+async def test_myotherapp_admins_need_the_money_role_signed_in_or_acting_as_the_club(client, session, world, make_admin, mint_token,
+                                                                                    admin_refunds_on):
     viewer = await make_admin(email=f"viewer{uuid.uuid4().hex[:6]}@example.com", role=AdminRoles.viewer)
     owner_admin = await make_admin(email=f"boss{uuid.uuid4().hex[:6]}@example.com")
     await session.commit()
@@ -270,3 +271,31 @@ async def test_a_club_refunds_only_within_the_owners_window_after_the_event(clie
         assert (await _refund(client, world)).status_code == 200
     finally:
         runtime._apply_values({})
+
+
+async def test_clubs_refund_admins_do_not(client, session, world, make_admin, mint_token):
+    """Batch 4 H (owner: "clubs refund"): with `admin_ticket_refunds` off (the
+    default) no admin route gives ticket or store money back -- not the admin
+    refund routes, not an admin on the club's route, not one acting as the
+    club, not a cancel that would refund. The club itself still refunds, and a
+    plan charge is still the platform's to refund."""
+    boss = await make_admin(email=f"boss{uuid.uuid4().hex[:6]}@example.com")
+    await session.commit()
+    bh = auth_header(await mint_token(boss))
+    log_id = world.pay.log.id
+
+    for r in (
+        await client.post(f"/api/v1/payments/logs/{log_id}/refund", headers=bh),
+        await client.post(f"/api/v1/admin/refunds/payments/{log_id}", json={"kind": "rest", "reason": "Guest asked"}, headers=bh),
+        await _refund(client, world, h=bh, amount=5),
+        await _refund(client, world, h=await acting_as(session, world.owner, boss), amount=5),
+        await client.post(f"/api/v1/events/{world.event.id}/cancel", headers=await acting_as(session, world.owner, boss),
+                          json={"reason": "Heavy rain", "expected_registrations": 1, "expected_refund_total": 100.0}),
+    ):
+        assert (r.status_code, r.json()["error_code"]) == (403, "CLUBS_REFUND"), r.text
+    assert world.rz.refunds == []
+    assert (await client.post("/api/v1/admin/refunds/subscription-charges/999999", json={"amount": 1, "reason": "Guest asked"},
+                              headers=bh)).status_code != 403
+
+    mine = await _refund(client, world, amount=5, reason="The club's own")
+    assert mine.status_code == 200, mine.text

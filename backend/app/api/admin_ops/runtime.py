@@ -111,8 +111,13 @@ SPECS: dict[str, Spec] = {s.key: s for s in (
          "event made without a limit gets this one). 0: no limit. Events already open keep their places until "
          "they are changed.", env=False, default=0, min_value=0, max_value=100000, group="Platform"),
     Spec("refund_window_days", "int", "Days after an event a club may refund",
-         "How many days after an event ends a club may still give money back (422 REFUND_WINDOW_CLOSED after). "
-         "Admins can always refund.", env=False, default=30, min_value=1, max_value=365, group="Platform"),
+         "How many days after an event ends a club may still give money back (422 REFUND_WINDOW_CLOSED after).",
+         env=False, default=30, min_value=1, max_value=365, group="Platform"),
+    Spec("admin_ticket_refunds", "bool", "Admins refund guests' tickets",
+         "Off (the owner's decision, batch 4 H): clubs refund their own guests. No admin route gives back a "
+         "ticket or store payment -- not the admin refund routes, and not an admin acting as a club "
+         "(403 CLUBS_REFUND). Plan charges and credit packs are the platform's money and stay refundable.",
+         env=False, default=False, group="Platform"),
 )}
 
 

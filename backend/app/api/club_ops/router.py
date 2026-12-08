@@ -23,7 +23,7 @@ from app.api.club_ops import cancel as cancel_service
 from app.api.club_ops import password as password_service
 from app.api.club_ops import refunds as refund_service
 from app.api.club_ops import results as results_service
-from app.api.club_ops.access import actor_of, require_money
+from app.api.club_ops.access import actor_of, refuse_admin_actor_refund, require_money
 from app.api.club_ops.schemas import (
     CancelRequest,
     CancelState,
@@ -88,6 +88,7 @@ async def refund_payment(event_id: int, payment_id: UUID, body: RefundRequest, r
     event = await event_for_club(session, user, event_id)
     actor = actor_of(request, user)
     await require_money(session, actor)
+    refuse_admin_actor_refund(actor)
     refund = await refund_service.request_refund(
         session, event, payment_id, amount=body.amount, reason=body.reason, actor=actor, client_ref=body.client_ref, request=request,
     )
@@ -99,6 +100,7 @@ async def retry_refund(event_id: int, refund_id: UUID, request: Request, session
     event = await event_for_club(session, user, event_id)
     actor = actor_of(request, user)
     await require_money(session, actor)
+    refuse_admin_actor_refund(actor)
     refund = await refund_service.retry(session, event, refund_id, actor=actor, request=request)
     return RefundResult(refund=refund_service.refund_out(refund), payment=await refund_service.payment_view(session, event.id, refund.payment_log_id))
 
@@ -120,6 +122,9 @@ async def cancel_event(event_id: int, body: CancelRequest, request: Request, ses
     event = await event_for_club(session, user, event_id)
     actor = actor_of(request, user)
     await require_money(session, actor)
+    if body.expected_refund_total:
+        # Cancelling gives every online payment back: the club's to do (batch 4 H).
+        refuse_admin_actor_refund(actor)
     return CancelState(**await cancel_service.cancel(
         session, event.id, reason=body.reason, actor=actor, expected_registrations=body.expected_registrations,
         expected_refund_total=body.expected_refund_total, request=request,
@@ -131,6 +136,7 @@ async def retry_cancel_refunds(event_id: int, request: Request, session: Session
     event = await event_for_club(session, user, event_id)
     actor = actor_of(request, user)
     await require_money(session, actor)
+    refuse_admin_actor_refund(actor)
     return CancelState(**await cancel_service.retry_failed(session, event, actor=actor, request=request))
 
 

@@ -9,6 +9,12 @@ from app.api.payments.service import handle_razorpay_webhook, razorpay_client
 from tests.conftest import auth_header
 
 
+# Batch 4 H: the admin refund routes are off unless the owner turns them on.
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("admin_refunds_on")
+
+
 async def _make_captured_payment(session, make_user, make_club, make_event, make_registration):
     club_user, club = await make_club(name="Refund Club", email=f"refundclub{uuid.uuid4()}@example.com")
     event = await make_event(club=club, created_by=club_user, has_fee=True, reg_fee=100.0)

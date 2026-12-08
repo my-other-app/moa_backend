@@ -71,3 +71,29 @@ async def require_money(session, actor: Actor) -> None:
         admin = await session.scalar(select(Users).where(Users.id == actor.impersonated_by))
         if admin is None or not can(admin, MANAGE_MONEY):
             raise _refuse("Your admin role cannot give money back")
+
+
+# ─── Batch 4 H: clubs refund, admins do not ─────────────────────────────
+
+
+def admin_refunds_on() -> bool:
+    from app.api.admin_ops import runtime
+
+    return bool(runtime.switch("admin_ticket_refunds"))
+
+
+def refuse_admin_refund() -> None:
+    """403 CLUBS_REFUND: the owner decided clubs refund their own guests
+    (runtime `admin_ticket_refunds`, off)."""
+    if not admin_refunds_on():
+        raise CustomHTTPException(
+            status.HTTP_403_FORBIDDEN, error_code="CLUBS_REFUND",
+            message="Clubs refund their own guests from their dashboard; MyOtherApp's team does not give ticket or store money back.",
+        )
+
+
+def refuse_admin_actor_refund(actor: Actor) -> None:
+    """The same for a club's money route when an admin calls it, directly or
+    acting as the club."""
+    if is_admin_user(actor.user) or actor.impersonated_by:
+        refuse_admin_refund()

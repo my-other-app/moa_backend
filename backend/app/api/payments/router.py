@@ -186,6 +186,9 @@ async def refund_payment(
     admin: MoneyAuth,
     request: Request = None,
 ) -> dict:
+    from app.api.club_ops.access import refuse_admin_refund
+
+    refuse_admin_refund()  # batch 4 H: clubs refund their guests (403 CLUBS_REFUND)
     payment = await service.refund_payment(session, payment_log_id)
     # Money leaving the platform is the action most worth being able to
     # attribute later.

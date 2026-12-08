@@ -23,9 +23,10 @@ Branch `feat/scale-clubs-v2`, after batch 3 (BATCH3.md). Same rules: additive, C
 | E | Announcements (CA1, D32) | `GET /admin/notifications` rows gain `club_id`, `opened_pct`, `big` (≥1,000 phones), `reported` (open reports on the club or its posts, now), `at_limit` (used its plan's announcements this month); `?big=true\|false` filters (HAVING on the grouped send). Extras per page: one grouped reports count, one grouped month count, each distinct club's plan via gates.entitlements (request-cached; ≤ a page of clubs) | `b4_announce_reports`: ix_content_reports_club_open (partial, CONCURRENTLY) | test_admin_announcements (new), test_hot_reads (statement count 3 → 4), test_billing_alerts | done |
 | F | Delivery health (O2, G18, D31) | "Ask Meta again": `POST /admin/whatsapp/templates/{name}/recheck` (admin; once a minute per template, 429 RECHECK_TOO_SOON; reads that template from Meta and updates the cached list) → `{name, templates, found, checked_at}`. "Tell the club": `POST /admin/delivery-health/webhooks/{endpoint_id}/tell-club` (Moderate; once a day per endpoint, 409 TOLD_RECENTLY / NOT_FAILING) → club bell `webhook_failing` + mail to the owner (job `webhooks.notice_mail`) + audit `delivery_health.tell_club`; failing rows gain `club_told_at` | `b4_tell_club`: webhook_endpoints.club_told_at (catalogue-only) | test_delivery_health_actions (new), test_admin_console, test_webhooks_out(_wiring), test_cov_whatsapp_templates | done |
 | G | Plans: Email owner (M3, G12) + credit-pack revenue | `POST /admin/clubs/{club_id}/email-owner {subject ≤150, message ≤5000}` (MODERATE or MANAGE_MONEY — Support, Content, Finance, Owner; 20/hour) → plain mail to the owner's sign-in address (job `admin.owner_mail`, blank lines = paragraphs), audit `club.email_owner` (subject + length, not the words); 404 CLUB_NOT_FOUND, 409 NO_OWNER_EMAIL. `GET /admin/revenue` gains `credit_packs {this_month, last_month, year_to_date, all_time (paid − refunded), refunded, packs_this_month}` by paid month in IST | `b4_credit_revenue`: ix_message_credit_purchases_paid (paid_at INCLUDE amounts; partial) | test_email_owner (new), test_revenue (+1, keys), test_admin_console | done |
+| H | No admin ticket refunds (owner: "clubs refund") | New owner setting `admin_ticket_refunds` (bool, default OFF). Off: 403 CLUBS_REFUND on `POST /payments/logs/{id}/refund`, `POST /admin/refunds/payments/{log_id}`, and on the club money routes (`…/payments/{id}/refund`, `…/refunds/{id}/retry`, `…/cancel/retry`, and `…/cancel` when `expected_refund_total` > 0) when an admin calls them directly or acting as the club. The club itself still refunds; plan-charge and credit-pack refunds stay (platform money); `GET /admin/refunds/payments/{id}` still reads. Partner API already refused paid cancels; MCP has no refund | none (runtime setting) | test_club_refunds (+1, default off), test_refund / test_admin_ops_refunds / test_payment_endpoint_edges / one test each in test_club_refunds and test_club_gateway turn it on (`admin_refunds_on` fixture), test_event_cancel, test_audit_and_impersonation, test_admin_roles(_finance_content), test_message_credits, test_club_access | done |
 ## Migrations
 
-Chain after `b3_clubs_org_ix`: `b4_review_deliveries` → `b4_payment_parts` → `b4_review_hold` → `b4_answer_search` → `b4_paid_self_cancel` → `b4_saved_events` → `b4_guidelines` → `b4_leaderboard_hidden` → `b4_data_exports` → `b4_owner_asks` → `b4_push_stats` → `b4_report_filters` → `b4_moderated_badges` → `b4_announce_reports` → `b4_tell_club` → `b4_credit_revenue` → …
+Chain after `b3_clubs_org_ix`: `b4_review_deliveries` → `b4_payment_parts` → `b4_review_hold` → `b4_answer_search` → `b4_paid_self_cancel` → `b4_saved_events` → `b4_guidelines` → `b4_leaderboard_hidden` → `b4_data_exports` → `b4_owner_asks` → `b4_push_stats` → `b4_report_filters` → `b4_moderated_badges` → `b4_announce_reports` → `b4_tell_club` → `b4_credit_revenue` (head).
 
 ## Frontend notes
 
@@ -40,6 +41,16 @@ Chain after `b3_clubs_org_ix`: `b4_review_deliveries` → `b4_payment_parts` →
 - Review (3a): show a "Send outcomes (N)" button from `counts.unsent`; rows with `decision` get a Will-confirm / Will-decline chip with Undo (`undecide`); approve/decline replies carry `held` in this mode. Event settings toggle = `PUT …/requests/settings`.
 
 - Event form (free plan): on FREE_EVENT_TOO_BIG show the message + upgrade link; the cap is `errors.limit_value`. Refund dialog: REFUND_WINDOW_CLOSED → disable with its message.
+
+- Admin (A): case page "Ask an owner" → pick from `owners` on `/admin/ops/me`, `POST …/cases/{id}/ask-owner`; the bell shows `owner_asked` alerts (only the addressed owner sees them; link to `/teamwork/support/{data.case_id}`).
+
+- Admin push (B): a real send now needs the typed word → send `confirm: "SEND"` (422 CONFIRM_REQUIRED otherwise; dry runs and tests need none). Recent pushes show `opened_pct` and `turned_off`. App: on a push tap call `POST /notifications/push-opened {push_id}` (from the push's data).
+
+- Admin reports (C): reason filter `?reason=`, "Earlier reports" link → `?author_id=`, chips from `held` and `author_earlier {reports, upheld}`. Clubs list (D): Warned/Blocked filter `?moderation=`. Badge award dialog (D): a Reason box → `reason`; recipients show it. Announcements (E): `opened_pct`, `big`, `reported`, `at_limit`, `club_id` per row; Big-sends filter `?big=true`. Delivery health (F): per-template "Ask Meta again" → `POST /admin/whatsapp/templates/{name}/recheck`; failing webhooks "Tell the club" → `POST /admin/delivery-health/webhooks/{id}/tell-club`, show `club_told_at`. Plans (G): "Email owner" → `POST /admin/clubs/{id}/email-owner`; money page tile from `credit_packs`.
+
+- Admin refunds (H): hide the refund buttons on ticket/store payments (they answer 403 CLUBS_REFUND); keep plan-charge and credit-pack refunds.
+
+- **Approved difference (D18/D20): drop the "Fees held", "Payouts" and "Next payout run" tiles.** Clubs collect into their own Razorpay accounts, so the platform holds no fees and runs no payouts; there is no backend for these and none is planned.
 
 - Admin Payments: Tickets tab = `?source=ticket`, Store tab = `?source=store`; show `sums.ticket` / `sums.store` as the tab totals (add `status=captured` for money kept). A payment that bought both is in both tabs; show its `ticket_amount` / `merch_amount` per tab.
 
@@ -60,4 +71,4 @@ Chain after `b3_clubs_org_ix`: `b4_review_deliveries` → `b4_payment_parts` →
 
 ## Queue (coordinator, in order)
 
-H no admin ticket refunds (D18/D20 skipped: no platform payouts, FE drops those tiles)
+All done. D18/D20 skipped by decision (no platform payouts); frontend drops those tiles (see Frontend notes).

@@ -645,3 +645,14 @@ def fail_once(monkeypatch):
         return failed
 
     return install
+
+
+@pytest.fixture
+def admin_refunds_on():
+    """Batch 4 H: admins may not refund tickets or store orders unless the
+    owner turns `admin_ticket_refunds` on. Tests of that machinery turn it on."""
+    from app.api.admin_ops import runtime
+
+    runtime._apply_values({"admin_ticket_refunds": True})
+    yield
+    runtime.reset_for_tests()

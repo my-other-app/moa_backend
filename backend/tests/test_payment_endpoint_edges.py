@@ -34,6 +34,12 @@ from app.config import settings
 from tests.conftest import auth_header
 from tests.test_money_integrity import rzp_fake  # noqa: F401
 
+# Batch 4 H: the admin refund routes are off unless the owner turns them on.
+import pytest  # noqa: E402
+
+pytestmark = pytest.mark.usefixtures("admin_refunds_on")
+
+
 API = "/api/v1"
 NOW = datetime.now(timezone.utc)
 _n = itertools.count(1)

@@ -17,6 +17,10 @@ from app.api.payments.models import PaymentLogs, PaymentStatus
 from app.api.store.models import EventStoreItems, EventStoreOrderLines, EventStoreOrders
 from tests.admin_ops_support import FakeRefunds, captured_payment, role_headers
 
+# Batch 4 H: the admin refund routes are off unless the owner turns them on.
+pytestmark = pytest.mark.usefixtures("admin_refunds_on")
+
+
 API = "/api/v1"
 
 
