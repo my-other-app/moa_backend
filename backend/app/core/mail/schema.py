@@ -247,10 +247,9 @@ class EmailAttachments(Wire):
 
 class EmailAudience(Wire):
     # CONFIRMED (batch 3): registered and holding the place (a free event, or
-    # paid). WAITING_FOR_REVIEW (batch 3): people in the event's review queue
-    # (registration requests still pending) -- counted for the preview; a
-    # send to them is refused for now (REVIEW_AUDIENCE_NOT_SENDABLE): the
-    # message pipeline delivers per registration, and they have none yet.
+    # paid). WAITING_FOR_REVIEW (batch 3, sendable from batch 4): people in
+    # the event's review queue (registration requests still pending), one
+    # delivery per request (message_deliveries.request_id).
     who: Literal["ALL", "CHECKED_IN", "NOT_CHECKED_IN", "CONFIRMED", "WAITING_FOR_REVIEW"] = "ALL"
     # Narrows to these roles; empty means everyone.
     roles: list[str] = Field(default_factory=list, max_length=10)
@@ -281,12 +280,6 @@ class EmailTemplateFields(Wire):
     trigger: EmailTrigger = Field(default_factory=EmailTrigger)
     channels: list[Literal["email"]] = Field(default_factory=lambda: ["email"], min_length=1)
     enabled: bool = True
-
-    @model_validator(mode="after")
-    def _no_review_queue_template(self):
-        if self.audience.who == "WAITING_FOR_REVIEW":
-            raise ValueError("A saved or timed email can't go to people waiting for review.")
-        return self
 
     @field_validator("name", "subject")
     @classmethod

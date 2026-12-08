@@ -724,10 +724,8 @@ def audience_query(event_id: int, audience: EmailAudience):
         free = select(Events.has_fee).where(Events.id == event_id).scalar_subquery()
         q = q.where(or_(EventRegistrationsLink.is_paid == True, free == False))  # noqa: E712
     elif audience.who == "WAITING_FOR_REVIEW":
-        raise CustomHTTPException(
-            422, message="Messages to people waiting for review can't be sent yet: confirm them first, or use the review emails.",
-            error_code="REVIEW_AUDIENCE_NOT_SENDABLE",
-        )
+        # Not registrations: the review queue's requests (review_queue_query).
+        q = q.where(literal(False))
     if audience.roles:
         try:
             wanted = [RegistrationRole(r) for r in audience.roles]
@@ -790,8 +788,6 @@ async def start_message(
     returns the first's), and a template sent again while its last manual
     send is still going returns that one -- the double click of a page that
     sends no client_ref."""
-    if audience.who == "WAITING_FOR_REVIEW":
-        audience_query(event.id, audience)  # refuses (REVIEW_AUDIENCE_NOT_SENDABLE) before any row is written
     if client_ref is not None:
         existing = await existing_message(session, event, client_ref)
         if existing is not None:
@@ -826,14 +822,25 @@ async def start_message(
         await session.flush()
         # One statement for the whole audience, rather than an object a guest.
         table = MessageDeliveries.__table__
-        rows = audience_query(event.id, audience).with_only_columns(
-            func.gen_random_uuid(), literal(msg.id), EventRegistrationsLink.id,
+        common = (
             cast(literal(DeliveryChannel.email.name), table.c.channel.type), cast(literal(DeliveryStatus.pending.name), table.c.status.type),
             literal(0), literal(now, TZAwareDateTime()), literal(now, TZAwareDateTime()),
         )
+        if audience.who == "WAITING_FOR_REVIEW":
+            # Batch 4: the review queue's people, one delivery per pending request.
+            from app.api.approvals.models import PENDING, RegistrationRequests as RR
+
+            rows = select(func.gen_random_uuid(), literal(msg.id), RR.id, *common).where(
+                RR.event_id == event.id, RR.status == PENDING, func.coalesce(RR.email, "") != "")
+            target = "request_id"
+        else:
+            rows = audience_query(event.id, audience).with_only_columns(
+                func.gen_random_uuid(), literal(msg.id), EventRegistrationsLink.id, *common,
+            )
+            target = "registration_id"
         inserted = await session.execute(
             pg_insert(table).from_select(
-                ["id", "message_id", "registration_id", "channel", "status", "attempts", "created_at", "updated_at"], rows,
+                ["id", "message_id", target, "channel", "status", "attempts", "created_at", "updated_at"], rows,
             )
         )
         msg.recipients = inserted.rowcount or 0
@@ -1019,12 +1026,22 @@ async def _handle_message_row(db: pipeline.Db, run: _MessageRun, c: _MessageClai
     async with db.tx() as s:
         d = await s.scalar(
             select(MessageDeliveries)
-            .options(joinedload(MessageDeliveries.registration).options(joinedload(EventRegistrationsLink.event).joinedload(Events.club), joinedload(EventRegistrationsLink.event).selectinload(Events.cohost_clubs), joinedload(EventRegistrationsLink.user)))
+            .options(joinedload(MessageDeliveries.registration).options(joinedload(EventRegistrationsLink.event).joinedload(Events.club), joinedload(EventRegistrationsLink.event).selectinload(Events.cohost_clubs), joinedload(EventRegistrationsLink.user)),
+                     joinedload(MessageDeliveries.request))
             .where(MessageDeliveries.id == c.id)
         )
         if d is None:
             return
         reg = d.registration
+        values = None
+        if reg is None and d.request is not None:
+            # Batch 4: someone in the review queue. No ticket yet: their name
+            # and address on a registration that is never saved, and nothing
+            # of a ticket's (no QR of theirs, no files).
+            ev = await s.scalar(select(Events).options(joinedload(Events.club), selectinload(Events.cohost_clubs)).where(Events.id == d.request.event_id))
+            reg = EventRegistrationsLink(event_id=ev.id, full_name=d.request.full_name, email=d.request.email, phone=d.request.phone, ticket_id="")
+            reg.event = ev
+            values = guest_values(ev, reg)
         skip = None
         if not reg.email:
             skip = "no email address"
@@ -1041,7 +1058,11 @@ async def _handle_message_row(db: pipeline.Db, run: _MessageRun, c: _MessageClai
         await _record_message_row(db, run, c, dict(status=DeliveryStatus.skipped, error=skip, next_attempt_at=None))
         return
     try:
-        out = await compose(db, reg.event, reg, run.subject, run.design, run.attachments, brand=run.brand, logo_url=run.logo_url, cache=run.assets)
+        if values is not None:
+            out = await compose(db, reg.event, None, run.subject, run.design, EmailAttachments(), brand=run.brand, logo_url=run.logo_url,
+                                values=values, cache=run.assets)
+        else:
+            out = await compose(db, reg.event, reg, run.subject, run.design, run.attachments, brand=run.brand, logo_url=run.logo_url, cache=run.assets)
         response = await pipeline.send_with_backoff(
             email_mod.send_email, recipients=[reg.email], subject=out.subject, text=out.text, html=out.html,
             attachments=out.attachments, sender_name=run.org_name or None, idempotency_key=f"message-{c.id}", check_suppression=False,
@@ -1202,26 +1223,32 @@ async def message_of(session, event: Events, message_id) -> Messages:
 
 
 async def message_deliveries(session, msg: Messages, *, problem: bool = False, search: Optional[str] = None, page: int = 1, page_size: int = 50) -> dict:
+    from app.api.approvals.models import RegistrationRequests as RR
+
     base = (
-        select(MessageDeliveries, EventRegistrationsLink)
-        .join(EventRegistrationsLink, EventRegistrationsLink.id == MessageDeliveries.registration_id)
+        select(MessageDeliveries, EventRegistrationsLink, RR)
+        .outerjoin(EventRegistrationsLink, EventRegistrationsLink.id == MessageDeliveries.registration_id)
+        .outerjoin(RR, RR.id == MessageDeliveries.request_id)
         .where(MessageDeliveries.message_id == msg.id)
     )
     if problem:
         base = base.where(MessageDeliveries.status.in_((DeliveryStatus.failed, DeliveryStatus.dead, DeliveryStatus.skipped)))
     if search:
         pat = f"%{search}%"
-        base = base.where(EventRegistrationsLink.full_name.ilike(pat) | EventRegistrationsLink.email.ilike(pat) | EventRegistrationsLink.ticket_id.ilike(pat))
+        base = base.where(EventRegistrationsLink.full_name.ilike(pat) | EventRegistrationsLink.email.ilike(pat) | EventRegistrationsLink.ticket_id.ilike(pat)
+                          | RR.full_name.ilike(pat) | RR.email.ilike(pat))
     total = await session.scalar(select(func.count()).select_from(base.subquery())) or 0
     page = max(1, page)
     page_size = max(1, min(page_size, 200))
-    rows = (await session.execute(base.order_by(EventRegistrationsLink.full_name).limit(page_size).offset((page - 1) * page_size))).all()
+    rows = (await session.execute(base.order_by(func.coalesce(EventRegistrationsLink.full_name, RR.full_name)).limit(page_size).offset((page - 1) * page_size))).all()
     items = [
         {
-            "registration_id": reg.id, "name": reg.full_name or "", "email": reg.email or None, "ticket_id": reg.ticket_id,
+            "registration_id": reg.id if reg else None, "request_id": req.id if req else None,
+            "name": (reg.full_name if reg else req.full_name) or "", "email": (reg.email if reg else req.email) or None,
+            "ticket_id": reg.ticket_id if reg else None,
             "channel": d.channel.value, "status": deliveries.shown(d.status).value, "error": d.error, "sent_at": d.sent_at,
         }
-        for d, reg in rows
+        for d, reg, req in rows
     ]
     return {"deliveries": items, "total": total, "page": page, "page_size": page_size}
 

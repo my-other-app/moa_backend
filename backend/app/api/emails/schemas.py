@@ -125,10 +125,12 @@ class TemplateSendRequest(Wire):
 
 
 class MessageDeliveryOut(Wire):
-    registration_id: UUID
+    # A guest's registration; null for someone in the review queue (batch 4), who has `request_id`.
+    registration_id: Optional[UUID] = None
+    request_id: Optional[UUID] = None
     name: str
     email: Optional[str]
-    ticket_id: str
+    ticket_id: Optional[str] = None
     channel: str
     status: str
     error: Optional[str] = None

@@ -696,7 +696,7 @@ async def test_the_message_history_pages_and_filters_by_kind(client, session, wo
     assert (await client.get(url, params={"kind": "TEST"}, headers=world["club"])).status_code == 422
 
 
-async def test_confirmed_and_review_queue_audiences(client, session, world):
+async def test_confirmed_and_review_queue_audiences(client, session, world, outbox, background):
     """Batch 3: CONFIRMED = holding the place (a free event, or paid);
     WAITING_FOR_REVIEW = pending registration requests: counted, not sent."""
     import secrets
@@ -719,16 +719,19 @@ async def test_confirmed_and_review_queue_audiences(client, session, world):
     count = await client.post(_url(world, "/audience"), json={"who": "WAITING_FOR_REVIEW"}, headers=world["club"])
     assert count.json() == {"recipients": 2, "withoutEmail": 0}
     send = await client.post(f"/api/v1/events/{event.id}/messages",
-                             json={"subject": "Hi", "body": "Soon.", "audience": {"who": "WAITING_FOR_REVIEW"}}, headers=world["club"])
-    assert send.status_code == 422 and send.json()["error_code"] == "REVIEW_AUDIENCE_NOT_SENDABLE"
+                             json={"subject": "Hi {{first_name}}", "body": "We are still reviewing, {{first_name}}.", "audience": {"who": "WAITING_FOR_REVIEW"}},
+                             headers=world["club"])
+    assert send.status_code == 200, send.text  # batch 4: sendable
+    assert send.json()["recipients"] == 2 and send.json()["audience"] == "WAITING_FOR_REVIEW"
+    got = sorted(m["recipients"][0] for m in outbox["sent"])
+    assert got == ["q0@example.com", "q1@example.com"] and outbox["sent"][0]["subject"].startswith("Hi Q")
+    rows = (await client.get(f"/api/v1/events/{event.id}/messages/{send.json()['id']}", headers=world["club"])).json()
+    assert {d["requestId"] is not None and d["registrationId"] is None for d in rows["deliveries"]} == {True}
     assert (await client.post(_url(world, "/audience"), json={"who": "SOMEONE"}, headers=world["club"])).status_code == 422
 
 
-def test_a_saved_email_cannot_target_the_review_queue():
-    import pydantic
+def test_the_audience_names_are_exact():
+    from app.core.mail.schema import EmailAudience
 
-    from app.core.mail.schema import EmailAudience, EmailTemplateFields
-
-    with pytest.raises(pydantic.ValidationError, match="waiting for review"):
-        EmailTemplateFields.model_validate({"name": "x", "subject": "x", "audience": {"who": "WAITING_FOR_REVIEW"}})
     assert EmailAudience(who="CONFIRMED").who == "CONFIRMED"
+    assert EmailAudience(who="WAITING_FOR_REVIEW").who == "WAITING_FOR_REVIEW"

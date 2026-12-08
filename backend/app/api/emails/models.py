@@ -131,6 +131,9 @@ class MessageDeliveries(AbstractSQLModel, TimestampsMixin):
     __tablename__ = "message_deliveries"
     __table_args__ = (
         UniqueConstraint("message_id", "registration_id", "channel", name="uq_message_deliveries_message_registration_channel"),
+        sa.CheckConstraint("num_nonnulls(registration_id, request_id) = 1", name="ck_message_deliveries_one_recipient"),
+        sa.Index("uq_message_deliveries_message_request_channel", "message_id", "request_id", "channel", unique=True,
+                 postgresql_where=sa.text("request_id IS NOT NULL")),
         # Every SES or Resend notification looks its send up by this.
         sa.Index("ix_message_deliveries_provider_id", "provider_id", postgresql_where=sa.text("provider_id IS NOT NULL")),
         # A message's workers claim from what is left of it, not from all of it.
@@ -143,7 +146,11 @@ class MessageDeliveries(AbstractSQLModel, TimestampsMixin):
 
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()"), default=uuid.uuid4)
     message_id = Column(UUID(as_uuid=True), ForeignKey("messages.id", ondelete="CASCADE"), nullable=False, index=True)
-    registration_id = Column(UUID(as_uuid=True), ForeignKey("event_registrations_link.id"), nullable=False, index=True)
+    # A guest's registration, or (batch 4, the WAITING_FOR_REVIEW audience) a
+    # registration request still in the review queue: exactly one is set
+    # (ck_message_deliveries_one_recipient).
+    registration_id = Column(UUID(as_uuid=True), ForeignKey("event_registrations_link.id"), nullable=True, index=True)
+    request_id = Column(UUID(as_uuid=True), ForeignKey("registration_requests.id", ondelete="CASCADE"), nullable=True)
     channel = Column(Enum(DeliveryChannel), nullable=False)
     status = Column(Enum(DeliveryStatus), nullable=False, default=DeliveryStatus.pending)
     provider_id = Column(String(200), nullable=True)
@@ -161,6 +168,7 @@ class MessageDeliveries(AbstractSQLModel, TimestampsMixin):
 
     message = relationship("Messages", back_populates="deliveries")
     registration = relationship("EventRegistrationsLink")
+    request = relationship("RegistrationRequests")
 
 
 # ─── email_templates.due_at, kept by the database ─────────────────────────
