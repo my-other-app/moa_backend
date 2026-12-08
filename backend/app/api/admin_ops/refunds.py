@@ -236,7 +236,7 @@ async def refund_payment_part(log_id: UUID, body: PaymentRefundIn, session: Sess
     if kind_done == "rest":
         if log.status == PaymentStatus.captured:
             # The whole remainder: the ticket and its orders end, as a full refund ends them.
-            await payments._apply_refund(session, log, refund_id=refund_id)
+            await payments._apply_refund(session, log, refund_id=refund_id, method="admin")
     elif log.status == PaymentStatus.captured:
         await _apply_part(session, log, kind=kind_done, amount=amount, store_order_id=row.store_order_id,
                           refund_id=refund_id or f"admin:{row.id}")

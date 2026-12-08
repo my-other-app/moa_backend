@@ -315,6 +315,25 @@ class AdminPaymentResponse(CustomBaseModel):
     #: club's own (gateway_id is then its payment gateway).
     gateway: str = Field("platform")
     gateway_id: int | None = Field(None)
+    #: What it bought: the ticket's part and the store's (merch). A payment
+    #: from before the split reads as all ticket.
+    ticket_amount: float = Field(0)
+    merch_amount: float = Field(0)
+    #: How a refunded one was given back: auto, admin, club, self_cancel or
+    #: razorpay (its dashboard); null when not refunded or not known.
+    refund_method: str | None = Field(None)
+
+
+class AdminPaymentSums(CustomBaseModel):
+    """The rows found (every page), summed: all of it, the tickets' part and
+    the store's."""
+    amount: float = Field(0)
+    ticket: float = Field(0)
+    store: float = Field(0)
+
+
+class AdminPaymentsPage(PaginatedResponse[AdminPaymentResponse]):
+    sums: AdminPaymentSums = Field(default_factory=AdminPaymentSums)
 
 
 @router.get("/admin/list", summary="List payments (admin)")
@@ -329,12 +348,13 @@ async def list_payments_admin(
     gateway: str | None = Query(None, description="platform or club: whose Razorpay account took it"),
     sort: str | None = Query(None, pattern="^(date|amount|status)$", description="date (default, newest first), amount or status"),
     order: str | None = Query(None, pattern="^(asc|desc)$"),
-) -> PaginatedResponse[AdminPaymentResponse]:
+    source: str | None = Query(None, pattern="^(ticket|store)$", description="ticket or store: what the payment bought"),
+) -> AdminPaymentsPage:
     """
     Every payment. There was no list endpoint at all, so the refund route
     required an id an admin had no way to find.
     """
-    rows, total = await service.list_payments(
+    rows, total, sums = await service.list_payments(
         session,
         status=status,
         search=search,
@@ -344,6 +364,7 @@ async def list_payments_admin(
         gateway=gateway,
         sort=sort,
         order=order,
+        source=source,
     )
     items = [
         AdminPaymentResponse(
@@ -373,11 +394,16 @@ async def list_payments_admin(
             is_refundable=row.status == PaymentStatus.captured,
             gateway="club" if row.order and row.order.payment_gateway_id else "platform",
             gateway_id=row.order.payment_gateway_id if row.order else None,
+            ticket_amount=float(row.amount or 0) if row.ticket_amount is None else float(row.ticket_amount),
+            merch_amount=float(row.merch_amount or 0),
+            refund_method=row.refund_method,
         )
         for row in rows
     ]
-    return paginated_response(
-        items, request, schema=AdminPaymentResponse, total=total
+    page = paginated_response(items, request, schema=AdminPaymentResponse, total=total)
+    return AdminPaymentsPage(
+        limit=page.limit, offset=page.offset, total=page.total, next=page.next, items=page.items,
+        sums=AdminPaymentSums(**sums),
     )
 
 

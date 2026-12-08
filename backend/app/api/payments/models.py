@@ -101,6 +101,14 @@ class PaymentLogs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     #: Razorpay is asked; the refund sweep retries until Razorpay has done it.
     refund_reason = Column(String(40), nullable=True)
     refund_requested_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: What the money bought, set when the payment is applied: the ticket's
+    #: part and the store's (merch) part. NULL on payments from before the
+    #: split, which are read as all ticket (the store came later).
+    ticket_amount = Column(Numeric(10, 2), nullable=True)
+    merch_amount = Column(Numeric(10, 2), nullable=True)
+    #: How a refunded payment was given back: "auto" (the refund sweep),
+    #: "admin", "club", "self_cancel" or "razorpay" (its dashboard, by webhook).
+    refund_method = Column(String(20), nullable=True)
 
     order = relationship("PaymentOrders", back_populates="payment_logs")
 
@@ -112,6 +120,8 @@ class PaymentLogs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
             "ix_payment_logs_refund_due", "refund_requested_at",
             postgresql_where=sa.text("refund_requested_at IS NOT NULL AND status = 'captured'"),
         ),
+        # The Store tab: the few payments that bought merch, newest first.
+        sa.Index("ix_payment_logs_merch", "created_at", postgresql_where=sa.text("merch_amount > 0")),
     )
 
 

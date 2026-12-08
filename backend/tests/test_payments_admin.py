@@ -23,7 +23,7 @@ async def make_payment(session):
         PaymentStatus,
     )
 
-    async def _factory(*, user=None, amount=250, status=PaymentStatus.captured):
+    async def _factory(*, user=None, amount=250, status=PaymentStatus.captured, ticket=None, merch=None):
         suffix = uuid.uuid4().hex[:10]
         order = PaymentOrders(
             receipt=f"rcpt_{suffix}",
@@ -44,6 +44,8 @@ async def make_payment(session):
             status=status,
             amount=amount,
             payment_method="upi",
+            ticket_amount=ticket,
+            merch_amount=merch,
         )
         session.add(log)
         await session.flush()
@@ -204,3 +206,30 @@ async def test_payments_sort_by_date_amount_or_status(client, make_admin, make_u
     assert await amounts("sort=amount&order=asc") == [100, 250, 500]
     assert sorted(await amounts("")) == [100, 250, 500]
     assert (await client.get("/api/v1/payments/admin/list?sort=colour", headers=h)).status_code == 422
+
+
+@pytest.mark.asyncio
+async def test_payments_split_into_ticket_and_store_parts(client, make_admin, make_user, make_payment, mint_token):
+    """Each payment says what it bought, so the Tickets and Store tabs each
+    show their own money; one from before the split reads as all ticket."""
+    admin = await make_admin()
+    payer = await make_user(email="splitter@example.com")
+    await make_payment(user=payer, amount=300)  # before the split
+    await make_payment(user=payer, amount=550, ticket=100, merch=450)
+    await make_payment(user=payer, amount=200, ticket=0, merch=200)
+    h = auth_header(await mint_token(admin))
+
+    async def page(query=""):
+        r = await client.get(f"/api/v1/payments/admin/list?{query}", headers=h)
+        assert r.status_code == 200, r.text
+        return r.json()
+
+    every = await page()
+    assert every["total"] == 3 and every["sums"] == {"amount": 1050.0, "ticket": 400.0, "store": 650.0}
+    old = next(i for i in every["items"] if i["amount"] == 300)
+    assert (old["ticket_amount"], old["merch_amount"]) == (300.0, 0.0)
+    tickets = await page("source=ticket")
+    assert tickets["total"] == 2 and tickets["sums"]["ticket"] == 400.0
+    store = await page("source=store")
+    assert store["total"] == 2 and store["sums"]["store"] == 650.0
+    assert (await client.get("/api/v1/payments/admin/list?source=gifts", headers=h)).status_code == 422

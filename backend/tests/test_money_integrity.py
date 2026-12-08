@@ -174,6 +174,8 @@ async def test_a_captured_payment_is_applied_whatever_it_was_paid_with(
     payment = rzp_fake.pay(order.razorpay_order_id, method=method, **extra)
     log = await payments.verify_razorpay_payment(session, order.razorpay_order_id, payment["id"])
     assert log.status == PaymentStatus.captured and log.payment_method == method
+    # What it bought: all ticket, no merch (admin Tickets/Store tabs).
+    assert (log.ticket_amount, log.merch_amount) == (Decimal("100.00"), Decimal("0.00"))
     assert (await _reg(session, reg.id)).is_paid is True
     if method == "card":
         # The card's details, not the empty dict they used to be read from.
@@ -253,7 +255,7 @@ async def test_a_second_payment_on_a_paid_order_is_recorded_and_refunded(
     second = rzp_fake.pay(order.razorpay_order_id)
     await payments.verify_razorpay_payment(session, order.razorpay_order_id, first["id"])
     log = await payments.verify_razorpay_payment(session, order.razorpay_order_id, second["id"])
-    assert (log.status, log.refund_reason) == (PaymentStatus.refunded, "duplicate")
+    assert (log.status, log.refund_reason, log.refund_method) == (PaymentStatus.refunded, "duplicate", "auto")
     assert rzp_fake.refunded() == [second["id"]]
     # The first stands: the order is paid and so is the ticket.
     assert log.order.status == OrderStatus.paid

@@ -567,7 +567,9 @@ async def ensure_applied(session: AsyncSession, order_id, *, background_tasks: B
 # ─── Refunds ─────────────────────────────────────────────────────────────
 
 
-async def _apply_refund(session: AsyncSession, db_payment: PaymentLogs, *, refund_id: str | None = None) -> None:
+async def _apply_refund(
+    session: AsyncSession, db_payment: PaymentLogs, *, refund_id: str | None = None, method: str | None = None,
+) -> None:
     """Shared state-reversal for a captured payment being refunded — used by
     the admin-triggered refund endpoint, the refund.processed webhook branch
     (a refund initiated directly from the Razorpay dashboard converges on the
@@ -594,6 +596,8 @@ async def _apply_refund(session: AsyncSession, db_payment: PaymentLogs, *, refun
         if registration:
             await ledger.ensure_history(session, registration)
     db_payment.status = PaymentStatus.refunded
+    if db_payment.refund_method is None:
+        db_payment.refund_method = method or ("auto" if db_payment.refund_reason else None)
     if only_itself:
         if db_payment.refund_reason != DUPLICATE:
             order.status = OrderStatus.refunded
@@ -685,7 +689,7 @@ async def settle_refund(session: AsyncSession, log_id) -> bool:
         .with_for_update(of=PaymentLogs).execution_options(populate_existing=True)
     )
     if log is not None and log.status == PaymentStatus.captured:
-        await _apply_refund(session, log, refund_id=refund_id)
+        await _apply_refund(session, log, refund_id=refund_id, method="auto")
     else:
         await session.commit()
     return True
@@ -830,9 +834,12 @@ async def list_payments(
     gateway: str | None = None,
     sort: str | None = None,
     order: str | None = None,
+    source: str | None = None,
 ):
     """
-    Every payment, for an admin. `sort`: date (the default, newest first),
+    Every payment, for an admin. `source`: "ticket" for payments that paid
+    for a ticket, "store" for those that bought merch (one that did both is
+    in each); with it the page's sums (ticket, store) are of the rows found. `sort`: date (the default, newest first),
     amount (largest first) or status; `order` turns it round. `gateway`: "platform" for those paid into
     the platform's Razorpay account, "club" for those paid into a club's own.
 
@@ -848,13 +855,24 @@ async def list_payments(
         )
         .where(PaymentLogs.is_deleted == False)
     )
-    count_query = select(func.count(PaymentLogs.id)).where(
-        PaymentLogs.is_deleted == False
-    )
+    ticket_part = func.coalesce(PaymentLogs.ticket_amount, PaymentLogs.amount)
+    merch_part = func.coalesce(PaymentLogs.merch_amount, 0)
+    # The count and the sums in one pass over the rows found.
+    count_query = select(
+        func.count(PaymentLogs.id),
+        func.coalesce(func.sum(PaymentLogs.amount), 0),
+        func.coalesce(func.sum(ticket_part), 0),
+        func.coalesce(func.sum(merch_part), 0),
+    ).where(PaymentLogs.is_deleted == False)
 
     filters = []
     if status:
         filters.append(PaymentLogs.status == status)
+    if source == "ticket":
+        filters.append(ticket_part > 0)
+    elif source == "store":
+        # Matches the partial index ix_payment_logs_merch.
+        filters.append(PaymentLogs.merch_amount > 0)
     if gateway in ("platform", "club"):
         on_club = PaymentOrders.payment_gateway_id.isnot(None)
         filters.append(
@@ -889,12 +907,18 @@ async def list_payments(
         query = query.where(condition)
         count_query = count_query.where(condition)
 
-    total = await session.scalar(count_query)
+    counted = (await session.execute(count_query)).one()
+    total = counted[0]
+    sums = {
+        "amount": float(money.rupees(counted[1])),
+        "ticket": float(money.rupees(counted[2])),
+        "store": float(money.rupees(counted[3])),
+    }
     column = {"amount": PaymentLogs.amount, "status": PaymentLogs.status}.get(sort or "", PaymentLogs.created_at)
     descending = order == "desc" if order in ("asc", "desc") else sort != "status"
     ordering = (column.desc(), PaymentLogs.id.desc()) if descending else (column.asc(), PaymentLogs.id.asc())
     rows = await session.scalars(query.order_by(*ordering).limit(limit).offset(offset))
-    return list(rows), (total or 0)
+    return list(rows), (total or 0), sums
 
 
 async def get_payment_totals(session: AsyncSession) -> dict:
@@ -998,7 +1022,7 @@ async def refund_payment(session: AsyncSession, payment_log_id) -> PaymentLogs:
         .with_for_update(of=PaymentLogs).execution_options(populate_existing=True)
     )
     if db_payment.status == PaymentStatus.captured:
-        await _apply_refund(session, db_payment, refund_id=refund_id)
+        await _apply_refund(session, db_payment, refund_id=refund_id, method="admin")
     else:
         await session.commit()
     if refused is not None:
@@ -1204,7 +1228,7 @@ async def _apply_platform_event(session: AsyncSession, event_name: str, data: di
             .with_for_update(of=PaymentLogs).execution_options(populate_existing=True)
         )
         if db_payment is not None and db_payment.status == PaymentStatus.captured:
-            await _apply_refund(session, db_payment, refund_id=refund_entity.get("id"))
+            await _apply_refund(session, db_payment, refund_id=refund_entity.get("id"), method="razorpay")
         return
 
     entity = data.get("payload", {}).get("payment", {}).get("entity", None)
@@ -1363,7 +1387,7 @@ async def _apply_club_event(session: AsyncSession, gateway, event_name: str, dat
                 .with_for_update(of=PaymentLogs).execution_options(populate_existing=True)
             )
             if db_payment.status == PaymentStatus.captured:
-                await _apply_refund(session, db_payment, refund_id=refund.get("id"))
+                await _apply_refund(session, db_payment, refund_id=refund.get("id"), method="razorpay")
             return "refunded"
         return "ignored"
 

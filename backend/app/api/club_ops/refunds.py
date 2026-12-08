@@ -446,7 +446,7 @@ async def _apply(session, r: ClubRefunds, log: PaymentLogs, rz_refund: Optional[
         return  # refunded in full meanwhile (the webhook got here first)
     if await _succeeded_paise(session, log.id) >= _paise(log.amount):
         # Everything is back: as the admin's refund leaves a payment. Commits.
-        await payments._apply_refund(session, log, refund_id=rz_refund)
+        await payments._apply_refund(session, log, refund_id=rz_refund, method="club")
         return
     registration = await registration_for_order(session, log.order, lock=True)
     if registration is not None:

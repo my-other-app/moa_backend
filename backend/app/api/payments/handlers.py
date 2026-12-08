@@ -355,6 +355,13 @@ async def handle_event_registration_payment(
                 await session.commit()
             return outcome
 
+    if payment is not None and payment.ticket_amount is None:
+        # What this payment bought, for the admin's Tickets and Store tabs:
+        # the picks it covered are the store's, the rest (any overpayment
+        # included, which stays with the ticket) the ticket's.
+        merch = pending_total if covers_store else Decimal("0.00")
+        payment.merch_amount = merch
+        payment.ticket_amount = max(Decimal("0.00"), money.rupees(payment.amount) - merch)
     if covers_store:
         await store.mark_paid(session, pending)
     if not was_paid:

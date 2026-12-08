@@ -179,6 +179,13 @@ async def test_a_store_order_paid_after_the_ticket_keeps_the_ticket_paid(
     assert await _paid_count(session, w.event.id) == 1
     assert rzp_fake.refunded() == []
     assert await _unbalanced(session) == []
+    # Each payment says what it bought: the ticket's, then the tee's.
+    parts = (await session.execute(
+        select(PaymentLogs.razorpay_payment_id, PaymentLogs.ticket_amount, PaymentLogs.merch_amount)
+    )).all()
+    parts = {p: (t, m) for p, t, m in parts}
+    assert parts[ticket_pay["id"]] == (Decimal("500.00"), Decimal("0.00"))
+    assert parts[store_pay["id"]] == (Decimal("0.00"), Decimal("300.00"))
 
 
 async def test_the_tickets_payment_arriving_again_does_not_buy_picks_added_since(
