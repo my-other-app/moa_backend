@@ -33,6 +33,7 @@ from app.api.subscriptions.models import (
     trial_allowances,
 )
 from app.api.subscriptions.schemas import (
+    ExtendTrialIn,
     AdminCancelIn,
     AdminSubscriptionOut,
     AssignPlanIn,
@@ -749,6 +750,53 @@ async def end_trial(
         details={"subscription_id": row.id, "trial": which, "was_ending": was.isoformat() if was else None,
                  "outcome": outcome},
         request=request,
+    )
+    await session.commit()
+    return await _fresh(session, row.id)
+
+
+@admin_router.get("/subscriptions/trials-ending", summary="Club trials ending soon, soonest first (admin, Sales B1)")
+async def trials_ending(
+    session: SessionDep,
+    user: AdminAuth,
+    days: int = Query(7, ge=1, le=30),
+    before: Optional[str] = Query(None, description="next_before of the last page"),
+    limit: int = Query(25, ge=1, le=100),
+) -> dict:
+    """{days, count, items[{subscription_id, club{id,name,slug}, kind (enterprise|free|checkout),
+    plan{id,name,key}, ends_at, days_left, status}], next_before}. `count` (the B1 tile) is kept a minute."""
+    from app.api.admin_console import trials
+
+    return await trials.ending(session, days=days, before=before, limit=limit)
+
+
+@admin_router.post("/subscriptions/club/{club_id}/extend-trial", summary="Move a club's trial end later (admin)")
+async def extend_trial(
+    club_id: int,
+    payload: ExtendTrialIn,
+    session: SessionDep,
+    user: MoneyAuth,
+    request: Request = None,
+) -> AdminSubscriptionOut:
+    """
+    Extend a running trial by `days` (1-90): `trial: "enterprise"` or
+    `"free"`; omitted, the Enterprise trial if one is running, else the free
+    trial. Separate from extend grace. 409 NO_TRIAL when none runs; 409
+    TRIAL_AT_RAZORPAY for a checkout trial (Razorpay's). Its "ends soon"
+    reminder goes again before the new end. Audited; the admins are told.
+    """
+    from app.api.admin_console import trials
+
+    row, which, was, new = await trials.extend(session, user, club_id, days=payload.days, which=payload.trial, request=request)
+    club = await session.get(Clubs, club_id)
+    label = "Enterprise" if which == "enterprise" else "free"
+    await notify(
+        session, "plan_assigned",
+        title=f"{_admin_name(user)} extended {club.name}'s {label} trial",
+        body=f"By {payload.days} day{'s' if payload.days != 1 else ''}: it was to end {notices.day(was)}, now {notices.day(new)}.",
+        club=club, subscription=row, dedupe=False,
+        data={"action": "trial_extend", "trial": which, "days": payload.days, "by": getattr(user, "email", None),
+              "ends_at": new.isoformat(), "complimentary": False},
     )
     await session.commit()
     return await _fresh(session, row.id)

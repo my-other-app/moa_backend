@@ -481,6 +481,13 @@ class EndTrialIn(CustomBaseModel):
     trial: str | None = Field(None, pattern=r"^(enterprise|free)$")
 
 
+class ExtendTrialIn(CustomBaseModel):
+    #: Days to add to the trial's end (batch 3; separate from extend grace).
+    days: int = Field(..., ge=1, le=90)
+    #: "enterprise" or "free"; omitted: the Enterprise trial if one runs, else the free trial.
+    trial: str | None = Field(None, pattern=r"^(enterprise|free)$")
+
+
 class ExtendGraceIn(CustomBaseModel):
     #: Days added to the grace's end (or, with no grace yet, from now).
     days: int = Field(..., ge=1, le=30)

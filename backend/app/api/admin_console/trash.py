@@ -47,7 +47,7 @@ def _cursor(before: Optional[str]):
     if not before:
         return None
     try:
-        at, _, ident = before.rpartition("|")
+        at, _, ident = before.replace(" ", "+").rpartition("|")
         return datetime.fromisoformat(at), int(ident)
     except ValueError:
         raise CustomHTTPException(422, message="before is the next_before of the last page.", error_code="INVALID_CURSOR") from None

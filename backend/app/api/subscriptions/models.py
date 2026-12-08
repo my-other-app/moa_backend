@@ -36,6 +36,7 @@ from sqlalchemy import (
     UniqueConstraint,
     text,
 )
+import sqlalchemy as sa
 from sqlalchemy.orm import relationship
 
 from app.core.utils.db_fields import TZAwareDateTime
@@ -561,6 +562,11 @@ class ClubSubscriptions(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         UniqueConstraint("club_id", "is_deleted", name="uq_club_subscription_live"),
         CheckConstraint("mrr_paise >= 0", name="ck_subscription_mrr_non_negative"),
         CheckConstraint("price_paise IS NULL OR price_paise >= 0", name="ck_subscription_price_non_negative"),
+        # Sales' "trials ending" (batch 3, admin_console/trials.py).
+        sa.Index("ix_club_subscriptions_trial_ends", "trial_ends_at",
+                 postgresql_where=sa.text("trial_ends_at IS NOT NULL AND NOT is_deleted")),
+        sa.Index("ix_club_subscriptions_ent_trial_ends", "enterprise_trial_ends_at",
+                 postgresql_where=sa.text("enterprise_trial_ends_at IS NOT NULL AND NOT is_deleted")),
     )
 
 

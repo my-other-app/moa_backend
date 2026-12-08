@@ -514,3 +514,42 @@ async def test_no_trial_is_started_without_a_pro_plan(session, make_club):
     _, club = await make_club(name="No Plans", email="no-plans@example.com")
     assert await service.start_free_trial(session, club.id) is None
     assert await session.scalar(select(func.count(ClubSubscriptions.id))) == 0
+
+
+async def test_trials_ending_lists_them_and_extend_trial_moves_the_end(client, session, tiers, make_admin, mint_token):
+    """Batch 3: Sales' "trials ending" (count + keyset list) and "Extend trial"
+    (separate from extend grace): audited, the reminder armed again."""
+    from app.api.audit.models import AdminAuditLogs
+    from app.api.users.models import AdminRoles
+    from sqlalchemy import select
+
+    header = await _admin_header(make_admin, mint_token)
+    soon = await _apply_and_approve(client, header, email="soon@example.com", name="Soon Club")
+    later = await _apply_and_approve(client, header, email="later@example.com", name="Later Club")
+    far = await _apply_and_approve(client, header, email="far@example.com", name="Far Club")
+    await _set(session, soon, trial_ends_at=_now() + 2 * DAY, trial_reminded_at=_now())
+    await _set(session, later, trial_ends_at=_now() + 5 * DAY)
+    # `far` keeps its 14 days: out of the 7-day window.
+
+    page = (await client.get(f"{API}/admin/subscriptions/trials-ending?limit=1", headers=header)).json()
+    assert page["count"] == 2 and page["days"] == 7
+    assert [i["club"]["name"] for i in page["items"]] == ["Soon Club"] and page["items"][0]["kind"] == "free"
+    assert page["items"][0]["plan"]["key"] == "pro" and page["next_before"]
+    nxt = (await client.get(f"{API}/admin/subscriptions/trials-ending?limit=1&before={page['next_before']}", headers=header)).json()
+    assert [i["club"]["name"] for i in nxt["items"]] == ["Later Club"] and nxt["next_before"] is None
+
+    viewer = auth_header(await mint_token(await make_admin(email="v-ext@example.com", role=AdminRoles.viewer)))
+    assert (await client.post(f"{API}/admin/subscriptions/club/{soon}/extend-trial", json={"days": 7}, headers=viewer)).status_code == 403
+    r = await client.post(f"{API}/admin/subscriptions/club/{soon}/extend-trial", json={"days": 7}, headers=header)
+    assert r.status_code == 200, r.text
+    row = await _row(session, soon)
+    await session.refresh(row)
+    assert abs(row.trial_ends_at - (_now() + 9 * DAY)) < timedelta(minutes=1) and row.trial_reminded_at is None
+    assert await session.scalar(select(AdminAuditLogs).where(AdminAuditLogs.action == "subscription.free_trial_extend"))
+    assert (await client.post(f"{API}/admin/subscriptions/club/{soon}/extend-trial", json={"days": 0}, headers=header)).status_code == 422
+    after = (await client.get(f"{API}/admin/subscriptions/trials-ending", headers=header)).json()
+    assert [i["club"]["name"] for i in after["items"]] == ["Later Club"] and after["count"] == 1
+
+    await _set(session, far, trial_ends_at=_now() - DAY)
+    none = await client.post(f"{API}/admin/subscriptions/club/{far}/extend-trial", json={"days": 3}, headers=header)
+    assert none.status_code == 409 and none.json()["error_code"] == "NO_TRIAL"

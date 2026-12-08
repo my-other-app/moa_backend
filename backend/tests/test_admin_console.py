@@ -39,7 +39,7 @@ async def test_needs_you_is_for_admins(client, make_user, mint_token):
 
 @pytest.mark.asyncio
 async def test_health_panel_and_jobs_summary(client, make_admin, mint_token):
-    admin = await make_admin(email="hl-admin@example.com", role=AdminRoles.support)
+    admin = await make_admin(email="hl-admin@example.com", role=AdminRoles.finance)  # support sees no System (batch 3 a)
     h = auth_header(await mint_token(admin))
     r = await client.get("/api/v1/admin/health", headers=h)
     assert r.status_code == 200, r.text
