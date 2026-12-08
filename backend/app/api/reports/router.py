@@ -63,6 +63,11 @@ async def list_reports(
     return AdminReportsPage(**await service.list_reports(session, status=status, target_type=target_type, offset=offset, limit=limit))
 
 
+@admin_router.post("/{report_id}/hold", summary="Hide the reported thread or comment while we check (admin)")
+async def hold_report(report_id: int, request: Request, session: SessionDep, admin: ModerateAuth) -> dict:
+    return await service.hold(session, admin, report_id, request=request)
+
+
 @admin_router.post("/{report_id}/resolve", summary="Decide a report; every open report on the same thing goes with it (admin)")
 async def resolve_report(report_id: int, body: ResolveIn, request: Request, session: SessionDep, admin: ModerateAuth) -> ResolveOut:
     return ResolveOut(**await service.resolve(session, admin, report_id, action=body.action, note=body.note, request=request))

@@ -923,6 +923,7 @@ async def list_events(
             Events.lifecycle.notin_((EventStatus.archived, EventStatus.draft)),
             Events.club_id.isnot(None),
             Events.club_id.notin_(select(Clubs.id).where(Clubs.listed == False)),  # noqa: E712
+            Events.hidden_from_discovery == False,  # noqa: E712  (batch 3)
         )
 
     # event_end_time = event_datetime + duration hours

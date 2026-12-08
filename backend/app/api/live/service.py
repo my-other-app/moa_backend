@@ -2445,6 +2445,11 @@ async def push_update(session, event: Events, kind: str, text_: str, audience: s
         told = sorted(int(u) for u in (await session.scalars(
             notify.recipients(event.id, event.club_id, checked_in=aud is Audience.checked_in)
         )).all())
+        from app.api.admin_console import club_moderation
+
+        if told and await club_moderation.club_pushes_paused(session, event.club_id):
+            # An admin paused the club's pushes (batch 3): the banner and inbox lines stand, no push.
+            told = []
         if told:
             # The update is the fan-out: its id names each person's line.
             push = {"user_ids": told, "title": event.name, "body": body, "data": fanout.with_line(data, row.id)}

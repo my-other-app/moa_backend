@@ -7,7 +7,7 @@ from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 
 from app.api.admin_console import needs_you as needs_you_mod
-from app.core.auth.dependencies import AdminAuth
+from app.core.auth.dependencies import AdminAuth, ClubAuth
 from app.api.admin_console.push import PUSH_RATE
 from app.core.auth.permissions import BroadcastAuth, ContentAuth, DestroyAuth, ModerateAuth
 from app.core.rate_limit import account_or_address, limiter
@@ -318,3 +318,73 @@ async def restore_speaker(profile_id: int, request: Request, session: SessionDep
     out = await trash.restore_speaker(session, user, profile_id, request)
     await session.commit()
     return out
+
+
+# ─── Moderation (batch 3): club states, paused pushes, hidden events ──────
+
+
+class ClubStateIn(BaseModel):
+    state: str = Field(..., pattern="^(ok|warned|blocked)$")
+    # Required for warned / blocked: the club sees it.
+    note: Optional[str] = Field(None, max_length=500)
+
+
+class PausePushesIn(BaseModel):
+    hours: int = Field(..., ge=1, le=24 * 30)
+    note: Optional[str] = Field(None, max_length=300)
+
+
+class HideEventIn(BaseModel):
+    hidden: bool
+    note: Optional[str] = Field(None, max_length=300)
+
+
+@router.get("/clubs/{club_id}/moderation", summary="A club's moderation state and paused pushes")
+async def club_moderation_get(session: SessionDep, admin: AdminAuth, club_id: int) -> dict:
+    from app.api.admin_console import club_moderation
+    from app.api.clubs.models import Clubs
+
+    club = await session.get(Clubs, club_id)
+    if club is None or club.is_deleted:
+        from app.response import CustomHTTPException
+
+        raise CustomHTTPException(404, message="Club not found", error_code="CLUB_NOT_FOUND")
+    return {**club_moderation.state_out(club), "listed": bool(club.listed)}
+
+
+@router.put("/clubs/{club_id}/moderation", summary="Warn, block or clear a club (audited, reversible)")
+async def club_moderation_set(request: Request, session: SessionDep, admin: ModerateAuth, club_id: int, body: ClubStateIn) -> dict:
+    from app.api.admin_console import club_moderation
+
+    return await club_moderation.set_state(session, admin, club_id, body.state, body.note, request=request)
+
+
+@router.post("/clubs/{club_id}/pushes/pause", summary="Hold a club's pushes for some hours (audited)")
+async def club_pushes_pause(request: Request, session: SessionDep, admin: ModerateAuth, club_id: int, body: PausePushesIn) -> dict:
+    from app.api.admin_console import club_moderation
+
+    return await club_moderation.pause_pushes(session, admin, club_id, body.hours, body.note, request=request)
+
+
+@router.post("/clubs/{club_id}/pushes/resume", summary="Let a club's pushes go again (audited)")
+async def club_pushes_resume(request: Request, session: SessionDep, admin: ModerateAuth, club_id: int) -> dict:
+    from app.api.admin_console import club_moderation
+
+    return await club_moderation.resume_pushes(session, admin, club_id, request=request)
+
+
+@router.put("/events/{event_id}/discovery", summary="Hide an event from discovery (or show it again) without deleting it")
+async def event_discovery(request: Request, session: SessionDep, admin: ModerateAuth, event_id: int, body: HideEventIn) -> dict:
+    from app.api.admin_console import club_moderation
+
+    return await club_moderation.set_event_hidden(session, admin, event_id, body.hidden, body.note, request=request)
+
+
+club_router = APIRouter(prefix="/clubs", tags=["clubs"])
+
+
+@club_router.get("/moderation", summary="The platform's note to this club, if any, and whether its pushes are paused")
+async def my_moderation(session: SessionDep, user: ClubAuth) -> dict:
+    from app.api.admin_console import club_moderation
+
+    return club_moderation.state_out(user.club)

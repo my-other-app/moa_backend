@@ -283,7 +283,10 @@ async def hidden_comments(session, comment_ids) -> set:
     if not keys:
         return set()
     weights = await open_weights(session, "comment", keys)
-    return {keys[k] for k, w in weights.items() if w >= settings.REPORTS_TO_HIDE}
+    hidden = {keys[k] for k, w in weights.items() if w >= settings.REPORTS_TO_HIDE}
+    # Held by an admin while they check (batch 3, hold()).
+    held = await session.scalars(select(ThreadComments.id).where(ThreadComments.id.in_(list(keys.values())), ThreadComments.held_at.isnot(None)))
+    return hidden | set(held.all())
 
 
 # ─── Reporting ──────────────────────────────────────────────────────────
@@ -455,6 +458,41 @@ async def _remove(session, target_type: str, key: str) -> bool:
     return False
 
 
+def _held_model(target_type: str):
+    return {"thread": ClubThreads, "comment": ThreadComments}.get(target_type)
+
+
+async def hold(session, admin, report_id: int, *, request=None) -> dict:
+    """"Hide while we check" (batch 3): a reported thread or comment is hidden
+    from everyone but its author (a thread: but its club) until the report is
+    decided; deciding it lifts the hold (dismiss shows it again). Audited."""
+    from app.api.audit import service as audit
+
+    row = await session.scalar(select(ContentReports).where(ContentReports.id == report_id))
+    if row is None:
+        raise CustomHTTPException(404, message="Report not found", error_code="REPORT_NOT_FOUND")
+    if row.status != "open":
+        raise CustomHTTPException(409, message="This report is already resolved.", error_code="ALREADY_RESOLVED")
+    model = _held_model(row.target_type)
+    if model is None:
+        raise CustomHTTPException(422, message="Only a thread or a comment can be hidden while you check.", error_code="NOT_HOLDABLE")
+    now = _now()
+    done = await session.execute(update(model).where(model.id == uuid.UUID(row.target_id), model.held_at.is_(None))
+                                 .values(held_at=now).execution_options(synchronize_session=False))
+    if done.rowcount:
+        await audit.record(session, actor=admin, action="report.hold", entity_type=row.target_type, entity_id=row.target_id,
+                           summary=f"Hid a reported {row.target_type} while checking", details={"report_id": row.id}, request=request)
+    await session.commit()
+    return {"report_id": row.id, "target_type": row.target_type, "target_id": row.target_id, "held": True}
+
+
+async def _release(session, target_type: str, target_id: str) -> None:
+    model = _held_model(target_type)
+    if model is not None:
+        await session.execute(update(model).where(model.id == uuid.UUID(target_id), model.held_at.isnot(None))
+                              .values(held_at=None).execution_options(synchronize_session=False))
+
+
 async def resolve(session, admin, report_id: int, *, action: str, note: str | None, request=None) -> dict:
     """The admin's decision on one report, applied to every open report on
     the same thing.
@@ -497,6 +535,8 @@ async def resolve(session, admin, report_id: int, *, action: str, note: str | No
     elif action in ("remove_content", "suspend_author"):
         removed = await _remove(session, row.target_type, row.target_id)
 
+    # Decided: a hold "while we check" is over (a removed thing stays removed).
+    await _release(session, row.target_type, row.target_id)
     note = (note or "").strip() or None
     now = _now()
     result = await session.execute(

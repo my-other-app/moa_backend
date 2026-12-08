@@ -45,7 +45,7 @@ SELECT e.id, e.name, e.location_name, e.event_tag, e.status::text AS lifecycle, 
        (extract(epoch FROM e.event_datetime) * 1000000)::bigint AS starts_at,
        (extract(epoch FROM {_ENDS}) * 1000000)::bigint AS ends_at,
        (extract(epoch FROM e.created_at) * 1000000)::bigint AS created_at,
-       c.name AS club_name, c.location_name AS club_location, coalesce(c.listed, false) AS listed,
+       c.name AS club_name, c.location_name AS club_location, (coalesce(c.listed, false) AND NOT coalesce(e.hidden_from_discovery, false)) AS listed,
        k.name AS category
 FROM events e
 LEFT JOIN clubs c ON c.id = e.club_id

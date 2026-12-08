@@ -146,6 +146,9 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # `open_before_minutes` before the start (30 for new events; events from
     # before batch 3 keep 1440, a day) and closes `close_after_minutes` past the end.
     door_mode = Column(Enum(DoorMode), nullable=False, default=DoorMode.open)
+    # Kept off discovery (website + app listings, search) by an admin, not
+    # deleted: its page and its guests' tickets still work (batch 3).
+    hidden_from_discovery = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     close_after_minutes = Column(Integer, nullable=False, default=30, server_default=sa.text("30"))  # 30 from batch 3; older events keep theirs
     open_before_minutes = Column(Integer, nullable=False, default=30, server_default=sa.text("30"))
     # Whether a guest registered at the desk is admitted by the same stroke.

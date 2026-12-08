@@ -647,7 +647,17 @@ async def swag_items(session, event_id: Optional[int]) -> int:
 
 async def check_event_create(session, club_id: Optional[int], *, has_fee: bool, actor=None) -> None:
     """A new event (created, or duplicated from another): paid tickets need
-    `tickets`, and it counts against `events_per_month`."""
+    `tickets`, and it counts against `events_per_month`. A club an admin
+    blocked makes none (batch 3, 403 CLUB_BLOCKED)."""
+    if club_id:
+        from sqlalchemy import select as _select
+
+        from app.api.admin_console import club_moderation
+        from app.api.clubs.models import Clubs
+
+        state = await session.scalar(_select(Clubs.moderation_state).where(Clubs.id == club_id))
+        if state == "blocked":
+            club_moderation.ensure_not_blocked(type("C", (), {"moderation_state": state})())
     if has_fee:
         await require_feature(session, club_id, "tickets", actor=actor)
     await require_within(session, club_id, "events_per_month", actor=actor)

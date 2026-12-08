@@ -142,8 +142,11 @@ async def _fresh_counts(session, threads: list[ClubThreads]) -> None:
 # ─── The club's own posts ────────────────────────────────────────────────
 
 
-async def list_for_club(session, club: Clubs, offset: int, limit: int, viewer_id: int | None = None) -> dict:
+async def list_for_club(session, club: Clubs, offset: int, limit: int, viewer_id: int | None = None, public: bool = False) -> dict:
     base = select(ClubThreads).where(ClubThreads.club_id == club.id, ClubThreads.is_deleted == False)  # noqa: E712
+    if public:
+        # A post held while an admin checks it shows only to its club.
+        base = base.where(ClubThreads.held_at.is_(None))
     total = await session.scalar(select(func.count()).select_from(base.subquery()))
     rows = list((await session.scalars(base.order_by(ClubThreads.pinned.desc(), ClubThreads.created_at.desc(), ClubThreads.id).offset(offset).limit(limit))).all())
     return dict(items=await _shape(session, rows, {club.id: club}, viewer_id), total=total or 0, limit=limit, offset=offset)
@@ -224,6 +227,11 @@ async def tell_followers(club_id: int, thread_id) -> int:
             club = await session.scalar(select(Clubs).where(Clubs.id == club_id))
             t = await session.scalar(select(ClubThreads).where(ClubThreads.id == thread_id, ClubThreads.is_deleted == False))  # noqa: E712
             if club is None or t is None:
+                return 0
+            from app.api.admin_console import club_moderation
+
+            if club_moderation.pushes_paused(club):
+                # An admin paused this club's pushes (batch 3): the post stands, nobody is pushed.
                 return 0
             preview = t.body if len(t.body) <= 140 else t.body[:137].rstrip() + "…"
             title = f"{club.name} asked a question" if t.kind == "poll" else f"{club.name} posted"
@@ -356,7 +364,7 @@ async def public_club(session, club_id: int) -> Clubs:
 
 
 async def list_public(session, club: Clubs, user, request, offset: int, limit: int) -> dict:
-    page = await list_for_club(session, club, offset, limit, viewer_id=user.id if user else None)
+    page = await list_for_club(session, club, offset, limit, viewer_id=user.id if user else None, public=True)
     ids = [uuid.UUID(x["id"]) for x in page["items"]]
     if ids and getattr(user, "id", None) != club.user_id:
         rows = list((await session.scalars(select(ClubThreads).where(ClubThreads.id.in_(ids)))).all())
@@ -389,7 +397,7 @@ async def feed(session, user, offset: int, limit: int, after: str | None = None)
         )
         .subquery("followed")
     )
-    conds = [ClubThreads.club_id == followed.c.club_id, ClubThreads.is_deleted == False]  # noqa: E712
+    conds = [ClubThreads.club_id == followed.c.club_id, ClubThreads.is_deleted == False, ClubThreads.held_at.is_(None)]  # noqa: E712
     if start is not None:
         offset = 0
         conds.append(cursors.after([(ClubThreads.created_at, True), (ClubThreads.id, False)], start))
@@ -410,6 +418,7 @@ async def feed(session, user, offset: int, limit: int, after: str | None = None)
     rows = [by_id[i] for i in ids if i in by_id]
     every = select(ClubThreads.id).where(
         ClubThreads.club_id.in_(select(followed.c.club_id)), ClubThreads.is_deleted == False,  # noqa: E712
+        ClubThreads.held_at.is_(None),
     ).limit(COUNT_CAP + 1)
     total = int(await session.scalar(select(func.count()).select_from(every.subquery())) or 0)
     clubs = await _clubs_by_id(session, {t.club_id for t in rows})
@@ -431,7 +440,8 @@ async def one_public(session, thread_id, user, request) -> dict:
 
 
 async def live_thread(session, thread_id) -> tuple[ClubThreads, Clubs]:
-    t = await session.scalar(select(ClubThreads).where(ClubThreads.id == _uuid(thread_id), ClubThreads.is_deleted == False))  # noqa: E712
+    t = await session.scalar(select(ClubThreads).where(ClubThreads.id == _uuid(thread_id), ClubThreads.is_deleted == False,  # noqa: E712
+                                                       ClubThreads.held_at.is_(None)))
     if t is None:
         raise CustomHTTPException(404, message="Post not found")
     # Asked of the database: a block on the club's organisation changes `listed` behind any copy held here.

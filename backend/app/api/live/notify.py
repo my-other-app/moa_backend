@@ -106,6 +106,8 @@ NOBODY = "nobody_checked_in"
 #: or turned clubs' pushes off.
 ALL_MUTED = "all_muted"
 DISABLED = "disabled"
+#: An admin paused the club's pushes for a while (batch 3).
+PAUSED = "pushes_paused"
 FAILED = "failed"
 ALREADY_SENT = "already_sent"
 #: How many times the event-live job waits out the rate limit before giving up.
@@ -220,6 +222,14 @@ async def tell_room(session, event, what: str, *, actor=None, ref=None, request=
         return outcome(reason=DISABLED)
     if only is not None and not only:
         return outcome(reason=NOBODY)
+    try:
+        from app.api.admin_console import club_moderation
+
+        if await club_moderation.club_pushes_paused(session, club_id):
+            await session.commit()
+            return outcome(reason=PAUSED)
+    except Exception:  # noqa: BLE001 - never stands in the way of the action
+        logger.warning("Could not read whether club %s's pushes are paused", club_id, exc_info=True)
     try:
         from app.core.net import client_address
 

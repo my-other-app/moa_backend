@@ -355,3 +355,35 @@ async def test_each_report_alerts_the_admins_once_per_thing(client, session, wor
     # It is in the admins' bell.
     bell = (await client.get(f"{API}/admin/alerts?kind=content_reported", headers=world["admin_h"])).json()
     assert bell["total"] == 3
+
+
+async def test_hide_while_we_check_holds_a_comment_and_a_post_until_decided(client, session, world):
+    """Batch 3: an admin hides a reported comment or post at once; deciding the
+    report lifts the hold (dismiss shows it again). Viewers may not hold."""
+    h, thread, comment = world["h"], world["thread"], world["comment"]
+    await _report(client, h["fan"], "comment", comment["id"])
+    await _report(client, h["fan"], "thread", thread["id"])
+    items = (await client.get(f"{API}/admin/reports?status=open", headers=world["admin_h"])).json()["items"]
+    on_comment = next(i["id"] for i in items if i["target_type"] == "comment")
+    on_thread = next(i["id"] for i in items if i["target_type"] == "thread")
+
+    assert (await client.post(f"{API}/admin/reports/{on_comment}/hold", headers=world["viewer_h"])).status_code == 403
+    held = await client.post(f"{API}/admin/reports/{on_comment}/hold", headers=world["support_h"])
+    assert held.status_code == 200 and held.json()["held"] is True
+    assert comment["body"] not in await _comments(client, thread["id"], h["fan4"])
+    assert comment["body"] in await _comments(client, thread["id"], h["writer"])  # its author still sees it
+
+    assert (await client.post(f"{API}/admin/reports/{on_thread}/hold", headers=world["admin_h"])).status_code == 200
+    assert (await client.get(f"{API}/threads/{thread['id']}/comments", headers=h["fan4"])).status_code == 404
+    mine = (await client.get(f"{API}/clubs/threads", headers=world["club_h"])).json()["items"]
+    assert [t["id"] for t in mine] == [thread["id"]]  # the club still sees its own post
+
+    r = await client.post(f"{API}/admin/reports/{on_comment}/resolve", json={"action": "dismiss"}, headers=world["admin_h"])
+    assert r.status_code == 200
+    assert (await client.get(f"{API}/threads/{thread['id']}/comments", headers=h["fan4"])).status_code == 404  # the post is still held
+    await client.post(f"{API}/admin/reports/{on_thread}/resolve", json={"action": "dismiss"}, headers=world["admin_h"])
+    assert comment["body"] in await _comments(client, thread["id"], h["fan4"])
+    from app.api.audit.models import AdminAuditLogs
+    from sqlalchemy import func, select
+
+    assert await session.scalar(select(func.count()).select_from(AdminAuditLogs).where(AdminAuditLogs.action == "report.hold")) == 2

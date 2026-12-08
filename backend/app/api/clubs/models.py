@@ -92,6 +92,15 @@ class Clubs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # block on the organisation changes it behind any loaded copy, so the
     # rules ask for it in a WHERE rather than off an object.
     listed = Column(Boolean, nullable=False, server_default=sa.false(), server_onupdate=sa.FetchedValue())
+    # Admin moderation (batch 3, admin_console/club_moderation.py): "ok",
+    # "warned" (a note the club sees; it still works) or "blocked" (not
+    # listed -- LISTED_SQL -- and no new events). Reversible, audited.
+    moderation_state = Column(String(10), nullable=False, default="ok", server_default="ok")
+    moderation_note = Column(String(500), nullable=True)
+    moderation_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    # The club's pushes to its followers and guests are held until then.
+    pushes_paused_until = Column(TZAwareDateTime(timezone=True), nullable=True)
+    pushes_note = Column(String(300), nullable=True)
     # Name, tagline, place, interests and their topics, lowercased and
     # unaccented (app.api.search.text); the grid cell of its place
     # (app.api.discover.cells). Kept by triggers; only SQL reads them.
@@ -318,6 +327,7 @@ LISTED_SQL = (
     CREATE OR REPLACE FUNCTION moa_club_listed() RETURNS trigger LANGUAGE plpgsql AS $$
     BEGIN
       NEW.listed := coalesce(NEW.is_verified, false) AND NOT coalesce(NEW.is_deleted, false)
+        AND coalesce(NEW.moderation_state, 'ok') <> 'blocked'
         AND (NEW.org_id IS NULL OR NOT EXISTS (SELECT 1 FROM organizations o WHERE o.id = NEW.org_id AND o.is_blocked));
       RETURN NEW;
     END $$
@@ -330,7 +340,7 @@ LISTED_SQL = (
     END $$
     """,
     """
-    CREATE TRIGGER trg_clubs_listed BEFORE INSERT OR UPDATE OF is_verified, is_deleted, org_id, listed ON clubs
+    CREATE TRIGGER trg_clubs_listed BEFORE INSERT OR UPDATE OF is_verified, is_deleted, org_id, listed, moderation_state ON clubs
     FOR EACH ROW EXECUTE FUNCTION moa_club_listed()
     """,
     """

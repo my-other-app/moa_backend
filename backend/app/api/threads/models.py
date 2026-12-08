@@ -7,6 +7,7 @@ from sqlalchemy import event as sa_event
 
 from app.core.storage.fields import S3ImageField
 from app.db.base import AbstractSQLModel
+from app.core.utils.db_fields import TZAwareDateTime
 from app.db.mixins import SoftDeleteMixin, TimestampsMixin
 
 
@@ -16,6 +17,9 @@ class ClubThreads(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     id = Column(UUID(as_uuid=True), primary_key=True, server_default=sa.text("gen_random_uuid()"), default=uuid.uuid4)
     club_id = Column(Integer, ForeignKey("clubs.id", ondelete="CASCADE"), nullable=False, index=True)
     body = Column(String(500), nullable=False)
+    # Hidden while an admin checks a report (batch 3): set by POST
+    # /admin/reports/{id}/hold, cleared when the report is decided.
+    held_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     image = Column(
         S3ImageField(upload_to="clubs/threads/", variations={"thumbnail": {"width": 300, "height": 300}, "medium": {"width": 900, "height": 900}, "large": {"width": 1600, "height": 1600}}, public=True),
         nullable=True,
@@ -80,6 +84,8 @@ class ThreadComments(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     thread_id = Column(UUID(as_uuid=True), ForeignKey("club_threads.id", ondelete="CASCADE"), nullable=False, index=True)
     user_id = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     body = Column(String(500), nullable=False)
+    # Hidden from everyone but its author while an admin checks (batch 3).
+    held_at = Column(TZAwareDateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         # A post's comments, oldest first, a page at a time (keyset on created_at, id).

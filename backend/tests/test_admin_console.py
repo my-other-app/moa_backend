@@ -413,3 +413,59 @@ async def test_trash_badges_and_speakers(client, session, make_admin, make_user,
     back = (await client.post(f"/api/v1/admin/trash/speakers/{sid}/restore", headers=h)).json()
     assert back["status"] == "active" and back["deleted_at"] is None
     assert (await client.post(f"/api/v1/admin/trash/speakers/{sid}/restore", headers=h)).status_code == 404
+
+
+@pytest.mark.asyncio
+async def test_club_states_paused_pushes_and_hidden_events(client, session, make_club, make_event, make_admin, mint_token):
+    """Batch 3: warned (a note, still works), blocked (unlisted, no new events),
+    clear; pushes paused for a while; an event hidden from discovery."""
+    from datetime import timedelta
+
+    from sqlalchemy import select
+
+    from app.api.admin_console import club_moderation
+    from app.api.clubs.models import Clubs
+    from app.api.discover import service as discover
+    from app.api.events.models import Events
+    from app.api.subscriptions import gates
+    from app.response import CustomHTTPException
+
+    owner, club = await make_club(name="Mod Club", email="mod-club@example.com")
+    event = await make_event(club=club, created_by=owner, name="Mod Night", event_datetime=datetime.now(timezone.utc) + timedelta(days=3), duration=2.0)
+    await session.commit()
+    mod = auth_header(await mint_token(await make_admin(email="mod-support@example.com", role=AdminRoles.support)))
+    viewer = auth_header(await mint_token(await make_admin(email="mod-viewer@example.com", role=AdminRoles.viewer)))
+    club_h = auth_header(await mint_token(owner))
+    url = f"/api/v1/admin/clubs/{club.id}/moderation"
+
+    assert (await client.put(url, json={"state": "warned", "note": "Spam"}, headers=viewer)).status_code == 403
+    assert (await client.put(url, json={"state": "warned"}, headers=mod)).status_code == 422  # a note is needed
+    w = await client.put(url, json={"state": "warned", "note": "Too many pushes last week"}, headers=mod)
+    assert w.status_code == 200 and w.json()["state"] == "warned" and w.json()["listed"] is True
+    seen = (await client.get("/api/v1/clubs/moderation", headers=club_h)).json()
+    assert seen["state"] == "warned" and seen["note"] == "Too many pushes last week"
+
+    b = (await client.put(url, json={"state": "blocked", "note": "Fraud reports"}, headers=mod)).json()
+    assert b["state"] == "blocked" and b["listed"] is False
+    with pytest.raises(CustomHTTPException) as refused:
+        await gates.check_event_create(session, club.id, has_fee=False)
+    assert refused.value.error_code == "CLUB_BLOCKED"
+    c = (await client.put(url, json={"state": "ok"}, headers=mod)).json()
+    assert c["state"] == "ok" and c["note"] is None and c["listed"] is True
+
+    p = await client.post(f"/api/v1/admin/clubs/{club.id}/pushes/pause", json={"hours": 48, "note": "Cool off"}, headers=mod)
+    assert p.status_code == 200 and p.json()["pushes_paused_until"]
+    assert await club_moderation.club_pushes_paused(session, club.id) is True
+    await client.post(f"/api/v1/admin/clubs/{club.id}/pushes/resume", headers=mod)
+    assert await club_moderation.club_pushes_paused(session, club.id) is False
+
+    now = datetime.now(timezone.utc)
+    visible = select(Events.id).join(Clubs, Clubs.id == Events.club_id).where(*discover._visible_where(now, now - timedelta(days=1)))
+    assert event.id in set((await session.scalars(visible)).all())
+    hid = await client.put(f"/api/v1/admin/events/{event.id}/discovery", json={"hidden": True, "note": "Duplicate listing"}, headers=mod)
+    assert hid.status_code == 200 and hid.json()["hidden_from_discovery"] is True
+    assert event.id not in set((await session.scalars(visible)).all())
+    await session.refresh(event)
+    assert event.is_deleted is False
+    await client.put(f"/api/v1/admin/events/{event.id}/discovery", json={"hidden": False}, headers=mod)
+    assert event.id in set((await session.scalars(visible)).all())

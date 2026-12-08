@@ -313,6 +313,7 @@ def _visible_where(now: datetime, since: datetime) -> list:
     on started earlier, and with it the date-ordered walks start near now."""
     return [
         Events.is_deleted == False,  # noqa: E712
+        Events.hidden_from_discovery == False,  # noqa: E712  (batch 3: an admin's "hide from discovery")
         _in(Events.lifecycle, SHOWN),
         *_club_visible(),
         _end_expr() >= now,
@@ -1403,7 +1404,7 @@ async def club_page(session, slug: str, viewer_id: Optional[int], now: Optional[
     extras = await card_extras(session, [e.id for e in coming + past])
 
     posts = list((await session.scalars(
-        select(ClubThreads).where(ClubThreads.club_id == club.id, ClubThreads.is_deleted == False)  # noqa: E712
+        select(ClubThreads).where(ClubThreads.club_id == club.id, ClubThreads.is_deleted == False, ClubThreads.held_at.is_(None))  # noqa: E712
         .order_by(ClubThreads.created_at.desc(), ClubThreads.id).limit(5)
     )).all())
 
@@ -1704,7 +1705,7 @@ def _threads_base():
     return (
         select(ClubThreads)
         .join(Clubs, Clubs.id == ClubThreads.club_id)
-        .where(ClubThreads.is_deleted == False, *_club_visible())  # noqa: E712
+        .where(ClubThreads.is_deleted == False, ClubThreads.held_at.is_(None), *_club_visible())  # noqa: E712
     )
 
 
