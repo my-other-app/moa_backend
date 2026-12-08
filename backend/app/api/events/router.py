@@ -812,6 +812,7 @@ async def rate_event_endpoint(
         user_id=user.id,
         rating=rating_data.rating,
         review=rating_data.review,
+        show_name=rating_data.show_name,
     )
     
     

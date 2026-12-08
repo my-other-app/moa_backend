@@ -5,11 +5,14 @@ reviews a club shows on its page, and the results as CSV / XLSX.
   several (the answer is then a list). Counted per option in SQL, one short
   GROUP BY per choice question (a survey has at most 12 questions).
 - A question may name an agenda session of the event (`session_id`); each
-  quote carries it ({id, title}) and the guest's name.
+  quote carries it ({id, title}). Batch 8 (owner, 8 Dec): feedback is
+  anonymous to clubs, so a quote carries the guest's name ("Asha K.") only
+  when they ticked "show my name" (`show_name`, default off); else null.
 - A club marks a response "show on club page" (`show_on_club_page`, with the
   text answer to quote, `shown_key`); GET /clubs/{id}/reviews lists the
   marked ones, newest marked first, keyset on (shown_at, id), on the partial
-  index ix_feedback_responses_shown. Publicly a guest is "Asha K.".
+  index ix_feedback_responses_shown. Publicly a guest is "A guest", or
+  "Asha K." when they chose to show their name.
 - The export streams the responses off a server-side cursor (EXPORT_BATCH a
   fetch) into a temp file: no response list is held in memory.
 """
@@ -39,6 +42,12 @@ def short_name(full: Optional[str]) -> str:
     if not parts:
         return "A guest"
     return parts[0] if len(parts) == 1 else f"{parts[0]} {parts[-1][0].upper()}."
+
+
+def shown_name(full: Optional[str]) -> Optional[str]:
+    """A guest who chose to show their name: "Asha K."; None without one."""
+    name = short_name(full)
+    return None if name == "A guest" else name
 
 
 def _answer(key: str):
@@ -106,13 +115,15 @@ async def latest_quotes(session, survey: FeedbackSurveys, limit: int, offset: in
         v = _answer(q["key"])
         rows = (await session.execute(
             select(FeedbackResponses.id, func.left(v, QUOTE_CHARS if key is None else 2000), FeedbackResponses.submitted_at,
-                   FeedbackResponses.show_on_club_page, FeedbackResponses.shown_key, EventRegistrationsLink.full_name)
+                   FeedbackResponses.show_on_club_page, FeedbackResponses.shown_key, EventRegistrationsLink.full_name,
+                   FeedbackResponses.show_name)
             .join(EventRegistrationsLink, EventRegistrationsLink.id == FeedbackResponses.registration_id)
             .where(FeedbackResponses.survey_id == survey.id, v.isnot(None))
             .order_by(FeedbackResponses.submitted_at.desc(), FeedbackResponses.id.desc()).offset(offset).limit(limit)
         )).all()
-        for rid, text, at, shown, shown_key, name in rows:
-            out.append({"response_id": str(rid), "key": q["key"], "text": text, "name": name,
+        for rid, text, at, shown, shown_key, name, show_name in rows:
+            out.append({"response_id": str(rid), "key": q["key"], "text": text,
+                        "name": shown_name(name) if show_name else None, "name_shown": bool(show_name),
                         "session": sessions.get(q.get("session_id")) if q.get("session_id") else None,
                         "submitted_at": at, "show_on_club_page": bool(shown) and (shown_key or q["key"]) == q["key"]})
     out.sort(key=lambda x: x["submitted_at"], reverse=True)
@@ -162,7 +173,7 @@ async def club_reviews(session, club_id: int, *, before: Optional[str], limit: i
         where.append(sa.tuple_(R.shown_at, R.id) < sa.tuple_(sa.literal(cur[0]), sa.literal(cur[1])))
     rows = (await session.execute(
         select(R.id, R.answers, R.shown_key, R.shown_at, EventRegistrationsLink.full_name, Events.id, Events.name, Events.slug,
-               FeedbackSurveys.questions)
+               FeedbackSurveys.questions, R.show_name)
         .join(FeedbackSurveys, FeedbackSurveys.id == R.survey_id).join(Events, Events.id == FeedbackSurveys.event_id)
         .join(EventRegistrationsLink, EventRegistrationsLink.id == R.registration_id)
         .where(*where).order_by(R.shown_at.desc(), R.id.desc()).limit(limit + 1)
@@ -170,13 +181,14 @@ async def club_reviews(session, club_id: int, *, before: Optional[str], limit: i
     more = len(rows) > limit
     rows = rows[:limit]
     items = []
-    for rid, answers, key, at, name, eid, ename, eslug, questions in rows:
+    for rid, answers, key, at, name, eid, ename, eslug, questions, show_name in rows:
         answers = answers or {}
         qs = [q for q in (questions or []) if isinstance(q, dict)]
         q = next((q for q in qs if q.get("key") == key), {})
         rating = next((answers.get(x["key"]) for x in qs if x.get("kind") == "rating" and isinstance(answers.get(x["key"]), int)), None)
         sessions = await _sessions(session, [q]) if q.get("session_id") else {}
-        items.append({"id": str(rid), "quote": str(answers.get(key) or "")[:1000], "rating": rating, "name": short_name(name),
+        items.append({"id": str(rid), "quote": str(answers.get(key) or "")[:1000], "rating": rating,
+                      "name": short_name(name) if show_name else "A guest",
                       "event": {"id": eid, "name": ename, "slug": eslug},
                       "session": sessions.get(q.get("session_id")) if q.get("session_id") else None, "shown_at": at})
     nxt = f"{rows[-1][3].isoformat()}|{rows[-1][0]}" if more and rows else None
@@ -197,23 +209,24 @@ async def export(session, event: Events, fmt: str):
         s = sessions.get(q.get("session_id")) if q.get("session_id") else None
         return f"{q.get('label')} ({s['title']})" if s else q.get("label")
 
-    headers = ["Submitted at", "Name", "Email"] + [label(q) for q in questions]
+    # Anonymous to clubs (batch 8): no email; a name only where the guest chose to show it.
+    headers = ["Submitted at", "Name (if shared)"] + [label(q) for q in questions]
 
     async def rows():
-        stmt = (select(FeedbackResponses.submitted_at, EventRegistrationsLink.full_name, EventRegistrationsLink.email,
+        stmt = (select(FeedbackResponses.submitted_at, EventRegistrationsLink.full_name, FeedbackResponses.show_name,
                        FeedbackResponses.answers)
                 .join(EventRegistrationsLink, EventRegistrationsLink.id == FeedbackResponses.registration_id)
                 .where(FeedbackResponses.survey_id == survey.id)
                 .order_by(FeedbackResponses.submitted_at, FeedbackResponses.id)
                 .execution_options(yield_per=EXPORT_BATCH))
         result = await session.stream(stmt)
-        async for at, name, email, answers in result:
+        async for at, name, show_name, answers in result:
             answers = answers or {}
             cells = []
             for q in questions:
                 v = answers.get(q["key"])
                 cells.append("; ".join(map(str, v)) if isinstance(v, list) else v)
-            yield [at, name, email, *cells]
+            yield [at, (shown_name(name) if show_name else None), *cells]
 
     stem = f"feedback-{event.id}-{_now().date().isoformat()}"
     if fmt == "xlsx":

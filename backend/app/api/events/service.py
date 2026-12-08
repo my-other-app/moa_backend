@@ -1052,6 +1052,7 @@ async def rate_event(
     user_id: int,
     rating: float,
     review: str | None = None,
+    show_name: bool = False,
 ) -> EventRatingsLink:
     """Rate an event and update the corresponding club's rating."""
     # Validate rating is between 0 and 5
@@ -1117,6 +1118,7 @@ async def rate_event(
         event_rating = existing_rating
         event_rating.rating = rating
         event_rating.review = review
+        event_rating.show_name = bool(show_name)
     else:
         # Create rating
         event_rating = EventRatingsLink(
@@ -1124,6 +1126,7 @@ async def rate_event(
             user_id=user_id,
             rating=rating,
             review=review,
+            show_name=bool(show_name),
         )
         session.add(event_rating)
 
@@ -1260,11 +1263,17 @@ async def list_event_ratings(
                     "profile": profile_data,
                 }
             
+            # Anonymous to clubs (owner, 8 Dec, batch 8): only an admin sees
+            # the rater; a club sees a name only when the guest chose to show it.
+            from app.api.live.feedback_more import shown_name
+
             serialized_ratings.append({
                 "id": str(rating.id),
                 "rating": float(rating.rating),
                 "review": rating.review,
-                "user": user_data,
+                "user": user_data if as_admin else None,
+                "name": shown_name(rating.user.full_name if rating.user else None) if rating.show_name else None,
+                "name_shown": bool(rating.show_name),
                 "created_at": rating.created_at.isoformat() if rating.created_at else None,
             })
         except Exception as e:

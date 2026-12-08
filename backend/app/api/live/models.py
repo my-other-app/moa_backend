@@ -378,6 +378,9 @@ class FeedbackResponses(AbstractSQLModel):
     show_on_club_page = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     shown_key = Column(String(40), nullable=True)
     shown_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: The guest ticked "show my name" (batch 8; default off): only then does
+    #: a club, its page or its tools see who wrote it. Admins always can.
+    show_name = Column(Boolean, nullable=False, default=False, server_default=sa.false())
 
 
 # --- live updates ----------------------------------------------------------------------

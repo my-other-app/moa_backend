@@ -514,6 +514,8 @@ class EventEdit(EventCreate):
 class EventRatingCreate(CustomBaseModel):
     rating: float = Field(..., ge=0, le=5)
     review: str | None = Field(None)
+    #: "Show my name" with the review (batch 8). Off by default: ratings are anonymous to clubs.
+    show_name: bool = False
 
 
 class EventRating(EventRatingCreate):

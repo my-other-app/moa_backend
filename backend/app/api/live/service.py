@@ -2265,7 +2265,7 @@ async def feedback_texts(session, event: Events, key: str, *, limit: int = 50, o
     # Batch 3, additive: each item also says who, which session, and whether it is on the club page.
     quotes = await feedback_more.latest_quotes(session, survey, limit, offset, key=key)
     return {"key": key, "total": total, "limit": limit, "offset": offset, "items": [
-        {"text": t, "submitted_at": at, **({k: q[k] for k in ("response_id", "name", "session", "show_on_club_page")} if q else {})}
+        {"text": t, "submitted_at": at, **({k: q[k] for k in ("response_id", "name", "name_shown", "session", "show_on_club_page")} if q else {})}
         for (t, at), q in zip(rows, quotes + [None] * (len(rows) - len(quotes)))]}
 
 
@@ -2311,10 +2311,17 @@ async def public_survey(session, event: Events, reg_id: UUID, token: str) -> dic
     return {"event_name": event.name, "club_name": event.club.name if getattr(event, "club", None) else "", "first_name": (reg.full_name or "").split(" ")[0], "questions": list(survey.questions or []), "submitted": done is not None}
 
 
-async def submit_survey(session, event: Events, reg_id: UUID, token: str, answers: dict) -> dict:
+async def submit_survey(session, event: Events, reg_id: UUID, token: str, answers: dict, *, show_name: bool = False) -> dict:
     reg = await session.get(EventRegistrationsLink, reg_id)
     if reg is None or reg.event_id != event.id or not _survey_token_ok(reg.id, token):
         raise CustomHTTPException(404, message="This feedback link is not valid.")
+    return await save_answers(session, event, reg, answers, show_name=show_name)
+
+
+async def save_answers(session, event: Events, reg: EventRegistrationsLink, answers: dict, *, show_name: bool = False) -> dict:
+    """Checks and keeps a guest's answers (the link's route and the app's).
+    `show_name`: the guest ticked "show my name" (batch 8); off, the club
+    never sees who answered."""
     survey = await survey_of(session, event)
     clean: dict = {}
     for q in survey.questions or []:
@@ -2337,8 +2344,9 @@ async def submit_survey(session, event: Events, reg_id: UUID, token: str, answer
                 clean[q["key"]] = v
     if not clean:
         raise CustomHTTPException(422, message="Answer at least one question.")
-    stmt = pg_insert(FeedbackResponses).values(survey_id=survey.id, registration_id=reg.id, answers=clean)
-    await session.execute(stmt.on_conflict_do_update(index_elements=["survey_id", "registration_id"], set_={"answers": stmt.excluded.answers}))
+    stmt = pg_insert(FeedbackResponses).values(survey_id=survey.id, registration_id=reg.id, answers=clean, show_name=bool(show_name))
+    await session.execute(stmt.on_conflict_do_update(index_elements=["survey_id", "registration_id"],
+                                                     set_={"answers": stmt.excluded.answers, "show_name": stmt.excluded.show_name}))
     from app.api.quests import signals as quests
 
     await quests.touch(session, event.id, ("feedback",), registration_id=reg.id)

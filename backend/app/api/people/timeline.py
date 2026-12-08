@@ -416,11 +416,8 @@ def _feedback(d, log: Log, names: Names) -> None:
     for f in d.feedback_sends:
         if f.delivered_at is not None:
             log.add(f.delivered_at, "feedback_asked", "Asked for feedback", f"by {f.channel}" if f.channel else None, "the system", "info")
-    for r in d.feedback_responses:
-        log.add(r.submitted_at, "feedback_given", "Gave feedback", None, "the guest", "success")
-    if d.rating is not None:
-        review = (d.rating.review or "").strip()
-        log.add(d.rating.created_at, "rating_given", f"Rated the event {d.rating.rating:g} out of 5", review[:200] or None, "the guest", "success")
+    # No "Gave feedback" / "Rated the event" rows: ratings and feedback are
+    # anonymous to clubs (owner, 8 Dec, batch 8). Being asked stays.
 
 
 def _waitlist(d, log: Log) -> None:

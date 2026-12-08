@@ -478,10 +478,11 @@ async def test_choice_questions_quotes_club_reviews_and_export(client, session, 
     assert (await client.put(_u(world, "/feedback"), json={"questions": stray}, headers=h)).status_code == 422
     assert (await client.put(_u(world, "/feedback"), json={"questions": questions}, headers=h)).status_code == 200
 
-    for reg, answers in ((world["a"], {"overall": 5, "track": "AI", "liked": ["Food", "Talks", "Nope"], "keynote": "Loved it"}),
-                         (world["b"], {"overall": 4, "track": "Nope", "liked": ["Talks"], "keynote": "Too long"})):
+    # Batch 8: anonymous unless the guest ticks "show my name" (a does, b does not).
+    for reg, answers, show in ((world["a"], {"overall": 5, "track": "AI", "liked": ["Food", "Talks", "Nope"], "keynote": "Loved it"}, True),
+                               (world["b"], {"overall": 4, "track": "Nope", "liked": ["Talks"], "keynote": "Too long"}, False)):
         token = service._survey_token(reg.id)
-        r = await client.post(f"/api/v1/events/{event.id}/feedback/{reg.id}?k={token}", json={"answers": answers})
+        r = await client.post(f"/api/v1/events/{event.id}/feedback/{reg.id}?k={token}", json={"answers": answers, "show_name": show})
         assert r.status_code == 200, r.text
 
     res = (await client.get(_u(world, "/feedback"), headers=h)).json()["results"]
@@ -490,9 +491,10 @@ async def test_choice_questions_quotes_club_reviews_and_export(client, session, 
     assert by["track"]["answered"] == 1  # "Nope" is not an option: dropped
     assert {o["option"]: o["count"] for o in by["liked"]["options"]} == {"Food": 1, "Talks": 2, "Swag": 0} and by["liked"]["answered"] == 2
     quote = next(q for q in res["quotes"] if q["text"] == "Loved it")
-    assert quote["name"] == "Sneha J" and quote["session"] == {"id": str(talk.id), "title": "Keynote"}
+    assert quote["name"] == "Sneha J." and quote["name_shown"] is True and quote["session"] == {"id": str(talk.id), "title": "Keynote"}
     texts = (await client.get(_u(world, "/feedback/texts"), params={"key": "keynote"}, headers=h)).json()["items"]
-    assert {t["text"]: t["name"] for t in texts} == {"Loved it": "Sneha J", "Too long": "Rohan P"}
+    assert {t["text"]: t["name"] for t in texts} == {"Loved it": "Sneha J.", "Too long": None}
+    assert "Rohan" not in str(res) and "Rohan" not in str(texts)
 
     show = await client.put(_u(world, f"/feedback/responses/{quote['response_id']}/show"), json={"show": True}, headers=h)
     assert show.status_code == 200 and show.json()["key"] == "keynote"
@@ -506,7 +508,8 @@ async def test_choice_questions_quotes_club_reviews_and_export(client, session, 
     csv = await client.get(_u(world, "/feedback/export.csv"), headers=h)
     assert csv.status_code == 200 and "text/csv" in csv.headers["content-type"]
     lines = csv.content.decode("utf-8-sig").splitlines()
-    assert lines[0].startswith("Submitted at,Name,Email,How was it?,Best track?,What did you like?,The keynote? (Keynote)")
-    assert any("Food; Talks" in ln and "Sneha J" in ln for ln in lines[1:]) and len(lines) == 3
+    assert lines[0].startswith("Submitted at,Name (if shared),How was it?,Best track?,What did you like?,The keynote? (Keynote)")
+    assert any("Food; Talks" in ln and "Sneha J." in ln for ln in lines[1:]) and len(lines) == 3
+    assert "Rohan" not in csv.text and "@" not in csv.text
     xlsx = await client.get(_u(world, "/feedback/export.csv"), params={"format": "xlsx"}, headers=h)
     assert xlsx.status_code == 200 and xlsx.content[:2] == b"PK"

@@ -290,7 +290,7 @@ async def test_a_door_teams_volunteers_carry_their_pictures(client, session, mak
 
 
 async def test_an_events_reviews_send_the_reviewers_photo_beside_the_avatar(
-    client, session, make_club, make_event, mint_token, person
+    client, session, make_club, make_event, mint_token, person, make_admin
 ):
     from app.api.events.models import EventRatingsLink
 
@@ -304,6 +304,12 @@ async def test_an_events_reviews_send_the_reviewers_photo_beside_the_avatar(
     session.expunge_all()
 
     r = await client.get(f"{API}/events/ratings/{event_id}", headers=h)
+    assert r.status_code == 200, r.text
+    (item,) = r.json()["items"]
+    # Batch 8: anonymous to the club; an admin still sees the reviewer.
+    assert item["user"] is None and item["name"] is None and item["review"] == "Loved it"
+    admin = await make_admin()
+    r = await client.get(f"{API}/events/ratings/{event_id}", headers=auth_header(await mint_token(admin)))
     assert r.status_code == 200, r.text
     (item,) = r.json()["items"]
     profile = item["user"]["profile"]

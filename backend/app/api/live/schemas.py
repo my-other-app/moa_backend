@@ -408,6 +408,9 @@ class PublicSurvey(BaseModel):
 
 class SubmitIn(BaseModel):
     answers: dict[str, Any]
+    #: "Show my name" with my quotes (batch 8). Off by default: the club sees
+    #: the answers, never who gave them.
+    show_name: bool = False
 
 
 # --- updates ----------------------------------------------------------------------

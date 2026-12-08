@@ -614,7 +614,7 @@ async def public_survey(session: SessionDep, event_id: int, registration_id: UUI
 @limiter.limit("20/hour", key_func=_registration_key)
 async def submit_survey(request: Request, session: SessionDep, event_id: int, registration_id: UUID, body: SubmitIn, k: str = Query("")) -> dict:
     event = await _public_event(session, event_id)
-    return await service.submit_survey(session, event, registration_id, k, body.answers)
+    return await service.submit_survey(session, event, registration_id, k, body.answers, show_name=body.show_name)
 
 
 # --- updates ----------------------------------------------------------------------

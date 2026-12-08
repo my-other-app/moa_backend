@@ -738,6 +738,9 @@ class EventRatingsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     user_id = Column(Integer, ForeignKey("users.id"), nullable=False)
     rating = Column(Float, nullable=False)
     review = Column(String, nullable=True)
+    #: The rater ticked "show my name" (batch 8; default off). Ratings are
+    #: anonymous to clubs: the rater is kept for abuse checks, admins only.
+    show_name = Column(Boolean, nullable=False, default=False, server_default=sa.false())
 
     event = relationship("Events", back_populates="ratings")
     user = relationship("Users")

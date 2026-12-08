@@ -563,6 +563,7 @@ async def list_store_items(call: Call, args: dict) -> dict:
 async def list_feedback(call: Call, args: dict) -> dict:
     from app.api.checkins import service as checkins
     from app.api.live import service as live
+    from app.api.live.feedback_more import shown_name
     from app.api.live.models import FeedbackSurveys
 
     event = await _event(call, args["event_id"])
@@ -574,7 +575,9 @@ async def list_feedback(call: Call, args: dict) -> dict:
         select(rating).where(*live_rows).options(joinedload(rating.user)).order_by(rating.created_at.desc()).limit(limit).offset(offset)
     )).all())
     reviews = [
-        {"rating": r.rating, "review": written(r.review), "by": ((r.user.full_name or "").split(" ")[0] or None) if r.user else None, "at": _iso(r.created_at)}
+        # Anonymous to clubs (owner, 8 Dec): no rater, unless the guest chose to show their name.
+        {"rating": r.rating, "review": written(r.review), "by": (shown_name(r.user.full_name) if r.user and r.show_name else None),
+         "at": _iso(r.created_at)}
         for r in rows
     ]
     survey = await call.session.scalar(select(FeedbackSurveys).where(FeedbackSurveys.event_id == event.id))

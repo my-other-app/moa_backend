@@ -194,13 +194,9 @@ async def gather(session, event: Events, reg: Optional[Reg], req: Optional[Req],
             .order_by(MessageDeliveries.created_at.desc()).limit(SOURCE_CAP)
         )).all())
         d.cancellation = await session.scalar(select(TicketCancellations).where(TicketCancellations.registration_id == reg.id))
-        if reg.user_id is not None:
-            d.rating = await session.scalar(
-                select(EventRatingsLink).where(EventRatingsLink.event_id == event.id, EventRatingsLink.user_id == reg.user_id)
-                .order_by(EventRatingsLink.created_at.desc()).limit(1)
-            )
+        # Ratings and feedback are anonymous to clubs (owner, 8 Dec, batch 8):
+        # this view is the club's, so who rated or answered is not read here.
         d.feedback_sends = list((await session.scalars(select(FeedbackSends).where(FeedbackSends.registration_id == reg.id).limit(SOURCE_CAP))).all())
-        d.feedback_responses = list((await session.scalars(select(FeedbackResponses).where(FeedbackResponses.registration_id == reg.id).limit(SOURCE_CAP))).all())
         d.notices = list((await session.scalars(
             select(GuestNotices).where(GuestNotices.registration_id == reg.id).order_by(GuestNotices.created_at.desc()).limit(SOURCE_CAP)
         )).all())

@@ -488,8 +488,11 @@ async def test_feedback_and_a_rating(client, session, world):
     session.add(EventRatingsLink(event_id=world["event"].id, user_id=world["user"].id, rating=4.5, review="Loved it", created_at=ago(minutes=50)))
     await session.commit()
     body = (await _get(client, world)).json()
-    assert {"feedback_asked", "feedback_given", "rating_given"} <= set(kinds(body))
-    assert row(body, "rating_given")["title"] == "Rated the event 4.5 out of 5" and row(body, "rating_given")["detail"] == "Loved it"
+    # Batch 8 (owner, 8 Dec): ratings and feedback are anonymous to clubs: being
+    # asked shows, who answered or rated does not.
+    assert "feedback_asked" in set(kinds(body))
+    assert not {"feedback_given", "rating_given"} & set(kinds(body))
+    assert "Loved it" not in str(body)
 
 
 async def test_broadcast_messages_and_notices(client, session, world):
