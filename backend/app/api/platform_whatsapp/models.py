@@ -58,6 +58,8 @@ class PlatformWaConversations(AbstractSQLModel):
         Index("uq_platform_wa_conversations_wa", "wa_id", unique=True, postgresql_where=text("wa_id IS NOT NULL")),
         Index("uq_platform_wa_conversations_bsuid", "bsuid", unique=True, postgresql_where=text("bsuid IS NOT NULL")),
         Index("ix_platform_wa_conversations_last", "last_message_at"),
+        # Home's "what needs you": unread chats, STOP excluded (migration b3_queue_ix).
+        Index("ix_platform_wa_conversations_unread", "last_inbound_at", postgresql_where=text("unread_count > 0 AND opted_out_at IS NULL")),
     )
 
 

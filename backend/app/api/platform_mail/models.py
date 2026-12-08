@@ -57,6 +57,8 @@ class PlatformMailThreads(AbstractSQLModel, TimestampsMixin):
         Index("ix_platform_mail_threads_folder_last", "folder", text("last_message_at DESC NULLS LAST"), text("id DESC")),
         Index("ix_platform_mail_threads_sent", text("last_outbound_at DESC"), postgresql_where=text("last_outbound_at IS NOT NULL")),
         Index("ix_platform_mail_threads_mailbox_subject", "mailbox", "subject_key"),
+        # Home's "what needs you": inbox threads with unread mail (migration b3_queue_ix).
+        Index("ix_platform_mail_threads_unread", "last_message_at", postgresql_where=text("folder = 'inbox' AND unread_count > 0")),
     )
 
 
