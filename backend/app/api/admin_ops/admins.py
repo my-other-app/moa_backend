@@ -30,7 +30,7 @@ from app.config import settings
 from app.core import jobs
 from app.core.auth.dependencies import AdminAuth
 from app.core.auth.permissions import ManageAdminsAuth, role_of
-from app.core.rate_limit import limiter
+from app.core.rate_limit import account_or_address, limiter
 from app.db.core import SessionDep
 from app.response import CustomHTTPException
 
@@ -369,3 +369,66 @@ def send_invite_email(p: dict) -> None:
     )
     email_mod.send_email(recipients=[p["to"]], subject="You're an admin of MyOtherApp", text=text, html=html,
                          check_suppression=False)
+
+
+
+# ─── "Lost both": an owner turns another admin's two-factor off (O5) ────────
+
+
+class ResetTwoFactorIn(BaseModel):
+    #: Why: kept in the audit log (who asked, how they proved who they are).
+    reason: str = Field(..., min_length=10, max_length=500)
+    #: The acting owner's own current authenticator code (a fresh step-up).
+    code: str = Field(..., min_length=6, max_length=64)
+
+
+@router.post("/{user_id}/reset-two-factor", summary="Turn off another admin's two-factor: they set it up again at next sign-in (owner)")
+@limiter.limit("5/minute", key_func=account_or_address)
+async def reset_two_factor(user_id: int, body: ResetTwoFactorIn, session: SessionDep, user: ManageAdminsAuth, request: Request) -> dict:
+    """For an admin who lost both their phone and their backup codes. Any
+    OTHER owner may do it, after their own fresh two-factor code. The target's
+    two-factor is turned off and every session and trusted computer of theirs
+    ends; every admin route then refuses them until they set two-factor up
+    again (totp_reset_at). The reason goes into the audit log."""
+    from app.api.auth import sessions as session_store
+    from app.api.auth import totp as totp_service
+    from app.api.auth import trusted_devices as trusted
+
+    if user_id == user.id:
+        raise CustomHTTPException(409, message="Ask another owner to do this for you.", error_code="CANNOT_RESET_SELF")
+    actor = await session.scalar(select(Users).where(Users.id == user.id).with_for_update())
+    if not getattr(actor, "totp_enabled", False):
+        raise CustomHTTPException(403, message="Turn on your own two-factor first.", error_code="STEP_UP_REQUIRED")
+    # A code, not a recovery code: the step-up proves the owner holds their device now.
+    if not await totp_service.accept_code(session, actor, body.code.strip()):
+        await session.commit()
+        raise CustomHTTPException(403, message="That code is not valid.", error_code="STEP_UP_INVALID")
+    target = await session.scalar(
+        select(Users).where(Users.id == user_id, Users.is_deleted == False).with_for_update()  # noqa: E712
+    )
+    if target is None or _type(target) != UserTypes.admin.value:
+        raise CustomHTTPException(404, message="No such admin", error_code="ADMIN_NOT_FOUND")
+    was_on = bool(target.totp_enabled)
+    target.totp_enabled = False
+    target.totp_secret = None
+    target.totp_recovery_codes = None
+    target.totp_last_step = None
+    target.totp_reset_at = _now()
+    target.token_version = (target.token_version or 0) + 1
+    # One statement in this transaction (revoke_all_for_user commits midway).
+    ended = int((await session.execute(
+        update(session_store.UserSessions)
+        .where(session_store.UserSessions.user_id == target.id, session_store.UserSessions.revoked == False)  # noqa: E712
+        .values(revoked=True).execution_options(synchronize_session=False)
+    )).rowcount or 0)
+    untrusted = await trusted.revoke_all(session, target.id, "two_factor_reset")
+    reason = body.reason.strip()
+    await audit.record(
+        session, actor=user, action="admin.two_factor_reset", entity_type="user", entity_id=target.id,
+        summary=f"Turned off two-factor for {target.email}: {reason}"[:255],
+        details={"reason": reason, "was_on": was_on, "sessions_ended": ended, "trusted_revoked": untrusted, "step_up": "totp"},
+        request=request,
+    )
+    await session.commit()
+    return {"user_id": target.id, "two_factor": False, "sessions_ended": ended, "trusted_revoked": untrusted,
+            "must_set_up_two_factor": True}

@@ -1136,6 +1136,9 @@ class TotpEnableResponse(CustomBaseModel):
 class TotpStatusResponse(CustomBaseModel):
     enabled: bool
     recovery_codes_remaining: int = 0
+    #: My security: when two-factor was last turned on, and the password last set.
+    two_factor_enabled_at: Optional[datetime] = None
+    password_changed_at: Optional[datetime] = None
 
 
 @router.get("/2fa", summary="Whether two-factor is on for this account")
@@ -1143,6 +1146,8 @@ async def totp_status(user: DependsAuth) -> TotpStatusResponse:
     return TotpStatusResponse(
         enabled=bool(getattr(user, "totp_enabled", False)),
         recovery_codes_remaining=len(user.totp_recovery_codes or []),
+        two_factor_enabled_at=getattr(user, "totp_enabled_at", None),
+        password_changed_at=getattr(user, "password_changed_at", None),
     )
 
 

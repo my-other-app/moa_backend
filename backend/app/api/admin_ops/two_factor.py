@@ -101,6 +101,10 @@ async def standing(session, user, *, now: Optional[datetime] = None) -> Standing
     required, started = await _policy(session)
     if enabled:
         return Standing(required=required, enabled=True, grace_ends_at=None, blocked=False)
+    # An owner turned their two-factor off ("lost both"): set it up again
+    # before anything else, whatever the rule says.
+    if getattr(user, "totp_reset_at", None) is not None:
+        return Standing(required=True, enabled=False, grace_ends_at=None, blocked=True)
     if not required:
         return Standing(required=False, enabled=False, grace_ends_at=None, blocked=False)
     # No start recorded (a database the migration did not make): the grace

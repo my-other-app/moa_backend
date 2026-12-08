@@ -46,6 +46,8 @@ class HistoryRow(BaseModel):
 class TwoFactor(BaseModel):
     enabled: bool
     recovery_codes_remaining: int
+    #: When it was last turned on (null: off, or on since before this was kept).
+    two_factor_enabled_at: str | None = None
 
 
 class SecurityOverview(BaseModel):
@@ -56,6 +58,10 @@ class SecurityOverview(BaseModel):
     history: list[HistoryRow]
     two_factor: TwoFactor
     notify_new_device: bool
+    #: My security (SEC1): when the password was last set (null: before this was kept).
+    password_changed_at: str | None = None
+    #: Same as two_factor.two_factor_enabled_at, at the top level for the page.
+    two_factor_enabled_at: str | None = None
     lockout: dict
     generated_at: str
 

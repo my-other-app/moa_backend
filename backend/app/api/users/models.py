@@ -127,6 +127,16 @@ class Users(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     totp_enabled = Column(
         Boolean, nullable=False, default=False, server_default=sa.text("false")
     )
+    # My security's dates (admin redesign SEC1), and an owner's "lost both"
+    # reset. Kept by the database (SECURITY_DATES_SQL below), so no code path
+    # that sets a password or turns two-factor on or off can leave them stale.
+    #: When two-factor was last turned on; null while it is off.
+    totp_enabled_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: When the password was last set or changed; null: before this was kept.
+    password_changed_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: An owner turned this admin's two-factor off ("lost both"): every admin
+    #: route refuses them until they set it up again (cleared when they do).
+    totp_reset_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # An email when a device signs in that has not been seen for this account before.
     notify_new_device = Column(Boolean, nullable=False, default=True, server_default=sa.text("true"))
     # Whether others checked in at the same event see this person in People
@@ -333,3 +343,35 @@ class UserDeviceTokens(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         sa.Index("ux_user_device_tokens_token", "fcm_token", unique=True),
         sa.Index("ix_user_device_tokens_user_id", "user_id"),
     )
+
+
+# ─── Security dates, kept by the database ───────────────────────────────────
+SECURITY_DATES_SQL = (
+    """
+    CREATE OR REPLACE FUNCTION moa_users_security_dates() RETURNS trigger LANGUAGE plpgsql AS $$
+    BEGIN
+      IF TG_OP = 'INSERT' THEN
+        IF NEW.password IS NOT NULL THEN NEW.password_changed_at := now(); END IF;
+        IF NEW.totp_enabled THEN NEW.totp_enabled_at := now(); END IF;
+        RETURN NEW;
+      END IF;
+      IF NEW.password IS DISTINCT FROM OLD.password AND NEW.password IS NOT NULL THEN
+        NEW.password_changed_at := now();
+      END IF;
+      IF NEW.totp_enabled AND NOT OLD.totp_enabled THEN
+        NEW.totp_enabled_at := now();
+        NEW.totp_reset_at := NULL;
+      ELSIF OLD.totp_enabled AND NOT NEW.totp_enabled THEN
+        NEW.totp_enabled_at := NULL;
+      END IF;
+      RETURN NEW;
+    END $$
+    """,
+    """
+    CREATE TRIGGER trg_users_security_dates BEFORE INSERT OR UPDATE OF password, totp_enabled ON users
+    FOR EACH ROW EXECUTE FUNCTION moa_users_security_dates()
+    """,
+)
+
+for _sql in SECURITY_DATES_SQL:
+    sa.event.listen(Users.__table__, "after_create", sa.DDL(_sql).execute_if(dialect="postgresql"))

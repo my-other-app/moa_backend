@@ -390,8 +390,13 @@ async def overview(session, user, current_sid: str | None) -> dict:
         sessions=sessions_out,
         by_place=sorted(by_place.values(), key=lambda t: (-t["total"], t["place"])),
         history=history,
-        two_factor=dict(enabled=bool(getattr(user, "totp_enabled", False)), recovery_codes_remaining=len(getattr(user, "totp_recovery_codes", None) or [])),
+        two_factor=dict(
+            enabled=bool(getattr(user, "totp_enabled", False)), recovery_codes_remaining=len(getattr(user, "totp_recovery_codes", None) or []),
+            two_factor_enabled_at=_iso(getattr(user, "totp_enabled_at", None)) if getattr(user, "totp_enabled_at", None) else None,
+        ),
         notify_new_device=bool(getattr(user, "notify_new_device", True)),
+        password_changed_at=_iso(getattr(user, "password_changed_at", None)) if getattr(user, "password_changed_at", None) else None,
+        two_factor_enabled_at=_iso(getattr(user, "totp_enabled_at", None)) if getattr(user, "totp_enabled_at", None) else None,
         lockout=dict(max_failed=MAX_FAILED, window_minutes=int(LOCK_WINDOW.total_seconds() // 60)),
         generated_at=_iso(now),
     )
