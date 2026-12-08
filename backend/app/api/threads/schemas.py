@@ -128,3 +128,19 @@ class ThreadInsights(BaseModel):
     followers: int
     all_time: dict
     generated_at: str
+
+
+class FollowingItem(BaseModel):
+    """One row of the Following feed (batch 5): a post or an event, by `kind`."""
+    kind: Literal["post", "event"]
+    created_at: str
+    post: Optional[ThreadOut] = None
+    #: The public site's event card (app.api.discover.schemas.EventCard).
+    event: Optional[dict] = None
+
+
+class FollowingPage(BaseModel):
+    items: list[FollowingItem]
+    limit: int
+    #: Pass as `after` for the next page; null on the last.
+    next_cursor: Optional[str] = None

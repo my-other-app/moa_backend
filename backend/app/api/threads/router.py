@@ -5,7 +5,7 @@ from sqlalchemy import select
 
 from app.api.clubs.models import Clubs
 from app.api.threads import insights as threads_insights, service
-from app.api.threads.schemas import CommentCreate, CommentOut, LikeOut, PollOut, ThreadInsights, ThreadOut, ThreadPage, ThreadPatch, ThreadsPageOut, VoteIn
+from app.api.threads.schemas import CommentCreate, CommentOut, FollowingPage, LikeOut, PollOut, ThreadInsights, ThreadOut, ThreadPage, ThreadPatch, ThreadsPageOut, VoteIn
 from app.core.auth.dependencies import ClubAuth, OptionalAuth, UserAuth
 from app.core.rate_limit import limiter
 from app.db.core import SessionDep
@@ -116,6 +116,17 @@ async def my_feed(
 ) -> ThreadPage:
     """`total` counts at most 1,000 (`total_capped` past it)."""
     return ThreadPage(**await service.feed(session, user, offset, limit, after))
+
+
+@public_router.get("/threads/feed/following", summary="The Following feed: posts and events of the clubs you follow, merged by when each was made")
+async def following_feed(
+    session: SessionDep, user: UserAuth, limit: int = Query(20, ge=1, le=50),
+    after: Optional[str] = Query(None, max_length=300, description="The `next_cursor` of the page before"),
+) -> FollowingPage:
+    """Newest first, one cursor over both kinds (batch 5). Each item is
+    {kind: post|event, created_at, post|event}; an event is the public
+    site's card. Keyset only: no offset, no total."""
+    return FollowingPage(**await service.following_feed(session, user, limit, after))
 
 
 # After /threads/feed, so "feed" is never read as a post id.

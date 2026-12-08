@@ -429,6 +429,99 @@ async def feed(session, user, offset: int, limit: int, after: str | None = None)
     )
 
 
+FOLLOWING_ORDER = "following"
+#: The event lifecycles the Following feed shows: published, on, or held (never drafts or cancelled ones).
+FEED_EVENT_STATES = ("published", "live", "closed", "archived")
+
+
+async def following_feed(session, user, limit: int, after: str | None = None) -> dict:
+    """The app's Following feed (batch 5, item 9): the posts AND the public
+    events of the clubs this person follows (and has not hidden), merged by
+    when each was made, newest first, with ONE keyset cursor over both, so
+    the app never alternates between two lists.
+
+    Order: created_at descending, then events before posts at the same
+    moment, then id ascending. Each followed club gives at most `limit` + 1
+    of each kind past the cursor (a LATERAL top-k per club, through
+    ix_club_threads_club_newest and ix_events_club_created), and the two are
+    merged here: the work is the followed clubs times the page, never every
+    post or event they ever made. An event's "made" time is its created_at
+    (no publish time is kept: a draft published later sorts by when it was
+    started, as sort=newest does)."""
+    from app.api.closeout.models import EventStatus
+    from app.api.discover import service as discover
+    from app.api.events.models import Events
+
+    start = cursors.decode(after, FOLLOWING_ORDER, ["dt", "str", "str"])
+    followed = (
+        select(ClubUsersLink.club_id.label("club_id"))
+        .join(Clubs, Clubs.id == ClubUsersLink.club_id)
+        .where(
+            ClubUsersLink.user_id == user.id, ClubUsersLink.is_following == True, ClubUsersLink.is_deleted == False,  # noqa: E712
+            ClubUsersLink.is_hidden == False, Clubs.listed == True,  # noqa: E712
+        )
+        .subquery("followed")
+    )
+    post_conds = [ClubThreads.club_id == followed.c.club_id, ClubThreads.is_deleted == False, ClubThreads.held_at.is_(None)]  # noqa: E712
+    event_conds = [
+        Events.club_id == followed.c.club_id, Events.is_deleted == False, Events.hidden_from_discovery == False,  # noqa: E712
+        Events.lifecycle.in_([EventStatus(s) for s in FEED_EVENT_STATES]),
+    ]
+    if start is not None:
+        at, kind, key = start
+        try:
+            if kind == "e":
+                event_conds.append(cursors.after([(Events.created_at, True), (Events.id, False)], [at, int(key)]))
+                post_conds.append(ClubThreads.created_at <= at)
+            else:
+                event_conds.append(Events.created_at < at)
+                post_conds.append(cursors.after([(ClubThreads.created_at, True), (ClubThreads.id, False)], [at, uuid.UUID(key)]))
+        except ValueError:
+            raise CustomHTTPException(422, message="Invalid request", errors={"after": "This cursor is not one this list gave out."})
+    k = limit + 1
+
+    async def top(model, conds):
+        lateral = (
+            select(model.id.label("id"), model.created_at.label("created_at"))
+            .where(*conds).order_by(model.created_at.desc(), model.id).limit(k).lateral()
+        )
+        return (await session.execute(
+            select(lateral.c.id, lateral.c.created_at).select_from(followed).join(lateral, true())
+            .order_by(lateral.c.created_at.desc(), lateral.c.id).limit(k)
+        )).all()
+
+    merged = sorted(
+        [("e", i, at) for i, at in await top(Events, event_conds)] + [("p", i, at) for i, at in await top(ClubThreads, post_conds)],
+        key=lambda r: (-r[2].timestamp(), r[0], r[1] if r[0] == "e" else str(r[1])),
+    )
+    more = len(merged) > limit
+    merged = merged[:limit]
+    post_ids = [i for kind, i, _ in merged if kind == "p"]
+    event_ids = [i for kind, i, _ in merged if kind == "e"]
+    posts = {t.id: t for t in (await session.scalars(select(ClubThreads).where(ClubThreads.id.in_(post_ids)))).all()} if post_ids else {}
+    shaped_posts = {}
+    if posts:
+        rows = list(posts.values())
+        clubs = await _clubs_by_id(session, {t.club_id for t in rows})
+        shaped_posts = {uuid.UUID(x["id"]): x for x in await _shape(session, rows, clubs, user.id)}
+    now = datetime.now(timezone.utc)
+    shaped_events = {}
+    if event_ids:
+        rows = await discover._rows(session, discover._event_select().where(Events.id.in_(event_ids)))
+        shaped_events = {c["id"]: c for c in await discover.cards(session, rows, now)}
+    items = []
+    for kind, i, at in merged:
+        if kind == "p" and i in shaped_posts:
+            items.append({"kind": "post", "created_at": at.isoformat(), "post": shaped_posts[i], "event": None})
+        elif kind == "e" and i in shaped_events:
+            items.append({"kind": "event", "created_at": at.isoformat(), "post": None, "event": shaped_events[i]})
+    last = merged[-1] if merged else None
+    return dict(
+        items=items, limit=limit,
+        next_cursor=cursors.encode(FOLLOWING_ORDER, [last[2], last[0], str(last[1])]) if more and last else None,
+    )
+
+
 async def one_public(session, thread_id, user, request) -> dict:
     """One post as its reader sees it — what a tapped notification opens. Counts the view like the club page does."""
     t, club = await live_thread(session, thread_id)

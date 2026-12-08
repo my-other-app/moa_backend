@@ -274,6 +274,10 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         # "Near you": a latitude/longitude box first, the exact distance after.
         # sort=newest on the public lists (the feeds): what can be shown, the latest made first.
         sa.Index("ix_events_shown_created", "created_at", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live')")),
+        # The app's Following feed (batch 5, threads.service.following_feed): each followed club's
+        # newest public events, merged with its posts by when each was made.
+        sa.Index("ix_events_club_created", "club_id", "created_at", "id",
+                 postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live', 'closed', 'archived')")),
         # sort=popular: what can be shown, the most popular first (discover.popularity).
         sa.Index("ix_events_shown_popular", sa.text("popularity DESC"), "event_datetime", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live')")),
         # The rows whose map link may still give a point, least recently tried first (geo.missing).
