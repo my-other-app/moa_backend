@@ -33,6 +33,8 @@ async def create_organization(org: OrganizationCreate, session: AsyncSession):
         phone=org.phone,
         email=org.email,
         website=org.website,
+        short_name=(" ".join((getattr(org, "short_name", None) or "").split()) or None),
+        city=(" ".join((getattr(org, "city", None) or "").split()) or None),
     )
     if org.logo:
         db_org.logo = {
@@ -76,7 +78,12 @@ async def update_organization(id: int, org_data, session: AsyncSession):
         org.email = org_data.email
     if org_data.website is not None:
         org.website = org_data.website
-        
+    # Batch 8: sent empty, cleared.
+    for key in ("short_name", "city"):
+        value = getattr(org_data, key, None)
+        if value is not None:
+            setattr(org, key, " ".join(value.split()) or None)
+
     if getattr(org_data, 'logo', None):
         org.logo = {
             "bytes": io.BytesIO(await org_data.logo.read()),

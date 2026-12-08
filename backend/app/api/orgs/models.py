@@ -26,6 +26,9 @@ class Organizations(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     name = Column(String(100), nullable=False)
     type = Column(Enum(OrgTypes), nullable=False)
     address = Column(String(200), nullable=True)
+    #: Batch 8: how people say it ("CET") and its city, for the admin's club checks.
+    short_name = Column(String(30), nullable=True)
+    city = Column(String(80), nullable=True)
     phone = Column(String(20), nullable=True)
     email = Column(String(100), nullable=True)
     website = Column(String(100), nullable=True)

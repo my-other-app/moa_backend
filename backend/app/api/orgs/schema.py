@@ -30,6 +30,8 @@ class OrganizationCreate:
         phone: Optional[str] = Form(None, max_length=20),
         email: Optional[str] = Form(None, max_length=100),
         website: Optional[str] = Form(None, max_length=100),
+        short_name: Optional[str] = Form(None, max_length=30),
+        city: Optional[str] = Form(None, max_length=80),
         logo: Optional[UploadFile] = File(None),
     ):
         self.name = name
@@ -38,6 +40,8 @@ class OrganizationCreate:
         self.phone = phone
         self.email = email
         self.website = website
+        self.short_name = short_name
+        self.city = city
         self.logo = logo
 
 
@@ -50,6 +54,8 @@ class OrganizationUpdate:
         phone: Optional[str] = Form(None, max_length=20),
         email: Optional[str] = Form(None, max_length=100),
         website: Optional[str] = Form(None, max_length=100),
+        short_name: Optional[str] = Form(None, max_length=30),
+        city: Optional[str] = Form(None, max_length=80),
         logo: Optional[UploadFile] = File(None),
     ):
         self.name = name
@@ -58,6 +64,8 @@ class OrganizationUpdate:
         self.phone = phone
         self.email = email
         self.website = website
+        self.short_name = short_name
+        self.city = city
         self.logo = logo
 
 
@@ -73,6 +81,8 @@ class OrganizationDetailResponse(BaseModel):
     phone: Optional[str] = Field(None, max_length=20)
     email: Optional[str] = Field(None, max_length=100)
     website: Optional[str] = Field(None, max_length=100)
+    short_name: Optional[str] = Field(None, max_length=30)
+    city: Optional[str] = Field(None, max_length=80)
     logo: Optional[dict] = Field(None)
     is_blocked: bool = Field(False)
 

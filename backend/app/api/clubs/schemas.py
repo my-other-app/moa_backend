@@ -390,6 +390,8 @@ class ClubAdminFullResponse(ClubPublicDetailResponse):
     #: The plan and cycle picked on the sign-up form, if any.
     requested_plan: str | None = Field(None)
     requested_cycle: str | None = Field(None)
+    #: Batch 8: the trial (days) of the plan picked on the sign-up form; null without one.
+    requested_plan_trial_days: int | None = Field(None)
     admin_stats: ClubAdminStats = Field(...)
     #: The club's old slugs, which still answer and redirect (its page, its
     #: website's old subdomain), the most recent first (app/api/slugs).
@@ -429,6 +431,8 @@ class ClubAdminDetailResponse(CustomBaseModel):
     org: ClubOrgMin | None = Field(None)
     #: The club's sign-in address, not the contact address on its page.
     owner_email: str | None = Field(None)
+    #: Batch 8: the owner's name (Figma's clubs list).
+    owner_name: str | None = Field(None)
     #: The plan and cycle picked on the sign-up form, if any, so the approval
     #: queue shows what each applicant expects to be on.
     requested_plan: str | None = Field(None)

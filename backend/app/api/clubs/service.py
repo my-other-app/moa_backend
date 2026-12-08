@@ -393,6 +393,13 @@ async def get_club_admin_detail(session: AsyncSession, club_id: int):
     detail["verified_badge"] = bool(club.verified_badge) if club else False
     detail["requested_plan"] = club.requested_plan if club else None
     detail["requested_cycle"] = club.requested_cycle if club else None
+    # Batch 8: the trial the plan picked on the sign-up form comes with (days; null without one).
+    detail["requested_plan_trial_days"] = None
+    if club is not None and club.requested_plan:
+        from app.api.subscriptions.models import Plans
+
+        detail["requested_plan_trial_days"] = await session.scalar(
+            select(Plans.trial_days).where(Plans.key == club.requested_plan, Plans.is_deleted == False))  # noqa: E712
     detail["is_deleted"] = club.is_deleted if club else False
     detail["created_at"] = club.created_at if club else None
     detail["owner"] = (
@@ -474,13 +481,13 @@ async def list_deleted_clubs(session: AsyncSession, limit: int = 20, offset: int
         ).all()
     ) if org_ids else {}
     owner_ids = {club.user_id for club in clubs if club.user_id}
-    owners = dict(
-        (
-            await session.execute(
-                select(Users.id, Users.email).where(Users.id.in_(owner_ids)).execution_options(**see_all)
-            )
-        ).all()
-    ) if owner_ids else {}
+    owner_rows = (
+        await session.execute(
+            select(Users.id, Users.email, Users.full_name).where(Users.id.in_(owner_ids)).execution_options(**see_all)
+        )
+    ).all() if owner_ids else []
+    owners = {i: e for i, e, _ in owner_rows}
+    owner_names = {i: n for i, _, n in owner_rows}
 
     rows = []
     for club in clubs:
@@ -503,6 +510,7 @@ async def list_deleted_clubs(session: AsyncSession, limit: int = 20, offset: int
                 "topics": topics_of(club.interests),
                 "org": {"id": club.org_id, "name": orgs[club.org_id]} if club.org_id in orgs else None,
                 "owner_email": owners.get(club.user_id),
+                "owner_name": owner_names.get(club.user_id),
                 "requested_plan": club.requested_plan,
                 "requested_cycle": club.requested_cycle,
             }
@@ -770,6 +778,8 @@ async def _attach_admin_fields(session: AsyncSession, clubs, rows: list[dict]) -
         # The club's sign-in address, which is not contact_email: that one is
         # published on the club's page and is often a committee alias.
         row["owner_email"] = club.user.email if club.user else None
+        # Batch 8: the owner's name on each row (Figma's clubs list).
+        row["owner_name"] = club.user.full_name if club.user else None
         row["requested_plan"] = club.requested_plan
         row["requested_cycle"] = club.requested_cycle
 
