@@ -342,3 +342,34 @@ async def test_legacy_password_accounts_without_a_provider_take_part(session, ma
     assert await password_reset.find_account(session, "no.password@example.com") is None
     assert await password_reset.find_account(session, "club.login@example.com") is None
     assert isinstance(old, Users)
+
+
+# ─── A password for everyone (batch 4) ───────────────────────────────────
+
+
+async def test_a_google_account_adds_a_password_signs_in_with_it_and_can_reset_it(client, session, mail, make_user, mint_token):
+    user = await make_user(email="g.adds@example.com", username="gadds")
+    user.provider, user.password = SigninProviders.google, None
+    await session.commit()
+    h = auth_header(await mint_token(user))
+    # Too short, then set.
+    assert (await client.post("/api/v1/auth/password/set", json={"password": "abc"}, headers=h)).status_code == 422
+    r = await client.post("/api/v1/auth/password/set", json={"password": "Bright-Lantern-42"}, headers=h)
+    assert r.status_code == 200, r.text
+    again = await client.post("/api/v1/auth/password/set", json={"password": "Bright-Lantern-43"}, headers=h)
+    assert (again.status_code, again.json()["error_code"]) == (409, "PASSWORD_ALREADY_SET")
+    signed = await client.post("/api/v1/auth/token", data={"username": "g.adds@example.com", "password": "Bright-Lantern-42"})
+    assert signed.status_code == 200 and signed.json()["access_token"]
+    # Now a forgotten one can be reset by a code to the (verified) address.
+    await _forgot(client, "g.adds@example.com")
+    assert len(_codes(mail)) == 1
+    log = await session.scalar(select(SignInAttempts).where(SignInAttempts.user_id == user.id, SignInAttempts.result == "password_set"))
+    assert log is not None
+
+
+async def test_an_account_whose_address_nobody_verified_cannot_add_a_password(client, session, make_user, mint_token):
+    user = await make_user(email="typed.only@example.com", username="typedonly")
+    user.provider, user.password = SigninProviders.email, None
+    await session.commit()
+    r = await client.post("/api/v1/auth/password/set", json={"password": "Bright-Lantern-42"}, headers=auth_header(await mint_token(user)))
+    assert (r.status_code, r.json()["error_code"]) == (403, "EMAIL_NOT_VERIFIED")

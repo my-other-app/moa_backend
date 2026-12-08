@@ -31,6 +31,7 @@ from app.api.auth.schemas import (
     PasswordResetRequest,
     PasswordResetResponse,
     ChangePasswordRequest,
+    SetPasswordRequest,
     ChangePasswordResponse,
     DashboardGoogleSignInRequest,
     ImpersonationRequest,
@@ -757,6 +758,49 @@ async def change_password(
         success=True,
         message="Password changed successfully"
     )
+
+
+@router.post("/password/set", summary="Add a password to a Google or Apple account")
+@limiter.limit("5/minute", key_func=account_or_address)
+async def set_password(
+    request: Request,
+    body: SetPasswordRequest,
+    session: SessionDep,
+    current_user: DependsAuth,
+) -> ChangePasswordResponse:
+    """Email and password sign-in for everyone (batch 4): an app account
+    with no password yet -- one made with Google or Apple -- adds one, and
+    can then sign in with its address and that password as well (Google and
+    Apple keep working). Only an account whose address is verified: the
+    password then belongs to whoever owns the address, never to someone who
+    only typed it. 409 PASSWORD_ALREADY_SET (use change-password), 403
+    EMAIL_NOT_VERIFIED. Every other session stays; the Security page shows it."""
+    from sqlalchemy import select
+
+    from app.api.security import service as security
+    from app.api.users.models import Users, UserTypes
+    from app.core.auth.password_policy import ensure_strong_enough
+
+    db_user = (await session.execute(select(Users).where(Users.id == current_user.id).with_for_update())).scalar_one()
+    if getattr(db_user.user_type, "value", db_user.user_type) != UserTypes.app_user.value:
+        raise CustomHTTPException(status_code=status.HTTP_403_FORBIDDEN, message="Only app accounts add a password here.",
+                                  error_code="NOT_AN_APP_ACCOUNT")
+    if db_user.password:
+        raise CustomHTTPException(status_code=status.HTTP_409_CONFLICT, message="This account has a password already: change it instead.",
+                                  error_code="PASSWORD_ALREADY_SET")
+    if not db_user.email_verified or not (db_user.email or "").strip():
+        raise CustomHTTPException(status_code=status.HTTP_403_FORBIDDEN, message="Verify your email address first.",
+                                  error_code="EMAIL_NOT_VERIFIED")
+    ensure_strong_enough(db_user, body.password)
+    db_user.password = await get_password_hash_async(body.password)
+    if db_user.email_verified_at is None:
+        # The provider vouched (email_verified); stamped, so a forgotten password can be reset.
+        from datetime import datetime, timezone
+
+        db_user.email_verified_at = datetime.now(timezone.utc)
+    await security.record(session, request=request, identifier=db_user.email, user=db_user, method="password", result="password_set")
+    await session.commit()
+    return ChangePasswordResponse(success=True, message="Password added. You can now sign in with your email and password too.")
 
 
 @router.post("/admin/reset-password", summary="Admin reset user password")

@@ -124,6 +124,11 @@ class ChangePasswordRequest(CustomBaseModel):
     new_password: str = Field(..., min_length=6, description="New password (min 6 characters)")
 
 
+class SetPasswordRequest(CustomBaseModel):
+    """A first password for an account that signs in with Google or Apple."""
+    password: str = Field(..., min_length=6, max_length=128)
+
+
 class ChangePasswordResponse(CustomBaseModel):
     success: bool
     message: str

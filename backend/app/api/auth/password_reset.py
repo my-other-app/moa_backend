@@ -21,7 +21,8 @@ Nothing here tells anyone whether an address has an account:
 
 Only app accounts that sign in with a password take part: provider 'email',
 or an account from before providers were recorded that has a password.
-Google and Apple accounts never get a code.
+Google and Apple accounts get a code only once they added a password of
+their own (POST /auth/password/set; their address is verified).
 
 An account with two-factor on needs its authenticator code (or a recovery
 code) as well: an inbox alone does not get past a second factor.
@@ -123,7 +124,13 @@ def password_accounts():
     return and_(
         Users.user_type == UserTypes.app_user,
         Users.is_deleted == False,  # noqa: E712
-        or_(Users.provider == SigninProviders.email, and_(Users.provider.is_(None), Users.password.isnot(None))),
+        or_(
+            Users.provider == SigninProviders.email, and_(Users.provider.is_(None), Users.password.isnot(None)),
+            # A Google or Apple account that added a password (POST
+            # /auth/password/set): its address is verified, so a code to it
+            # proves no more than the provider already did.
+            and_(Users.password.isnot(None), Users.email_verified_at.isnot(None)),
+        ),
     )
 
 
