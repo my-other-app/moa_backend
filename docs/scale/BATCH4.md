@@ -24,7 +24,7 @@ Chain after `b3_clubs_org_ix`: `b4_review_deliveries` → `b4_payment_parts` →
 
 ## Notes / risks
 
-- 3b: queries under 3 characters cannot use a trigram index and read the event's rows (as before). The expression in answer_search.py and in the migration must stay identical (a test-free invariant; checked by hand).
+- 3b: queries under 3 characters cannot use a trigram index and read the event's rows (as before). The expression in answer_search.py and in the migration must stay identical (test_attendees::test_the_search_expression_is_the_indexed_one).
 
 - 3a: new events default to decide-then-send, so an OLD dashboard build creating events will see confirms "do nothing" until it calls send-outcomes (or the toggle is turned off). Ship the dashboard with the send button before deploying. Held decisions do not hold places: a send can skip confirmations if the event filled meanwhile (reported, decision kept).
 

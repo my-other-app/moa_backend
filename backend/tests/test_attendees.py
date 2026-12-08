@@ -270,3 +270,19 @@ async def test_the_guest_list_search_matches_answers_but_not_question_keys(clien
     assert names(await client.get(f"{e}/list", params={"search": "sita"}, headers=world["club"])) == ["Sita Raman"]
     # LIKE's own characters are typed, not wildcards.
     assert names(await client.get(f"{e}/list", params={"search": "%"}, headers=world["club"])) == []
+
+
+def test_the_search_expression_is_the_indexed_one():
+    """The migration's index expressions and the app's query must be the
+    same text, or Postgres will not use the index."""
+    import importlib.util
+    from pathlib import Path
+
+    from app.core.utils import answer_search
+
+    path = Path(__file__).resolve().parents[1] / "migrations" / "versions" / "b4_answer_search.py"
+    spec = importlib.util.spec_from_file_location("b4_answer_search", path)
+    mod = importlib.util.module_from_spec(spec)
+    spec.loader.exec_module(mod)
+    assert mod.INDEXES["ix_registration_requests_search_trgm"][1] == answer_search.REQUESTS_SQL
+    assert mod.INDEXES["ix_registrations_search_trgm"][1] == answer_search.REGISTRATIONS_SQL
