@@ -172,6 +172,8 @@ class UserEventList(CustomBaseModel):
     has_prize: bool = Field(True)
     prize_amount: float | None = Field(None)
     is_online: bool = Field(False)
+    #: Batch 9: draft, published, live, ended, closed or cancelled.
+    status: str | None = Field(None)
 
     @field_validator("is_online", mode="before")
     @classmethod
@@ -200,6 +202,9 @@ class UserRegisteredEvents(CustomBaseModel):
     actual_amount: float | None = Field(None)
     paid_amount: float | None = Field(None)
     event: UserEventList = Field(...)
+    #: Batch 9, P1 rows: Came / No-show, and "Cancelled · refunded" (its payment refunded in full).
+    is_attended: bool | None = Field(None)
+    is_refunded: bool | None = Field(None)
     #: While the club asks them for answers they're missing:
     #: {"count", "url", "deadline"}; null otherwise (app/api/missing_answers).
     answers_needed: dict | None = Field(None)
@@ -214,6 +219,16 @@ class AdminUserStats(CustomBaseModel):
     events_won: int = Field(0)
     badges_earned: int = Field(0)
     total_paid: float = Field(0)
+    #: Batch 9, P1: registrations for events still to start, and for events
+    #: over (with how many of those they came to: "73% of past events").
+    events_upcoming: int = Field(0)
+    events_past: int = Field(0)
+    events_past_attended: int = Field(0)
+    #: Payments taken from them, and how many were refunded (in full or in part).
+    payments_count: int = Field(0)
+    payments_refunded: int = Field(0)
+    #: The club they followed last: {club_id, name, at}, or null.
+    latest_follow: dict | None = Field(None)
 
 
 class AdminUserDetailResponse(UserDetailResponse):

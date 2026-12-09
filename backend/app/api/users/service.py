@@ -1054,7 +1054,70 @@ async def get_user_admin_detail(session: AsyncSession, user_id: int):
         "events_won": events_won or 0,
         "badges_earned": badges_earned or 0,
         "total_paid": float(total_paid or 0),
+        **await admin_person_stats(session, user_id),
     }
+
+
+async def admin_person_stats(session: AsyncSession, user_id: int) -> dict:
+    """Batch 9, the admin's person page (P1, PARITY 4.1): "2 coming up",
+    "73% of past events" (came / past), "3 payments · 1 refunded" and the
+    club followed last. Each a count on the user's own rows
+    (ix_registrations_user, ix_payment_orders_user_created, ix_club_users_user)."""
+    from app.api.admin_ops.models import PaymentRefunds
+    from app.api.club_ops.models import SUCCEEDED, ClubRefunds
+    from app.api.payments.models import PaymentLogs, PaymentOrders, PaymentStatus
+
+    R = EventRegistrationsLink
+    now = datetime.now(timezone.utc)
+    ends = Events.event_datetime + func.coalesce(Events.duration, 0) * sa.text("INTERVAL '1 hour'")
+    upcoming, past, past_came = (await session.execute(
+        select(
+            func.count().filter(Events.event_datetime > now),
+            func.count().filter(ends <= now),
+            func.count().filter(ends <= now, R.is_attended == True),  # noqa: E712
+        ).select_from(R).join(Events, Events.id == R.event_id)
+        .where(R.user_id == user_id, R.is_deleted == False, Events.is_deleted == False)  # noqa: E712
+    )).one()
+    refunded = or_(
+        PaymentLogs.status == PaymentStatus.refunded,
+        exists().where(PaymentRefunds.payment_log_id == PaymentLogs.id, PaymentRefunds.kind != "asking"),
+        exists().where(ClubRefunds.payment_log_id == PaymentLogs.id, ClubRefunds.status == SUCCEEDED),
+    )
+    payments, payments_refunded = (await session.execute(
+        select(func.count(), func.count().filter(refunded)).select_from(PaymentLogs)
+        .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
+        .where(PaymentOrders.user_id == user_id, PaymentLogs.is_deleted == False,  # noqa: E712
+               PaymentLogs.status.in_((PaymentStatus.captured, PaymentStatus.refunded, PaymentStatus.disputed)))
+    )).one()
+    latest = (await session.execute(
+        select(Clubs.id, Clubs.name, func.coalesce(ClubUsersLink.followed_at, ClubUsersLink.created_at))
+        .join(Clubs, Clubs.id == ClubUsersLink.club_id)
+        .where(ClubUsersLink.user_id == user_id, ClubUsersLink.is_following == True,  # noqa: E712
+               ClubUsersLink.is_deleted == False, Clubs.is_deleted == False)  # noqa: E712
+        .order_by(func.coalesce(ClubUsersLink.followed_at, ClubUsersLink.created_at).desc(), ClubUsersLink.id.desc()).limit(1)
+    )).first()
+    return {
+        "events_upcoming": int(upcoming or 0),
+        "events_past": int(past or 0),
+        "events_past_attended": int(past_came or 0),
+        "payments_count": int(payments or 0),
+        "payments_refunded": int(payments_refunded or 0),
+        "latest_follow": {"club_id": latest[0], "name": latest[1], "at": latest[2]} if latest else None,
+    }
+
+
+async def refunded_registrations(session: AsyncSession, registrations) -> set:
+    """Batch 9 (P1 rows): which of these registrations' payments were
+    refunded in full (their order is refunded). One read by receipt."""
+    from app.api.payments.models import OrderStatus, PaymentOrders
+
+    receipts = {r.payment_receipt for r in registrations if getattr(r, "payment_receipt", None)}
+    if not receipts:
+        return set()
+    done = set((await session.scalars(
+        select(PaymentOrders.receipt).where(PaymentOrders.receipt.in_(receipts), PaymentOrders.status == OrderStatus.refunded)
+    )).all())
+    return {r.id for r in registrations if r.payment_receipt in done}
 
 
 async def count_following_clubs(session: AsyncSession, user_id: int) -> int:

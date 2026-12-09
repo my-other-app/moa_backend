@@ -812,6 +812,10 @@ async def list_user_events_admin(
     total = await service.count_registered_events(
         session, user_id, is_attended=is_attended, is_paid=is_paid, is_won=is_won
     )
+    # Batch 9 (P1): Came / No-show and "Cancelled · refunded" on each row.
+    refunded = await service.refunded_registrations(session, events)
+    for reg in events:
+        reg.is_refunded = reg.id in refunded
     return paginated_response(
         events, request=request, schema=UserRegisteredEvents, total=total
     )
