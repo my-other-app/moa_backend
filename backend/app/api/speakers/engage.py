@@ -22,6 +22,9 @@ from app.response import CustomHTTPException
 
 MIN_RATINGS = 3
 _RATING_RE = "^[1-5]$"
+#: Batch 9: speaker messages mailed to the owner of a club without Mail, at
+#: most this many per club in 24 hours (the rest wait in the inbox).
+OWNER_MAILS_PER_DAY = 10
 
 
 def _now() -> datetime:
@@ -122,6 +125,57 @@ async def message(session, profile, talks: list[dict], user, *, body: str, subje
     await notify(session, club_id, "speaker_message", title=f"New message for {profile.name}"[:200], body=title,
                  link=f"/mail?speaker_id={profile.id}", data={"thread_id": thread.id, "speaker_profile_id": profile.id},
                  dedupe_key=f"speaker_message:{thread.id}")
+    emailed = await email_owner_without_mail(session, club_id, thread.id, profile_name=profile.name, sender=sender, email=email,
+                                             about=talk.get("event_name"), subject=title, text=text, now=now)
+    if emailed:
+        msg.verdicts = {**(msg.verdicts or {}), "owner_emailed": True}
     await session.commit()
     return {"sent": True, "club": {"id": club_id, "name": talk["club"].get("name")}, "event_id": talk["event_id"]}
+
+
+async def club_has_mail(session, club_id: int) -> bool:
+    """Whether the club can read its inbox: mailboxes are open and its plan has Mail."""
+    from app.api.club_mailbox import service as mailbox
+
+    return mailbox.on() and await mailbox.club_plan_allows(session, club_id)
+
+
+async def email_owner_without_mail(session, club_id: int, thread_id: int, *, profile_name: str, sender: str, email: str,
+                                   about: Optional[str], subject: str, text: str, now: datetime) -> bool:
+    """Batch 9 (owner's call, 9 Dec): a club without Mail cannot read its
+    inbox yet, so the message is also mailed to the club's owner, through the
+    mail queue (`admin.owner_mail`, retried) -- at most OWNER_MAILS_PER_DAY a
+    club in 24 hours, counted on ix_club_mail_threads_speaker. The thread is
+    kept either way. The caller commits; True when a mail was queued."""
+    from datetime import timedelta
+
+    from app.api.admin_console.owner_mail import MAIL_JOB
+    from app.api.club_mailbox.models import ClubMailThreads as T
+    from app.api.subscriptions.notices import owner_address
+    from app.core import jobs
+
+    if await club_has_mail(session, club_id):
+        return False
+    recent = int(await session.scalar(
+        select(func.count()).select_from(T).where(T.club_id == club_id, T.speaker_profile_id.isnot(None),
+                                                  T.last_message_at >= now - timedelta(hours=24), T.id != thread_id)
+    ) or 0)
+    if recent >= OWNER_MAILS_PER_DAY:
+        return False
+    to = await owner_address(session, club_id)
+    if not to:
+        return False
+    from app.config import settings
+
+    paragraphs = [
+        f"{sender} ({email}) wrote to {profile_name}, who spoke at {about or 'one of your events'}, from the MyOtherApp app:",
+        text,
+        f"To answer, reply to {email}. MyOtherApp never gives out the speaker's own address.",
+    ]
+    await jobs.enqueue(session, MAIL_JOB, {
+        "to": to, "subject": f"A message for {profile_name}: {subject}"[:200], "paragraphs": paragraphs,
+        "footer": ("You get these by email because your club has no Mail plan yet. With Mail they arrive in your club inbox "
+                   f"({settings.PUBLIC_WEB_URL.rstrip('/')}/mail)."),
+    }, dedupe_key=f"speaker-owner-mail:{thread_id}")
+    return True
 
