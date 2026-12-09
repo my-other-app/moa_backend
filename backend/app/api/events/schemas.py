@@ -683,6 +683,8 @@ class EventListResponse(CustomBaseModel):
     # until the organiser issues -- forever, at an event that issues none.
     has_certificate: bool | None = Field(None)
     certificate_revoked: bool | None = Field(None)
+    #: Batch 9: issued, and unlocked once the viewer sends the event's feedback.
+    certificate_waits_for_feedback: bool | None = Field(None)
     #: The certificate's public page (myotherapp.in/certificates/{public id}),
     #: to open and share; and the number printed on it. Neither is made from
     #: the ticket id, which must never be built into either. Null unless
@@ -838,6 +840,8 @@ class EventDetailResponse(CustomBaseModel):
     # until this time (null: until the event starts). The app's ticket sheet reads them.
     paid_self_cancel: bool = Field(False)
     paid_self_cancel_until: datetime | None = Field(None)
+    # "Certificate after feedback" (batch 9): the app says "finishing unlocks your certificate".
+    certificate_after_feedback: bool = Field(False)
     # The venue's pin for the dashboard's map, and where it came from:
     # 'manual', 'link' or 'geocoded' (null when there is no point yet).
     lat: float | None = Field(None)
@@ -938,6 +942,8 @@ class EventDetailResponse(CustomBaseModel):
     #: (events.certificates.availability). Null when not registered.
     has_certificate: bool | None = Field(None)
     certificate_revoked: bool | None = Field(None)
+    #: Batch 9: issued, and unlocked once the viewer sends the event's feedback.
+    certificate_waits_for_feedback: bool | None = Field(None)
     #: As EventListResponse's: the certificate's public page by its public
     #: id, and its number. Null unless has_certificate.
     certificate_url: str | None = Field(None)

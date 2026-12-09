@@ -441,7 +441,11 @@ async def certificate_file(request: Request, session: SessionDep, public_id: str
     reg = await _registration_by_certificate(session, public_id)
     if reg is None:
         return _refused(request, "certificate", public_id, 404, "No such certificate", "invalid")
-    if not availability(reg).available:
+    held = availability(reg)
+    if held.reason == "feedback_needed":
+        return _refused(request, "certificate", public_id, 403, "Send your feedback for this event to unlock your certificate.",
+                        "feedback_needed")
+    if not held.available:
         return _refused(request, "certificate", public_id, 410, "This certificate is not available.", "unavailable")
     style = await certificate_style(session, reg)
     await session.commit()

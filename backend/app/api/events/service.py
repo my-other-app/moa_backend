@@ -833,9 +833,11 @@ async def get_event(session: AsyncSession, event_id: str | int, user_id: int | N
             # opens exactly the certificates the server will hand over.
             from app.api.events.certificates import availability
 
-            held = availability(registration)
+            held = availability(registration, event)
             data["has_certificate"] = held.available
             data["certificate_revoked"] = held.reason == "revoked"
+            # Batch 9: issued, and unlocked by sending the feedback ("finishing unlocks your certificate").
+            data["certificate_waits_for_feedback"] = held.reason == "feedback_needed"
             if held.available:
                 # By the certificate's own public id, and its own number:
                 # neither gives away the ticket id the door scans.

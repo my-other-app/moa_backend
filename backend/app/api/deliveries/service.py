@@ -208,11 +208,15 @@ async def _registration(session, event_id: int, registration_id) -> EventRegistr
     return reg
 
 
-def _eligible(kind: DeliveryKind):
+def _eligible(kind: DeliveryKind, event=None):
     """The registrations this kind of document can be sent to."""
     if kind is DeliveryKind.certificate:
         # Not issued one, or had it taken back: nothing to send.
-        return and_(EventRegistrationsLink.certificate_issued_at.isnot(None), EventRegistrationsLink.certificate_revoked_at.is_(None))
+        held = and_(EventRegistrationsLink.certificate_issued_at.isnot(None), EventRegistrationsLink.certificate_revoked_at.is_(None))
+        if getattr(event, "certificate_after_feedback", False):
+            # Batch 9: not until the guest has sent the event's feedback (sent then, live.service.save_answers).
+            held = and_(held, EventRegistrationsLink.feedback_submitted_at.isnot(None))
+        return held
     # A ticket, or the reminder of one.
     return EventRegistrationsLink.ticket_revoked_at.is_(None)
 
@@ -259,10 +263,10 @@ async def queue(
     scope = [EventRegistrationsLink.event_id == event.id, EventRegistrationsLink.is_deleted == False]  # noqa: E712
     if registration_ids:
         scope.append(EventRegistrationsLink.id.in_(list(registration_ids)))
-    eligible_ids = select(EventRegistrationsLink.id).where(*scope, _eligible(kind))
+    eligible_ids = select(EventRegistrationsLink.id).where(*scope, _eligible(kind, event))
 
     revoked = await session.scalar(
-        select(func.count()).select_from(EventRegistrationsLink).where(*scope, sa.not_(_eligible(kind)))
+        select(func.count()).select_from(EventRegistrationsLink).where(*scope, sa.not_(_eligible(kind, event)))
     ) or 0
     # What was sent before, for these guests only when the send names them:
     # a registration's own ticket (send_ticket) once read every delivery the
@@ -325,7 +329,7 @@ async def queue(
                 cast(literal(DeliveryStatus.pending.name), table.c.status.type),
                 literal(0), literal(0), literal(0), literal(now, TZAwareDateTime()), literal(now, TZAwareDateTime()), literal(now, TZAwareDateTime()),
                 why_code, why_words, instead,
-            ).where(*scope, _eligible(kind), *(_wants_whatsapp() if by_whatsapp else []), *limit)
+            ).where(*scope, _eligible(kind, event), *(_wants_whatsapp() if by_whatsapp else []), *limit)
             ins = pg_insert(table)
             stmt = (
                 ins
@@ -692,6 +696,8 @@ async def _read(db: pipeline.Db, c: _Claim, run: _Run) -> Optional[_Ready]:
             ready.skip = "ticket revoked — reinstate it to send again"
         elif d.kind is DeliveryKind.certificate and (reg.certificate_issued_at is None or reg.certificate_revoked_at is not None):
             ready.skip = "no valid certificate — issue or reinstate it to send"
+        elif d.kind is DeliveryKind.certificate and getattr(event, "certificate_after_feedback", False) and reg.feedback_submitted_at is None:
+            ready.skip = "waiting for the guest's feedback — it is sent once they send it"
         elif d.kind is DeliveryKind.reminder and event.event_datetime <= pipeline.now():
             ready.skip = "the event had started — too late for a reminder"
         elif d.channel is DeliveryChannel.whatsapp:

@@ -45,6 +45,21 @@ class CertificateSummary(BaseModel):
     other_design: int = 0
     design_version: int
     channels: list[ChannelSummary]
+    #: Batch 9: "Certificate after feedback" is on, and how many issued
+    #: certificates still wait for their guest's feedback.
+    after_feedback: bool = False
+    waiting_feedback: int = 0
+
+
+class CertificateSettingsIn(BaseModel):
+    """Batch 9: "Certificate after feedback" (off by default)."""
+    after_feedback: bool
+
+
+class CertificateSettings(BaseModel):
+    after_feedback: bool
+    #: Issued certificates still waiting for their guest's feedback.
+    waiting_feedback: int = 0
 
 
 class ApplyDesignRequest(BaseModel):

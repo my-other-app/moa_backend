@@ -73,7 +73,7 @@ async def test_whoever_was_there_gets_their_own_link_and_it_answers_the_survey(c
     form = await client.get(url)
     assert form.status_code == 200 and form.json()["submitted"] is False and form.json()["event_name"] == "Demo Night"
     sent = await client.post(url, json={"answers": {"overall": 5, "recommend": 9, "change": "More demos."}})
-    assert sent.status_code == 200 and sent.json() == {"submitted": True}, sent.text
+    assert sent.status_code == 200 and sent.json()["submitted"] is True, sent.text
     assert (await client.get(url)).json()["submitted"] is True
     # Answered or not, the link stays (the emailed one never expires either).
     assert await _link(client, event, world["h"]["was"]) == link

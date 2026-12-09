@@ -251,6 +251,9 @@ ROUTES = {
     "GET /api/v1/events/{event_id}/deliveries": ALLOW,
     # certificates
     "GET /api/v1/events/{event_id}/certificates/summary": ALLOW,
+    # Batch 9: "Certificate after feedback".
+    "GET /api/v1/events/{event_id}/certificates/settings": ALLOW,
+    "PUT /api/v1/events/{event_id}/certificates/settings": ALLOW,
     "POST /api/v1/events/{event_id}/certificates/issue-preview": ALLOW,
     "POST /api/v1/events/{event_id}/certificates/issue": ALLOW,
     "POST /api/v1/events/{event_id}/certificates/send": ALLOW,

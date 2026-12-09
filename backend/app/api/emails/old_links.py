@@ -140,6 +140,12 @@ _COPY = {
         "It has not been issued yet, or the organiser has withdrawn it.",
         False,
     ),
+    # Batch 9: "Certificate after feedback" is on and the guest has not sent it yet.
+    "feedback_needed": Copy(
+        "Your certificate unlocks after your feedback",
+        "Send your feedback for this event (from your feedback email or the MyOtherApp app), then open this link again.",
+        False,
+    ),
     "sent": Copy("Check your inbox", GENERIC + " It can take a few minutes to arrive.", False),
     "limited": Copy("Too many tries", "Wait a little while, then try again.", False),
 }

@@ -2308,7 +2308,18 @@ async def public_survey(session, event: Events, reg_id: UUID, token: str) -> dic
         raise CustomHTTPException(404, message="This feedback link is not valid.")
     survey = await survey_of(session, event)
     done = await session.scalar(select(FeedbackResponses).where(FeedbackResponses.survey_id == survey.id, FeedbackResponses.registration_id == reg.id))
-    return {"event_name": event.name, "club_name": event.club.name if getattr(event, "club", None) else "", "first_name": (reg.full_name or "").split(" ")[0], "questions": list(survey.questions or []), "submitted": done is not None}
+    return {"event_name": event.name, "club_name": event.club.name if getattr(event, "club", None) else "", "first_name": (reg.full_name or "").split(" ")[0], "questions": list(survey.questions or []), "submitted": done is not None,
+            **certificate_state(event, reg)}
+
+
+def certificate_state(event: Events, reg: EventRegistrationsLink) -> dict:
+    """Batch 9, for the feedback forms: whether finishing unlocks the guest's
+    certificate. `certificate.issued`: one is issued to them (not revoked);
+    `certificate.unlocked`: they may open it now."""
+    after = bool(getattr(event, "certificate_after_feedback", False))
+    issued = reg.certificate_issued_at is not None and reg.certificate_revoked_at is None
+    return {"certificate_after_feedback": after,
+            "certificate": {"issued": issued, "unlocked": issued and (not after or reg.feedback_submitted_at is not None)}}
 
 
 async def submit_survey(session, event: Events, reg_id: UUID, token: str, answers: dict, *, show_name: bool = False) -> dict:
@@ -2347,11 +2358,41 @@ async def save_answers(session, event: Events, reg: EventRegistrationsLink, answ
     stmt = pg_insert(FeedbackResponses).values(survey_id=survey.id, registration_id=reg.id, answers=clean, show_name=bool(show_name))
     await session.execute(stmt.on_conflict_do_update(index_elements=["survey_id", "registration_id"],
                                                      set_={"answers": stmt.excluded.answers, "show_name": stmt.excluded.show_name}))
+    # Batch 9: what "Certificate after feedback" waits for (first time only).
+    first = reg.feedback_submitted_at is None
+    if first:
+        reg.feedback_submitted_at = now_utc()
     from app.api.quests import signals as quests
 
     await quests.touch(session, event.id, ("feedback",), registration_id=reg.id)
     await session.commit()
-    return {"submitted": True}
+    unlocked = bool(getattr(event, "certificate_after_feedback", False) and reg.certificate_issued_at is not None
+                    and reg.certificate_revoked_at is None)
+    if first and unlocked:
+        await send_unlocked_certificate(session, event, reg)
+    return {"submitted": True, "certificate_unlocked": unlocked}
+
+
+async def send_unlocked_certificate(session, event: Events, reg: EventRegistrationsLink) -> bool:
+    """Batch 9: a certificate held back for the feedback goes out now -- when
+    the club has already sent this event's certificates (the others have
+    theirs). One guest, one job, as a certificate sent again. Never raises:
+    the feedback is kept whatever happens here."""
+    from app.api.deliveries import service as deliveries
+    from app.api.deliveries.models import Deliveries, DeliveryKind
+
+    try:
+        sent_before = await session.scalar(select(Deliveries.id).where(
+            Deliveries.event_id == event.id, Deliveries.kind == DeliveryKind.certificate).limit(1))
+        if sent_before is None:
+            return False
+        await deliveries.queue(session, event, DeliveryKind.certificate, registration_ids=[reg.id], only="unsent", send=True)
+        await session.commit()
+        return True
+    except Exception:  # noqa: BLE001
+        logger.warning("Could not send the certificate unlocked by feedback (event %s)", event.id, exc_info=True)
+        await session.rollback()
+        return False
 
 
 async def my_survey(session, event: Events, user_id: int) -> tuple[EventRegistrationsLink, FeedbackSurveys]:
@@ -2381,6 +2422,7 @@ async def my_survey_out(session, event: Events, reg: EventRegistrationsLink, sur
         "registration_id": str(reg.id), "questions": questions, "sessions": await feedback_more._sessions(session, questions),
         "submitted": done is not None, "answers": dict(done.answers or {}) if done else {},
         "show_name": bool(done.show_name) if done else False,
+        **certificate_state(event, reg),
     }
 
 

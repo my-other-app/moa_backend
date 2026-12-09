@@ -298,7 +298,10 @@ async def summary(session, event: Events) -> dict:
     pins, default_pin = await _role_pins(session, event.id)
     other_design = await _count(session, *live, EventRegistrationsLink.certificate_issued_at.isnot(None), _on_other_design(pins, default_pin))
     sends = await deliveries.summary(session, event, DeliveryKind.certificate)
+    after = bool(getattr(event, "certificate_after_feedback", False))
     return {
+        "after_feedback": after,
+        "waiting_feedback": await waiting_feedback(session, event) if after else 0,
         "issued": issued,
         "revoked": revoked,
         "attended": await _count(session, *live, EventRegistrationsLink.is_attended == True),  # noqa: E712
@@ -309,6 +312,48 @@ async def summary(session, event: Events) -> dict:
         # Unsent counts against those issued, not every registration.
         "channels": [{**c, "unsent": max(0, issued - (c["sent"] + c["failed"] + c["skipped"] + c["pending"]))} for c in sends["channels"]],
     }
+
+
+async def waiting_feedback(session, event: Events) -> int:
+    """Issued, not revoked, and the guest has not sent the feedback (batch 9)."""
+    return await _count(session, *_live(event.id), EventRegistrationsLink.certificate_issued_at.isnot(None),
+                        EventRegistrationsLink.certificate_revoked_at.is_(None), EventRegistrationsLink.feedback_submitted_at.is_(None))
+
+
+async def set_after_feedback(session, event: Events, on: bool, *, actor, request=None) -> dict:
+    """Batch 9: the club's "Certificate after feedback" switch, audited.
+    Turned on, guests who already sent this event's feedback are marked as
+    such first (one UPDATE over the event's responses), so none of them is
+    locked out of a certificate they have earned. The caller commits."""
+    from app.api.audit import service as audit
+    from app.api.live.models import FeedbackResponses, FeedbackSurveys
+
+    was = bool(event.certificate_after_feedback)
+    if on and not was:
+        R = EventRegistrationsLink
+        await session.execute(
+            update(R).where(
+                R.event_id == event.id, R.feedback_submitted_at.is_(None),
+                R.id == FeedbackResponses.registration_id, FeedbackResponses.survey_id == FeedbackSurveys.id,
+                FeedbackSurveys.event_id == event.id,
+            ).values(feedback_submitted_at=FeedbackResponses.submitted_at).execution_options(synchronize_session=False)
+        )
+        # Rows this session already holds are read again when next used.
+        for obj in list(session.identity_map.values()):
+            if isinstance(obj, R) and obj.event_id == event.id:
+                session.expire(obj, ["feedback_submitted_at"])
+    event.certificate_after_feedback = bool(on)
+    if was != bool(on):
+        from app.api.club_ops.access import actor_of
+
+        who = actor_of(request, actor) if request is not None else None
+        await audit.record(
+            session, actor=actor, action="club.event.certificate_after_feedback", entity_type="event", entity_id=event.id,
+            summary=f"Certificate after feedback {'on' if on else 'off'} for {event.name}"[:255],
+            details={"on": bool(on), **(who.details() if who is not None else {})}, request=request,
+        )
+    await session.flush()
+    return {"after_feedback": bool(on), "waiting_feedback": await waiting_feedback(session, event) if on else 0}
 
 
 def _row(reg: EventRegistrationsLink, sends: list) -> dict:

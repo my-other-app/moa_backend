@@ -93,6 +93,10 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # agreement is kept with its time (app/api/guidelines).
     guidelines_agreement = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     paid_self_cancel_until = Column(TZAwareDateTime(timezone=True), nullable=True)
+    # "Certificate after feedback" (batch 9, owner): on, a guest's certificate
+    # unlocks (to open, download, verify or be sent) only once they have sent
+    # this event's feedback. Off unless the club turns it on.
+    certificate_after_feedback = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     # "Accept registrations paid outside MyOtherApp": the Integrations API may
     # then register someone on this paid event with a payment the club took
     # itself (app/api/partner). Recorded as external, never as our income.
@@ -542,6 +546,9 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
     # ticket. Every public certificate link and page is keyed by it, never by
     # the ticket id the door scans. Null until issued.
     certificate_public_id = Column(String(32), nullable=True)
+    # When the guest first sent this event's feedback (batch 9): what
+    # "Certificate after feedback" waits for. Null: not sent.
+    feedback_submitted_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # When this guest's ID card last printed; the reprint rule turns on it.
     badge_printed_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # Set by the provider's bounce or complaint notice: later sends skip the

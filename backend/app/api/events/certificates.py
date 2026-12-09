@@ -63,10 +63,30 @@ def qr_text(registration) -> str:
 @dataclass
 class Availability:
     available: bool
-    reason: str  # "issued" | "revoked" | "not_issued"
+    reason: str  # "issued" | "revoked" | "not_issued" | "feedback_needed"
 
 
-def availability(registration) -> Availability:
+def _loaded_event(registration):
+    """The registration's event when it is loaded; never a lazy load."""
+    from sqlalchemy import inspect as sa_inspect
+
+    try:
+        state = sa_inspect(registration)
+    except Exception:  # noqa: BLE001 - not a mapped row (a stand-in)
+        return getattr(registration, "event", None)
+    if "event" in state.unloaded:
+        return None
+    return state.attrs.event.loaded_value
+
+
+def waits_for_feedback(registration, event=None) -> bool:
+    """Batch 9: the event has "Certificate after feedback" on and this guest
+    has not sent its feedback yet."""
+    event = event if event is not None else _loaded_event(registration)
+    return bool(getattr(event, "certificate_after_feedback", False)) and getattr(registration, "feedback_submitted_at", None) is None
+
+
+def availability(registration, event=None) -> Availability:
     """Whether this guest holds a certificate.
 
     Issued and not revoked is the whole rule. A certificate exists because
@@ -82,6 +102,9 @@ def availability(registration) -> Availability:
     if getattr(registration, "certificate_revoked_at", None):
         return Availability(False, "revoked")
     if getattr(registration, "certificate_issued_at", None):
+        # Batch 9: issued, and locked until the guest sends the feedback.
+        if waits_for_feedback(registration, event):
+            return Availability(False, "feedback_needed")
         return Availability(True, "issued")
     return Availability(False, "not_issued")
 

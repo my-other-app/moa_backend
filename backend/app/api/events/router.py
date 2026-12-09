@@ -34,6 +34,7 @@ from app.api.discover import geo
 from app.api.audit import service as audit
 from app.core.response.sorting import apply_sort
 from app.api.events.access import is_admin_user
+from types import SimpleNamespace
 from app.api.events import wallet_service
 from app.api.subscriptions import gates
 from app.api.users.models import UserTypes
@@ -370,6 +371,8 @@ async def get_event(
     data["paid_self_cancel"] = bool(getattr(row, "paid_self_cancel", False)) if row is not None else False
     until = getattr(row, "paid_self_cancel_until", None) if row is not None and data["paid_self_cancel"] else None
     data["paid_self_cancel_until"] = until.isoformat() if until is not None else None
+    # Batch 9: "Certificate after feedback" -- the app says "finishing unlocks your certificate".
+    data["certificate_after_feedback"] = bool(getattr(row, "certificate_after_feedback", False)) if row is not None else False
     # Whether there is a quest card to ask for (app/api/quests): one cached read.
     from app.api.quests import public as quests_public
 
@@ -691,9 +694,10 @@ async def list_events(
                 # The certificate as the PDF and the image decide it: one
                 # issued without a check-in counts, a check-in without an
                 # issuing does not, and neither does a revoked one.
-                held = availability(reg)
+                held = availability(reg, event)
                 event_dict["has_certificate"] = held.available
                 event_dict["certificate_revoked"] = held.reason == "revoked"
+                event_dict["certificate_waits_for_feedback"] = held.reason == "feedback_needed"
                 if held.available:
                     # Its public page by the certificate's own public id,
                     # and the number printed on it: neither is the ticket's.
@@ -1202,6 +1206,18 @@ async def get_certificate_style(
     return style
 
 
+async def _club_or_admin(session, registration, user) -> bool:
+    """The event's club, a co-host or an admin (not the guest)."""
+    if user is None:
+        return False
+    if is_admin_user(user):
+        return True
+    from app.api.cohosts import access as cohosts
+
+    event = registration.event
+    return bool(await cohosts.viewer_role(session, SimpleNamespace(id=event.id, club_id=event.club_id), user))
+
+
 async def _certificate_for(session, ticket_id: str, user):
     """The registration and its certificate design, once it holds one: by
     its public id, or by ticket id for the ticket's holder, its club or an
@@ -1214,6 +1230,14 @@ async def _certificate_for(session, ticket_id: str, user):
     registration = await _holders_registration(session, ticket_id, user)
 
     held = availability(registration)
+    if held.reason == "feedback_needed" and await _club_or_admin(session, registration, user):
+        # The club and admins see a certificate the guest has still to unlock (batch 9).
+        held = availability(registration, SimpleNamespace(certificate_after_feedback=False))
+    if held.reason == "feedback_needed":
+        raise CustomHTTPException(
+            403, message="Send your feedback for this event to unlock your certificate.",
+            error_code="CERTIFICATE_NEEDS_FEEDBACK",
+        )
     if not held.available:
         raise CustomHTTPException(
             403,

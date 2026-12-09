@@ -404,6 +404,10 @@ class PublicSurvey(BaseModel):
     first_name: str
     questions: list[dict]
     submitted: bool
+    #: Batch 9: finishing unlocks the guest's certificate ("Certificate after feedback").
+    certificate_after_feedback: bool = False
+    #: {issued, unlocked} for this guest.
+    certificate: Optional[dict] = None
 
 
 class SubmitIn(BaseModel):

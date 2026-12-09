@@ -12,6 +12,8 @@ from app.api.certificates.schemas import (
     ApplyDesignRequest,
     ApplyDesignResponse,
     CertificatePage,
+    CertificateSettings,
+    CertificateSettingsIn,
     CertificateState,
     CertificateSummary,
     FileCheck,
@@ -42,6 +44,27 @@ public_router = APIRouter(prefix="/verify")
 async def summary(session: SessionDep, user: ClubAuth, event_id: int) -> CertificateSummary:
     event = await deliveries.event_for_club(session, user, event_id)
     return CertificateSummary(**await service.summary(session, event))
+
+
+@router.get("/settings", summary="Certificate after feedback: on or off")
+async def get_settings(session: SessionDep, user: ClubAuth, event_id: int) -> CertificateSettings:
+    event = await deliveries.event_for_club(session, user, event_id)
+    on = bool(event.certificate_after_feedback)
+    return CertificateSettings(after_feedback=on, waiting_feedback=await service.waiting_feedback(session, event) if on else 0)
+
+
+@router.put("/settings", summary="Certificate after feedback: a guest's certificate unlocks once they send the feedback")
+async def put_settings(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: CertificateSettingsIn) -> CertificateSettings:
+    """Batch 9 (owner). Off by default, per event. On: an issued certificate
+    cannot be opened, downloaded, verified or sent until its guest has sent
+    this event's feedback (403 CERTIFICATE_NEEDS_FEEDBACK); sending it
+    unlocks it, and mails it at once if the club has already sent the
+    event's certificates. Guests who answered before it was turned on are
+    unlocked already. Audited (club.event.certificate_after_feedback)."""
+    event = await deliveries.event_for_club(session, user, event_id)
+    out = await service.set_after_feedback(session, event, body.after_feedback, actor=user, request=request)
+    await session.commit()
+    return CertificateSettings(**out)
 
 
 @router.post("/issue-preview", summary="Who would be issued one")
