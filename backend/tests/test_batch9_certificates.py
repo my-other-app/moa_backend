@@ -47,12 +47,12 @@ async def test_on_a_certificate_unlocks_once_the_guest_sends_feedback(client, se
     theirs = await _setup(session, past)
     eid = past["event"].id
     url = f"{API}/events/{eid}/certificates/settings"
-    assert (await client.get(url, headers=past["owner_h"])).json() == {"after_feedback": False, "waiting_feedback": 0}
+    assert (await client.get(url, headers=past["owner_h"])).json() == {"after_feedback": False, "waiting_feedback": 0, "unlocked_at": None}
     assert (await client.put(url, json={"after_feedback": True}, headers=past["h"])).status_code in (401, 403, 404)
     r = await client.put(url, json={"after_feedback": True}, headers=past["owner_h"])
     assert r.status_code == 200, r.text
     # The other guest answered already: unlocked by the backfill. Mine waits.
-    assert r.json() == {"after_feedback": True, "waiting_feedback": 1}
+    assert r.json() == {"after_feedback": True, "waiting_feedback": 1, "unlocked_at": None}
     assert await session.scalar(select(AdminAuditLogs.id).where(AdminAuditLogs.action == "club.event.certificate_after_feedback"))
     summary = (await client.get(f"{API}/events/{eid}/certificates/summary", headers=past["owner_h"])).json()
     assert summary["after_feedback"] is True and summary["waiting_feedback"] == 1

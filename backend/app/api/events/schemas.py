@@ -849,6 +849,8 @@ class EventDetailResponse(CustomBaseModel):
     paid_self_cancel_until: datetime | None = Field(None)
     # "Certificate after feedback" (batch 9): the app says "finishing unlocks your certificate".
     certificate_after_feedback: bool = Field(False)
+    # Batch 10: when the survey closed and that lock lifted for everyone; null while it holds.
+    certificate_unlocked_at: datetime | None = Field(None)
     # The admin's event page (E2, batch 9; admins only, null for everyone else):
     # confirmed and waiting counts, this event's refunds {count, amount,
     # amount_paise, this_week, by_club, by_platform}, whose Razorpay holds the

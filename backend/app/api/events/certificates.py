@@ -79,11 +79,18 @@ def _loaded_event(registration):
     return state.attrs.event.loaded_value
 
 
+def locks(event) -> bool:
+    """The event's "Certificate after feedback" lock is in force: the switch
+    is on (batch 9) and the survey has not closed yet (batch 10: the sweep
+    sets `certificate_unlocked_at`, certificates.feedback_lock)."""
+    return bool(getattr(event, "certificate_after_feedback", False)) and getattr(event, "certificate_unlocked_at", None) is None
+
+
 def waits_for_feedback(registration, event=None) -> bool:
-    """Batch 9: the event has "Certificate after feedback" on and this guest
-    has not sent its feedback yet."""
+    """Batch 9: the event's lock is in force (locks) and this guest has not
+    sent its feedback yet."""
     event = event if event is not None else _loaded_event(registration)
-    return bool(getattr(event, "certificate_after_feedback", False)) and getattr(registration, "feedback_submitted_at", None) is None
+    return locks(event) and getattr(registration, "feedback_submitted_at", None) is None
 
 
 def availability(registration, event=None) -> Availability:

@@ -49,6 +49,8 @@ class CertificateSummary(BaseModel):
     #: certificates still wait for their guest's feedback.
     after_feedback: bool = False
     waiting_feedback: int = 0
+    #: Batch 10: when the survey closed and the lock lifted for everyone; null while it holds.
+    unlocked_at: Optional[datetime] = None
 
 
 class CertificateSettingsIn(BaseModel):
@@ -60,6 +62,9 @@ class CertificateSettings(BaseModel):
     after_feedback: bool
     #: Issued certificates still waiting for their guest's feedback.
     waiting_feedback: int = 0
+    #: Batch 10: when the survey closed and the lock lifted for everyone
+    #: (7 days after it went out); null while the lock holds.
+    unlocked_at: Optional[datetime] = None
 
 
 class ApplyDesignRequest(BaseModel):

@@ -298,10 +298,14 @@ async def summary(session, event: Events) -> dict:
     pins, default_pin = await _role_pins(session, event.id)
     other_design = await _count(session, *live, EventRegistrationsLink.certificate_issued_at.isnot(None), _on_other_design(pins, default_pin))
     sends = await deliveries.summary(session, event, DeliveryKind.certificate)
+    from app.api.events.certificates import locks
+
     after = bool(getattr(event, "certificate_after_feedback", False))
     return {
         "after_feedback": after,
-        "waiting_feedback": await waiting_feedback(session, event) if after else 0,
+        # Batch 10: none wait once the survey closed (the lock lifted).
+        "waiting_feedback": await waiting_feedback(session, event) if locks(event) else 0,
+        "unlocked_at": event.certificate_unlocked_at if after else None,
         "issued": issued,
         "revoked": revoked,
         "attended": await _count(session, *live, EventRegistrationsLink.is_attended == True),  # noqa: E712
@@ -343,6 +347,9 @@ async def set_after_feedback(session, event: Events, on: bool, *, actor, request
             if isinstance(obj, R) and obj.event_id == event.id:
                 session.expire(obj, ["feedback_submitted_at"])
     event.certificate_after_feedback = bool(on)
+    if on and not was:
+        # Batch 10: turned on again, the lock is back until the survey closes (the sweep may lift it at once).
+        event.certificate_unlocked_at = None
     if was != bool(on):
         from app.api.club_ops.access import actor_of
 
@@ -353,7 +360,17 @@ async def set_after_feedback(session, event: Events, on: bool, *, actor, request
             details={"on": bool(on), **(who.details() if who is not None else {})}, request=request,
         )
     await session.flush()
-    return {"after_feedback": bool(on), "waiting_feedback": await waiting_feedback(session, event) if on else 0}
+    return settings_of_event_now(event, await waiting_feedback(session, event) if on else 0)
+
+
+def settings_of_event_now(event: Events, waiting: int) -> dict:
+    """The settings answer: the switch, who still waits, and when the survey
+    closing lifted the lock (batch 10; null while it holds)."""
+    from app.api.events.certificates import locks
+
+    on = bool(event.certificate_after_feedback)
+    return {"after_feedback": on, "waiting_feedback": waiting if locks(event) else 0,
+            "unlocked_at": event.certificate_unlocked_at if on else None}
 
 
 def _row(reg: EventRegistrationsLink, sends: list) -> dict:

@@ -374,6 +374,9 @@ async def get_event(
     data["paid_self_cancel_until"] = until.isoformat() if until is not None else None
     # Batch 9: "Certificate after feedback" -- the app says "finishing unlocks your certificate".
     data["certificate_after_feedback"] = bool(getattr(row, "certificate_after_feedback", False)) if row is not None else False
+    # Batch 10: when the survey closed and the lock lifted (the app drops the "finishing unlocks" line).
+    unlocked = getattr(row, "certificate_unlocked_at", None) if row is not None and data["certificate_after_feedback"] else None
+    data["certificate_unlocked_at"] = unlocked.isoformat() if unlocked is not None else None
     # Whether there is a quest card to ask for (app/api/quests): one cached read.
     from app.api.quests import public as quests_public
 

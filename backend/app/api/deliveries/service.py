@@ -213,12 +213,20 @@ def _eligible(kind: DeliveryKind, event=None):
     if kind is DeliveryKind.certificate:
         # Not issued one, or had it taken back: nothing to send.
         held = and_(EventRegistrationsLink.certificate_issued_at.isnot(None), EventRegistrationsLink.certificate_revoked_at.is_(None))
-        if getattr(event, "certificate_after_feedback", False):
+        from app.api.events.certificates import locks
+
+        if locks(event):
             # Batch 9: not until the guest has sent the event's feedback (sent then, live.service.save_answers).
             held = and_(held, EventRegistrationsLink.feedback_submitted_at.isnot(None))
         return held
     # A ticket, or the reminder of one.
     return EventRegistrationsLink.ticket_revoked_at.is_(None)
+
+
+def _locks(event) -> bool:
+    from app.api.events.certificates import locks
+
+    return locks(event)
 
 
 # --- queueing ---------------------------------------------------------------
@@ -696,7 +704,7 @@ async def _read(db: pipeline.Db, c: _Claim, run: _Run) -> Optional[_Ready]:
             ready.skip = "ticket revoked — reinstate it to send again"
         elif d.kind is DeliveryKind.certificate and (reg.certificate_issued_at is None or reg.certificate_revoked_at is not None):
             ready.skip = "no valid certificate — issue or reinstate it to send"
-        elif d.kind is DeliveryKind.certificate and getattr(event, "certificate_after_feedback", False) and reg.feedback_submitted_at is None:
+        elif d.kind is DeliveryKind.certificate and _locks(event) and reg.feedback_submitted_at is None:
             ready.skip = "waiting for the guest's feedback — it is sent once they send it"
         elif d.kind is DeliveryKind.reminder and event.event_datetime <= pipeline.now():
             ready.skip = "the event had started — too late for a reminder"

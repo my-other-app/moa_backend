@@ -50,7 +50,7 @@ async def summary(session: SessionDep, user: ClubAuth, event_id: int) -> Certifi
 async def get_settings(session: SessionDep, user: ClubAuth, event_id: int) -> CertificateSettings:
     event = await deliveries.event_for_club(session, user, event_id)
     on = bool(event.certificate_after_feedback)
-    return CertificateSettings(after_feedback=on, waiting_feedback=await service.waiting_feedback(session, event) if on else 0)
+    return CertificateSettings(**service.settings_of_event_now(event, await service.waiting_feedback(session, event) if on else 0))
 
 
 @router.put("/settings", summary="Certificate after feedback: a guest's certificate unlocks once they send the feedback")

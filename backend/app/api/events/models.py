@@ -97,6 +97,9 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # unlocks (to open, download, verify or be sent) only once they have sent
     # this event's feedback. Off unless the club turns it on.
     certificate_after_feedback = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    # Batch 10 (owner): when the lock above lifted for everyone because the
+    # event's survey closed (certificates.feedback_lock). Null while it holds.
+    certificate_unlocked_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # "Accept registrations paid outside MyOtherApp": the Integrations API may
     # then register someone on this paid event with a payment the club took
     # itself (app/api/partner). Recorded as external, never as our income.
@@ -275,6 +278,10 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     model_config = ConfigDict(from_attributes=True)
 
     __table_args__ = (
+        # Batch 10: the events whose certificates still wait for feedback,
+        # for the minute sweep that lifts the lock when the survey closes.
+        sa.Index("ix_events_cert_lock_open", "id",
+                 postgresql_where=sa.text("certificate_after_feedback AND certificate_unlocked_at IS NULL AND NOT is_deleted")),
         # What the public lists walk: what is on or to come, soonest first.
         # The predicate is written out, not bound, by the queries that use it
         # (see discover.service._in), so a cached generic plan can use it too.

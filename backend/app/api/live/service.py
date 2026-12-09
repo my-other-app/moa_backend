@@ -2327,7 +2327,10 @@ def certificate_state(event: Events, reg: EventRegistrationsLink) -> dict:
     """Batch 9, for the feedback forms: whether finishing unlocks the guest's
     certificate. `certificate.issued`: one is issued to them (not revoked);
     `certificate.unlocked`: they may open it now."""
-    after = bool(getattr(event, "certificate_after_feedback", False))
+    from app.api.events.certificates import locks
+
+    # Batch 10: false once the survey closed and the lock lifted for everyone.
+    after = locks(event)
     issued = reg.certificate_issued_at is not None and reg.certificate_revoked_at is None
     return {"certificate_after_feedback": after,
             "certificate": {"issued": issued, "unlocked": issued and (not after or reg.feedback_submitted_at is not None)}}
@@ -2385,8 +2388,9 @@ async def save_answers(session, event: Events, reg: EventRegistrationsLink, answ
 
     await quests.touch(session, event.id, ("feedback",), registration_id=reg.id)
     await session.commit()
-    unlocked = bool(getattr(event, "certificate_after_feedback", False) and reg.certificate_issued_at is not None
-                    and reg.certificate_revoked_at is None)
+    from app.api.events.certificates import locks
+
+    unlocked = bool(locks(event) and reg.certificate_issued_at is not None and reg.certificate_revoked_at is None)
     if first and unlocked:
         await send_unlocked_certificate(session, event, reg)
     return {"submitted": True, "certificate_unlocked": unlocked}
@@ -2505,6 +2509,12 @@ async def sweep_loop(interval: int = 60) -> None:
                         n = await sweep(session)
                         if n:
                             logger.info("feedback sweep sent %d survey(s)", n)
+                        # Batch 10: certificates waiting for feedback unlock when the survey closes.
+                        from app.api.certificates import feedback_lock
+
+                        u = await feedback_lock.sweep(session, now_utc())
+                        if u:
+                            logger.info("certificate lock lifted on %d event(s)", u)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
