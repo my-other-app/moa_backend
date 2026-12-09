@@ -66,4 +66,8 @@ class Organizations(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         ),
         # The picker's list and the admin's, both by name.
         sa.Index("ix_organizations_name", "name", postgresql_where=sa.text("NOT is_deleted")),
+        # Batch 9: an event's guests whose college matches no organisation (E2 guest fixes).
+        sa.Index("ix_organizations_name_lower", sa.text("lower(btrim(name))"), postgresql_where=sa.text("NOT is_deleted")),
+        sa.Index("ix_organizations_short_name_lower", sa.text("lower(short_name)"),
+                 postgresql_where=sa.text("NOT is_deleted AND short_name IS NOT NULL")),
     )

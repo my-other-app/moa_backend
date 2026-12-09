@@ -1,4 +1,4 @@
-from pydantic import BaseModel
+from pydantic import BaseModel, Field
 from typing import List
 from fastapi import APIRouter, Depends, Query, Request
 
@@ -279,6 +279,43 @@ async def restore_organization_endpoint(
     )
     await session.commit()
     return org
+
+
+class OrgShortCityIn(BaseModel):
+    """Batch 9: send a field to set it; an empty string clears it (the club
+    checks then derive initials from the name). Left out: unchanged."""
+    short_name: str | None = Field(None, max_length=30)
+    city: str | None = Field(None, max_length=80)
+
+
+@router.patch("/admin/{id}/details", summary="Set an organisation's short name and city (admin, audited)")
+async def set_org_short_city(id: int, body: OrgShortCityIn, session: SessionDep, user: ContentAuth, request: Request) -> dict:
+    """Batch 9 (owner's call, 9 Dec): admins fill `short_name` ("CET") and
+    `city` for Figma's "CET · Thiruvananthapuram". Content or owner role.
+    Audited as `org.short_city` with what changed, from and to; sending the
+    same values again writes nothing."""
+    from sqlalchemy import select
+
+    from app.api.orgs.models import Organizations
+    from app.response import CustomHTTPException
+
+    org = await session.scalar(select(Organizations).where(Organizations.id == id, Organizations.is_deleted == False))  # noqa: E712
+    if org is None:
+        raise CustomHTTPException(404, message="Organisation not found", error_code="ORG_NOT_FOUND")
+    sent = body.model_dump(exclude_unset=True)
+    changes = {}
+    for key in ("short_name", "city"):
+        if key not in sent:
+            continue
+        value = " ".join((sent[key] or "").split()) or None
+        if value != getattr(org, key):
+            changes[key] = {"from": getattr(org, key), "to": value}
+            setattr(org, key, value)
+    if changes:
+        await audit.record(session, actor=user, action="org.short_city", entity_type="org", entity_id=id,
+                           summary=f"Edited the short name / city of {org.name}"[:255], details=changes, request=request)
+        await session.commit()
+    return {"id": org.id, "name": org.name, "short_name": org.short_name, "city": org.city, "changed": sorted(changes)}
 
 
 @router.get("/{id}", summary="Get one organization")
