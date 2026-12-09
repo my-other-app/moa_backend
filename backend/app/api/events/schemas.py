@@ -1038,6 +1038,13 @@ class TicketDetailsResponse(CustomBaseModel):
     #: While the club asks the holder for answers they're missing:
     #: {"count", "url", "deadline"}; null otherwise (app/api/missing_answers).
     answers_needed: dict | None = None
+    #: The holder only (null for the club, co-hosts and admins): whether
+    #: "Cancel my ticket" works now (POST /tickets/cancel/mine/{code}), the
+    #: last moment it does, and the refusal code when it doesn't (paid,
+    #: started, checked_in, already_cancelled, not_allowed, deadline).
+    can_cancel: bool | None = None
+    cancel_deadline: datetime | None = None
+    cancel_refusal: str | None = None
 
 
 # ─── Networking Discovery ─────────────────────────────────────────────

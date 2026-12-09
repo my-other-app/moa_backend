@@ -8,7 +8,7 @@ from pydantic import BaseModel, Field
 
 from app.api.events.access import is_admin_user
 from app.api.ticket_cancel import service
-from app.core.auth.dependencies import ClubAuth
+from app.core.auth.dependencies import ClubAuth, DependsAuth
 from app.core.rate_limit import limiter
 from app.db.core import SessionDep
 
@@ -37,6 +37,24 @@ async def cancel_preview(request: Request, session: SessionDep, token: str) -> d
 @limiter.limit("10/minute")
 async def cancel_ticket(request: Request, session: SessionDep, token: str, body: Optional[CancelIn] = None) -> dict:
     return await service.cancel(session, token, body.reason if body is not None else None)
+
+
+@router.get("/mine/{ticket_code}", summary="The signed-in owner's ticket: can it be given back, and what comes back")
+@limiter.limit("30/minute")
+async def cancel_mine_preview(request: Request, session: SessionDep, user: DependsAuth, ticket_code: str) -> dict:
+    """The app's ticket ⋮ "Cancel my ticket": the link's preview, for the
+    ticket's own holder by its code (no email token). 404 for anyone else's."""
+    return await service.preview_mine(session, user.id, ticket_code)
+
+
+@router.post("/mine/{ticket_code}", summary="The signed-in owner gives their ticket back (same rules as the link)")
+@limiter.limit("10/minute")
+async def cancel_mine(request: Request, session: SessionDep, user: DependsAuth, ticket_code: str,
+                      body: Optional[CancelIn] = None) -> dict:
+    """As POST /tickets/cancel/{token}: free tickets, or paid ones under the
+    club's paid self-cancel (refunded less the gateway's fee); 409 with the
+    reason code otherwise."""
+    return await service.cancel_mine(session, user.id, ticket_code, body.reason if body is not None else None)
 
 
 @club_router.get("/{event_id}/cancellations", summary="Tickets the guests gave back themselves, newest first")

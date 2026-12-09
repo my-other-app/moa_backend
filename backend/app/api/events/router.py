@@ -936,6 +936,13 @@ async def get_ticket(
     # only thing a guest reading the link from their email can ask -- there
     # is no list for them -- so without this they were told nothing.
     data["ticket_revoked"] = is_revoked(result)
+    # The holder's "Cancel my ticket" (batch 10, POST /tickets/cancel/mine/{code}):
+    # whether it may be given back now, until when, and why not. Null for anyone else.
+    data["can_cancel"] = data["cancel_deadline"] = data["cancel_refusal"] = None
+    if user is not None and result.user_id == user.id and result.event is not None:
+        from app.api.ticket_cancel import service as ticket_cancel
+
+        data.update(jsonable_encoder(await ticket_cancel.owner_flags(session, result, result.event)))
     # The certificate's public page, once issued and not revoked, by its
     # own public id: where an old /certificates/{ticket id} address sends
     # its holder (the site reads this, signed in as them).

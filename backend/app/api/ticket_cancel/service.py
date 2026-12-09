@@ -106,7 +106,10 @@ def mask_code(code: Optional[str]) -> Optional[str]:
 
 
 async def _load(session, token: str, *, lock: bool = False):
-    rid = registration_id_of(token)
+    return await _load_id(session, registration_id_of(token), lock=lock)
+
+
+async def _load_id(session, rid, *, lock: bool = False):
     if rid is None:
         return None, None
     q = (
@@ -183,8 +186,22 @@ async def _fee_paise(session, log, order) -> int:
     return max(0, min(int(fee), amount))
 
 
+def _rupees(paise: int) -> str:
+    whole, part = divmod(int(paise), 100)
+    return f"₹{whole:,}" + (f".{part:02d}" if part else "")
+
+
+def fee_note(fee_paise: int, refund_paise: int) -> str:
+    """The line both the page and the app show under a paid ticket's refund."""
+    if fee_paise <= 0:
+        return f"{_rupees(refund_paise)} comes back to the account you paid from."
+    return (f"{_rupees(refund_paise)} comes back to the account you paid from. "
+            f"The payment gateway's fee of {_rupees(fee_paise)} is kept: it is not returned by the gateway.")
+
+
 async def refund_quote(session, reg) -> Optional[dict]:
-    """What a paid self-cancel gives back: paid, the fee kept, the refund (rupees)."""
+    """What a paid self-cancel gives back: paid, the fee kept, the refund
+    (rupees), and the "gateway fee kept" line (`note`, batch 10)."""
     from app.core import money
 
     paid = await _captured(session, reg)
@@ -194,8 +211,9 @@ async def refund_quote(session, reg) -> Optional[dict]:
     fee = 0
     for log, order in paid:
         fee += await _fee_paise(session, log, order)
+    back = max(0, total - fee)
     return {"paid": float(money.from_paise(total)), "fee": float(money.from_paise(fee)),
-            "refund": float(money.from_paise(max(0, total - fee)))}
+            "refund": float(money.from_paise(back)), "note": fee_note(fee, back)}
 
 
 async def _paid(session, reg: EventRegistrationsLink) -> bool:
@@ -250,9 +268,24 @@ def _poster(event: Events) -> Optional[str]:
     return (p or {}).get("medium") or (p or {}).get("original")
 
 
+def cancel_deadline(reg, event) -> Optional[datetime]:
+    """The last moment this ticket may be given back: a paid one's club
+    deadline when set (it is before the start), else the event's start."""
+    if event is None:
+        return None
+    if reg is not None and reg.is_paid and event.paid_self_cancel and event.paid_self_cancel_until is not None:
+        return event.paid_self_cancel_until
+    return event.event_datetime
+
+
 async def preview(session, token: str) -> dict:
     reg, event = await _load(session, token)
+    return await _preview(session, reg, event)
+
+
+async def _preview(session, reg, event) -> dict:
     reason = await refusal(session, reg, event)
+    deadline = cancel_deadline(reg, event) if reason is None else None
     return {
         "event": {
             "id": event.id, "name": event.name, "slug": event.slug,
@@ -266,16 +299,22 @@ async def preview(session, token: str) -> dict:
         "refund": await refund_quote(session, reg) if reason is None and reg is not None and reg.is_paid else None,
         "paid_cancel_until": event.paid_self_cancel_until.isoformat()
         if event is not None and event.paid_self_cancel and event.paid_self_cancel_until else None,
+        "cancel_deadline": deadline.isoformat() if deadline else None,
         "organiser_email": _organiser_email(event),
     }
 
 
 async def cancel(session, token: str, reason_text: Optional[str]) -> dict:
     """Give the ticket back, or 409 with why not (the reason code as error_code)."""
+    return await cancel_registration(session, registration_id_of(token), reason_text)
+
+
+async def cancel_registration(session, rid, reason_text: Optional[str]) -> dict:
+    """The link's cancel and the signed-in owner's, one path (batch 10)."""
     from app.api.club_alerts import service as club_alerts
     from app.api.events.registration import service as registrations
 
-    reg, event = await _load(session, token, lock=True)
+    reg, event = await _load_id(session, rid, lock=True)
     reason = await refusal(session, reg, event)
     if reason is not None:
         raise CustomHTTPException(
@@ -286,7 +325,7 @@ async def cancel(session, token: str, reason_text: Optional[str]) -> dict:
     refunded = None
     if reg.is_paid:
         refunded = await _refund_paid(session, reg, event, note)
-        reg, event = await _load(session, token, lock=True)
+        reg, event = await _load_id(session, rid, lock=True)
     session.add(TicketCancellations(
         registration_id=reg.id, event_id=event.id, user_id=reg.user_id, full_name=reg.full_name, email=reg.email,
         ticket_id=reg.ticket_id, reason=note, cancelled_at=_now(),
@@ -350,6 +389,38 @@ async def _refund_paid(session, reg, event, note: Optional[str]) -> dict:
             log.refund_method = "self_cancel"
             await session.commit()
     return {"refund": float(money.from_paise(back)), "fee": float(money.from_paise(kept))}
+
+
+async def owned_registration_id(session, user_id: int, ticket_code: str):
+    """The signed-in caller's own ticket by its code (given back ones
+    included, so a second press says so); 404 for anyone else's, so a code
+    tells a stranger nothing."""
+    rid = await session.scalar(
+        select(EventRegistrationsLink.id)
+        .where(EventRegistrationsLink.ticket_id == (ticket_code or "").strip()[:60],
+               EventRegistrationsLink.user_id == user_id)
+        .execution_options(include_deleted=True).limit(1)
+    )
+    if rid is None:
+        raise CustomHTTPException(404, message="Ticket not found", error_code="TICKET_NOT_FOUND")
+    return rid
+
+
+async def preview_mine(session, user_id: int, ticket_code: str) -> dict:
+    reg, event = await _load_id(session, await owned_registration_id(session, user_id, ticket_code))
+    return await _preview(session, reg, event)
+
+
+async def cancel_mine(session, user_id: int, ticket_code: str, reason_text: Optional[str]) -> dict:
+    return await cancel_registration(session, await owned_registration_id(session, user_id, ticket_code), reason_text)
+
+
+async def owner_flags(session, reg, event) -> dict:
+    """`can_cancel` / `cancel_deadline` / `cancel_refusal` for the ticket's
+    own page (GET /events/tickets/{code}, the owner only)."""
+    reason = await refusal(session, reg, event)
+    deadline = cancel_deadline(reg, event) if reason is None else None
+    return {"can_cancel": reason is None, "cancel_deadline": deadline, "cancel_refusal": reason}
 
 
 async def given_back(session, event_id: int, *, limit: int = 500) -> list[dict]:

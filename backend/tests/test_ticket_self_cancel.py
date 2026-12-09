@@ -346,7 +346,9 @@ async def test_a_paid_ticket_is_given_back_less_the_fee_through_the_clubs_razorp
     own.holds(own_pay.log)
     own_token = cancelling.token_for(own_pay.reg.id)
     view = (await client.get(f"{API}/tickets/cancel/{own_token}")).json()
-    assert view["cancellable"] is True and view["refund"] == {"paid": 500.0, "fee": 11.8, "refund": 488.2}
+    assert view["cancellable"] is True
+    assert {k: view["refund"][k] for k in ("paid", "fee", "refund")} == {"paid": 500.0, "fee": 11.8, "refund": 488.2}
+    assert "kept" in view["refund"]["note"]
 
     done = await client.post(f"{API}/tickets/cancel/{own_token}", json={"reason": "Exams"})
     assert done.status_code == 200, done.text
