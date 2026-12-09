@@ -135,11 +135,19 @@ class PaymentRefunds(AbstractSQLModel):
     reason = Column(String(300), nullable=False)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     created_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()"))
+    #: Batch 9: the admin drawer's own id for this refund. Sending it again
+    #: answers with the first refund instead of refunding twice.
+    client_ref = Column(String(64), nullable=True)
 
     __table_args__ = (
         sa.CheckConstraint("amount > 0", name="ck_payment_refunds_amount_positive"),
         # "Refunds this week" on the admin's events page (batch 6, D15).
         sa.Index("ix_payment_refunds_created", "created_at"),
+        # Batch 9: one refund per drawer request (b9_admin_refunds).
+        sa.Index("uq_payment_refunds_client_ref", "payment_log_id", "client_ref", unique=True,
+                 postgresql_where=sa.text("client_ref IS NOT NULL")),
+        # Batch 9: an event's refunds on the admin's event page (E2), by registration.
+        sa.Index("ix_payment_refunds_registration", "registration_id", postgresql_where=sa.text("registration_id IS NOT NULL")),
     )
 
 

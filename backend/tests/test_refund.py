@@ -69,7 +69,7 @@ async def test_admin_refund_blocks_checkin(
     assert add_volunteer.status_code == 200
 
     refund_response = await client.post(
-        f"/api/v1/payments/logs/{payment.id}/refund", headers=auth_header(await mint_token(admin))
+        f"/api/v1/payments/logs/{payment.id}/refund", headers=auth_header(await mint_token(admin)), json={"reason": "Guest asked"}
     )
     assert refund_response.status_code == 200
     assert refund_response.json()["payment_status"] == "refunded"

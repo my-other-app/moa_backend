@@ -181,9 +181,9 @@ async def test_refunding_a_refunded_payment_again_is_a_409(
 ):
     _, log, pay = await _captured(session, rzp_fake, make_club, make_event, make_user, make_registration)
     h = auth_header(await mint_token(await make_admin(email=f"edges-admin{next(_n)}@example.com")))
-    first = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h)
+    first = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h, json={"reason": "Guest asked"})
     assert first.status_code == 200 and first.json()["payment_status"] == "refunded", first.text
-    again = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h)
+    again = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h, json={"reason": "Guest asked"})
     assert again.status_code == 409 and again.json()["error_code"] == "ALREADY_REFUNDED", again.text
     assert rzp_fake.refunded() == [pay["id"]]
 
@@ -205,7 +205,7 @@ async def test_a_refund_razorpay_refuses_because_another_got_there_first_is_a_40
 
     rzp_fake.payment.refund = refused
     h = auth_header(await mint_token(await make_admin(email=f"edges-admin{next(_n)}@example.com")))
-    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h)
+    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h, json={"reason": "Guest asked"})
     assert r.status_code == 409 and r.json()["error_code"] == "ALREADY_REFUNDED", r.text
     row = await session.scalar(select(PaymentLogs).where(PaymentLogs.id == log.id).execution_options(populate_existing=True))
     assert row.status == PaymentStatus.refunded
@@ -215,7 +215,7 @@ async def test_a_refund_razorpay_refuses_because_another_got_there_first_is_a_40
     assert paid is False
     assert await _refund_postings(session, pay["id"]) == 1
     # And again: still the 409, still one refund in the ledger.
-    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h)
+    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h, json={"reason": "Guest asked"})
     assert r.status_code == 409, r.text
     assert await _refund_postings(session, pay["id"]) == 1
 
@@ -232,7 +232,7 @@ async def test_a_refund_razorpay_refuses_for_another_reason_is_a_502_and_changes
 
     rzp_fake.payment.refund = refused
     h = auth_header(await mint_token(await make_admin(email=f"edges-admin{next(_n)}@example.com")))
-    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h)
+    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h, json={"reason": "Guest asked"})
     assert r.status_code == 502 and r.json()["error_code"] == "REFUND_FAILED", r.text
     row = await session.scalar(select(PaymentLogs).where(PaymentLogs.id == log.id).execution_options(populate_existing=True))
     assert row.status == PaymentStatus.captured

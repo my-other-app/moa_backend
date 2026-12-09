@@ -16,9 +16,19 @@ took the refund. What changed is posted to the money ledger in the same
 transaction (ledger.service.partial_refund, sync_registration) and written
 to the admin audit log. MANAGE_MONEY for every refund; any admin may look.
 
-Batch 4 H (owner: "clubs refund"): the ticket and store refunds answer 403
-CLUBS_REFUND while the runtime setting `admin_ticket_refunds` is off (its
-default). A plan subscription's charge stays refundable: platform money.
+Batch 9 (owner, 8-9 Dec), replacing batch 4 H's "clubs refund": an admin
+with the money role (owner or finance) may refund a ticket or store payment
+taken through MyOtherApp's own Razorpay, with a reason. It comes off the
+club's next payout (posted to the batch 7 balance at once, under the keys the
+sync uses) and is audited. A payment taken on the club's own Razorpay still
+answers 403 CLUBS_REFUND, as does every ticket and store refund while the
+runtime switch `admin_ticket_refunds` is off (its default is now on). A plan
+subscription's charge stays refundable: platform money.
+
+Idempotent: the drawer sends its own `client_ref`; the same one again answers
+with the first refund. Two admins at once cannot both take the last rupees:
+the amount is spoken for (a row of kind ASKING) under the payment's row lock
+before Razorpay is asked, and the row is removed if Razorpay refuses.
 
 The `refund.processed` webhook that follows a partial refund changes
 nothing: a ticket payment is only taken back by it once Razorpay holds it
@@ -28,6 +38,7 @@ one this already wrote.
 from __future__ import annotations
 
 import logging
+from datetime import datetime, timedelta, timezone
 from decimal import Decimal
 from typing import Literal, Optional
 from uuid import UUID
@@ -72,6 +83,23 @@ class PaymentRefundIn(BaseModel):
     amount: Optional[Decimal] = Field(None, gt=0, max_digits=10, decimal_places=2)
     store_order_id: Optional[UUID] = None
     reason: str = Field(..., min_length=3, max_length=300)
+    #: Batch 9: the drawer's own id for this refund; the same one again answers with the first.
+    client_ref: Optional[str] = Field(None, min_length=8, max_length=64, pattern=r"^[A-Za-z0-9_.:-]+$")
+
+
+#: A refund being asked of Razorpay right now (batch 9): its amount is spoken
+#: for. One left behind by a worker that died stops counting after ASKING_FOR.
+ASKING = "asking"
+ASKING_FOR = timedelta(minutes=15)
+
+PAYOUT_LINE_TEXT = "Taken from the club's next payout"
+
+
+def _counted():
+    """The admin refunds that count as given back: done, or being asked now."""
+    from sqlalchemy import or_
+
+    return or_(PaymentRefunds.kind != ASKING, PaymentRefunds.created_at > datetime.now(timezone.utc) - ASKING_FOR)
 
 
 class ChargeRefundIn(BaseModel):
@@ -97,7 +125,7 @@ async def refunded_so_far(session, log_id) -> Decimal:
     from app.api.club_ops.models import PENDING, PROCESSING, SUCCEEDED, ClubRefunds
 
     admin = await session.scalar(
-        select(func.coalesce(func.sum(PaymentRefunds.amount), 0)).where(PaymentRefunds.payment_log_id == log_id)
+        select(func.coalesce(func.sum(PaymentRefunds.amount), 0)).where(PaymentRefunds.payment_log_id == log_id, _counted())
     )
     club = await session.scalar(
         select(func.coalesce(func.sum(ClubRefunds.amount), 0)).where(
@@ -137,7 +165,8 @@ async def payment_detail(session, log_id) -> dict:
                    "refundable": o.status in TAKEN and log.status == PaymentStatus.captured and money.rupees(o.total) <= refundable}
                   for o in rows]
     refunds = (await session.scalars(
-        select(PaymentRefunds).where(PaymentRefunds.payment_log_id == log.id).order_by(PaymentRefunds.created_at)
+        select(PaymentRefunds).where(PaymentRefunds.payment_log_id == log.id, PaymentRefunds.kind != ASKING)
+        .order_by(PaymentRefunds.created_at)
     )).all()
     names = await _names(session, {r.created_by for r in refunds})
     return {
@@ -153,7 +182,38 @@ async def payment_detail(session, log_id) -> dict:
         "refunds": [{"id": r.id, "kind": r.kind, "amount": _f(r.amount), "reason": r.reason,
                      "razorpay_refund_id": r.razorpay_refund_id, "created_at": _iso(r.created_at),
                      "by": names.get(r.created_by)} for r in refunds],
+        # Batch 9: whether an admin may refund it, and where the money comes from.
+        "admin_refund": await refund_preview(session, log, reg),
     }
+
+
+async def refund_preview(session, log: PaymentLogs, reg=None) -> dict:
+    """The drawer's refund note (batch 9). `allowed` false with `refused`
+    CLUBS_REFUND for a payment on the club's own Razorpay (`own_keys`) or
+    while admin refunds are switched off. For a payment on MyOtherApp's
+    Razorpay for a club's event, `payout.text` is "Taken from the club's next
+    payout"; `payout.line` says whether the event's money was already
+    released (taken_from_next_payout) or is still held for this event
+    (comes_off_this_event_payout) -- either way the club's payout is less."""
+    from app.api.club_ops.access import admin_refunds_on, on_club_keys
+
+    own = on_club_keys(log.order)
+    out = {"allowed": not own and admin_refunds_on(), "refused": None, "own_keys": own,
+           "gateway": "club" if own else "platform", "reason_required": True, "payout": None}
+    if own or not admin_refunds_on():
+        out["refused"] = "CLUBS_REFUND"
+        return out
+    event = None
+    if reg is not None:
+        from app.api.events.models import Events
+
+        event = await session.scalar(select(Events).where(Events.id == reg.event_id).execution_options(include_deleted=True))
+    if event is not None and event.club_id is not None:
+        from app.api.club_balance import service as balance
+
+        line = await balance.event_paid_out_line(session, event)
+        out["payout"] = {**line, "club_id": event.club_id, "text": PAYOUT_LINE_TEXT}
+    return out
 
 
 @router.get("/payments/{log_id}", summary="What can be refunded of a payment, and what was (admin)")
@@ -168,13 +228,26 @@ def _razorpay_refused(exc: Exception) -> CustomHTTPException:
 
 @router.post("/payments/{log_id}", summary="Refund part of a payment: some of the ticket, one store order, or the rest (money)")
 async def refund_payment_part(log_id: UUID, body: PaymentRefundIn, session: SessionDep, user: MoneyAuth, request: Request) -> dict:
+    """Owner or finance (MoneyAuth), with a reason. Platform payments only:
+    one taken on the club's own Razorpay answers 403 CLUBS_REFUND (batch 9).
+    Comes off the club's next payout; audited as `payment.refund_part`."""
     from app.api.club_ops.access import refuse_admin_refund
     from app.api.payment_gateways import service as gateways
     from app.api.payments import service as payments
     from app.api.payments.handlers import registration_for_order
 
-    refuse_admin_refund()  # batch 4 H: clubs refund their guests (403 CLUBS_REFUND)
     log = await _log(session, log_id)
+    refuse_admin_refund(log.order)  # batch 9: own-key payments are the club's (403 CLUBS_REFUND)
+    if body.client_ref:
+        first = await session.scalar(select(PaymentRefunds).where(
+            PaymentRefunds.payment_log_id == log.id, PaymentRefunds.client_ref == body.client_ref))
+        if first is not None:
+            if first.kind == ASKING:
+                raise CustomHTTPException(409, message="This refund is being asked of Razorpay right now.", error_code="REFUND_IN_PROGRESS")
+            return await payment_detail(session, log_id)
+    # Held while the amount is worked out and spoken for: a second refund of
+    # the same payment waits here, then sees this one's amount taken.
+    log = await _log(session, log_id, lock=True)
     if log.status != PaymentStatus.captured:
         raise CustomHTTPException(409, message="Only a captured payment can be refunded", error_code="NOT_REFUNDABLE")
     reg = await registration_for_order(session, log.order)
@@ -213,10 +286,24 @@ async def refund_payment_part(log_id: UUID, body: PaymentRefundIn, session: Sess
         kind_done = "rest"
     else:
         kind_done = kind
+    club_id = None
+    if reg is not None:
+        from app.api.events.models import Events
+
+        club_id = await session.scalar(select(Events.club_id).where(Events.id == reg.event_id).execution_options(include_deleted=True))
+    row = PaymentRefunds(
+        payment_log_id=log.id, razorpay_payment_id=log.razorpay_payment_id, razorpay_refund_id=None, kind=ASKING,
+        store_order_id=store_order.id if store_order is not None else None,
+        registration_id=reg.id if reg is not None else None, club_id=club_id, amount=amount, reason=body.reason.strip(),
+        created_by=user.id, client_ref=body.client_ref,
+    )
+    session.add(row)
+    await session.flush()
+    row_id = row.id
     account = await gateways.for_order(session, log.order)
     payment_id = log.razorpay_payment_id
     paise = money.to_paise(amount)
-    # Nothing held while Razorpay answers.
+    # The amount is spoken for; nothing is held while Razorpay answers.
     await session.commit()
     try:
         answer = await rzp.call(account.client.payment.refund, payment_id, {
@@ -224,20 +311,20 @@ async def refund_payment_part(log_id: UUID, body: PaymentRefundIn, session: Sess
         })
     except Exception as exc:  # noqa: BLE001 - nothing was changed; the admin is told why
         logger.warning("Admin refund of %s on %s refused: %s", paise, payment_id, type(exc).__name__)
+        from sqlalchemy import delete
+
+        await session.execute(delete(PaymentRefunds).where(PaymentRefunds.id == row_id, PaymentRefunds.kind == ASKING))
+        await session.commit()
         raise _razorpay_refused(exc)
     refund_id = payments._refund_id(answer)
 
     log = await _log(session, log_id, lock=True)
-    row = PaymentRefunds(
-        payment_log_id=log.id, razorpay_payment_id=payment_id, razorpay_refund_id=refund_id, kind=kind_done,
-        store_order_id=store_order.id if store_order is not None else None,
-        registration_id=reg.id if reg is not None else None, amount=amount, reason=body.reason.strip(), created_by=user.id,
-    )
-    if reg is not None:
-        from app.api.events.models import Events
-
-        row.club_id = await session.scalar(select(Events.club_id).where(Events.id == reg.event_id))
-    session.add(row)
+    row = await session.scalar(select(PaymentRefunds).where(PaymentRefunds.id == row_id).with_for_update()
+                               .execution_options(populate_existing=True))
+    row.kind = kind_done
+    row.razorpay_refund_id = refund_id
+    # When Razorpay took it: the balance sync reads admin refunds by this.
+    row.created_at = datetime.now(timezone.utc)
     await session.flush()
     if kind_done == "rest":
         if log.status == PaymentStatus.captured:
@@ -246,11 +333,18 @@ async def refund_payment_part(log_id: UUID, body: PaymentRefundIn, session: Sess
     elif log.status == PaymentStatus.captured:
         await _apply_part(session, log, kind=kind_done, amount=amount, store_order_id=row.store_order_id,
                           refund_id=refund_id or f"admin:{row.id}")
+    # Off the club's next payout now, not at the next sync (batch 9).
+    from app.api.club_balance import service as balance
+
+    await balance.post_payment_now(session, log.id)
+    preview = await refund_preview(session, log, reg)
     await audit.record(
         session, actor=user, action="payment.refund_part", entity_type="payment", entity_id=log.id,
         summary=f"Refunded ₹{amount} of {payment_id} ({kind_done})"[:255],
-        details={"amount": str(amount), "kind": kind_done, "razorpay_payment_id": payment_id, "refund_id": refund_id,
-                 "store_order_id": str(row.store_order_id) if row.store_order_id else None, "reason": row.reason},
+        details={"amount": str(amount), "amount_paise": paise, "kind": kind_done, "razorpay_payment_id": payment_id,
+                 "refund_id": refund_id, "store_order_id": str(row.store_order_id) if row.store_order_id else None,
+                 "reason": row.reason, "club_id": club_id, "client_ref": body.client_ref,
+                 "payout_line": (preview.get("payout") or {}).get("line")},
         request=request,
     )
     await session.commit()

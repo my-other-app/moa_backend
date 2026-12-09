@@ -279,6 +279,42 @@ async def _post_payments(session, rows) -> int:
     return len(await post(session, out))
 
 
+def _admin_refunds_query():
+    """An admin's refunds that Razorpay took, of payments on the platform's account for a club's event."""
+    return (
+        select(PaymentRefunds.id, PaymentRefunds.amount, PaymentRefunds.created_at, PaymentRefunds.payment_log_id,
+               PaymentRefunds.razorpay_payment_id, Events.id.label("event_id"), Events.club_id,
+               PaymentRefunds.created_at.label("wm_at"), PaymentRefunds.id.label("wm_id"))
+        .join(PaymentLogs, PaymentLogs.id == PaymentRefunds.payment_log_id)
+        .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
+        .join(Events, Events.id == _event_of_order())
+        .where(PaymentRefunds.razorpay_refund_id.isnot(None), PaymentOrders.payment_gateway_id.is_(None), Events.club_id.isnot(None))
+        .execution_options(include_deleted=True)
+    )
+
+
+async def _post_admin_refunds(session, rows) -> int:
+    return len(await post(session, [{
+        "entry_key": f"refund:admin:{r.id}", "kind": REFUND, "amount_paise": -paise(r.amount), "club_id": r.club_id,
+        "event_id": r.event_id, "payment_log_id": r.payment_log_id, "razorpay_payment_id": r.razorpay_payment_id,
+        "source": "payment_refunds", "source_id": str(r.id), "occurred_at": _aware(r.created_at),
+    } for r in rows if paise(r.amount) > 0]))
+
+
+async def post_payment_now(session, log_id) -> int:
+    """Batch 9: an admin's refund comes off the club's balance at once, not
+    at the next 5-minute sync. Posts what the sync would for this one
+    payment (its sale, fee and commission if not yet there, the admin's
+    refunds of it, and the rest when it is refunded in full), under the same
+    keys, so the sync posting it again adds nothing. Platform payments only:
+    a club's own-key payment matches nothing. The caller commits."""
+    rows = (await session.execute(_platform_payments().where(PaymentLogs.id == log_id))).all()
+    n = await _post_payments(session, rows)
+    n += await _post_admin_refunds(session, (await session.execute(
+        _admin_refunds_query().where(PaymentRefunds.payment_log_id == log_id))).all())
+    return n
+
+
 async def _walk(session, state: dict, key: str, query, at_col, id_col, id_kind: str, handle, now: datetime) -> int:
     """Reads `query` past the step's watermark in (at, id) order, BATCH rows
     at a time, and hands each batch to `handle`. Caught up, it reads again
@@ -349,25 +385,11 @@ async def sync(session, now: Optional[datetime] = None) -> dict:
     done["club_refunds"] = await _walk(session, state, "club_refunds", crq, ClubRefunds.processed_at, ClubRefunds.id, "uuid",
                                        club_refunds, now)
 
-    # An admin's part refunds.
-    arq = (
-        select(PaymentRefunds.id, PaymentRefunds.amount, PaymentRefunds.created_at, PaymentRefunds.payment_log_id,
-               PaymentRefunds.razorpay_payment_id, Events.id.label("event_id"), Events.club_id,
-               PaymentRefunds.created_at.label("wm_at"), PaymentRefunds.id.label("wm_id"))
-        .join(PaymentLogs, PaymentLogs.id == PaymentRefunds.payment_log_id)
-        .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
-        .join(Events, Events.id == _event_of_order())
-        .where(PaymentRefunds.razorpay_refund_id.isnot(None), PaymentOrders.payment_gateway_id.is_(None), Events.club_id.isnot(None))
-        .execution_options(include_deleted=True)
-    )
-
+    # An admin's refunds (in part, and since batch 9 the rest in full too).
     async def admin_refunds(rows):
-        return len(await post(session, [{
-            "entry_key": f"refund:admin:{r.id}", "kind": REFUND, "amount_paise": -paise(r.amount), "club_id": r.club_id,
-            "event_id": r.event_id, "payment_log_id": r.payment_log_id, "razorpay_payment_id": r.razorpay_payment_id,
-            "source": "payment_refunds", "source_id": str(r.id), "occurred_at": _aware(r.created_at),
-        } for r in rows if paise(r.amount) > 0]))
+        return await _post_admin_refunds(session, rows)
 
+    arq = _admin_refunds_query()
     done["admin_refunds"] = await _walk(session, state, "admin_refunds", arq, PaymentRefunds.created_at, PaymentRefunds.id, "int",
                                         admin_refunds, now)
 

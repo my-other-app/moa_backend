@@ -656,3 +656,14 @@ def admin_refunds_on():
     runtime._apply_values({"admin_ticket_refunds": True})
     yield
     runtime.reset_for_tests()
+
+
+@pytest.fixture
+def admin_refunds_off():
+    """The owner's off switch for admin ticket and store refunds (batch 9
+    turned its default on)."""
+    from app.api.admin_ops import runtime
+
+    runtime._apply_values({"admin_ticket_refunds": False})
+    yield
+    runtime.reset_for_tests()

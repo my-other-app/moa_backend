@@ -128,7 +128,7 @@ async def test_the_existing_full_refund_asks_razorpay_only_for_what_is_left(clie
     monkeypatch.setattr(payments_service.razorpay_client.payment, "refund", fake)
     log = paid["log"]
     await client.post(f"{API}/admin/refunds/payments/{log.id}", json={"kind": "ticket", "amount": "50", "reason": "goodwill"}, headers=h["owner"])
-    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h["owner"])
+    r = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=h["owner"], json={"reason": "Guest asked"})
     assert r.status_code == 200, r.text
     assert fake.calls[-1] == (log.razorpay_payment_id, {"amount": 65000})
     assert await _gateway_paise(session, log.razorpay_payment_id) == 0

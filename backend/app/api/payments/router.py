@@ -178,18 +178,40 @@ async def verify_payment(
     }
 
 
+class AdminRefundIn(CustomBaseModel):
+    #: Batch 9: required (owner). Optional in the model so a missing one is 422 REASON_REQUIRED, said plainly.
+    reason: str | None = Field(None, max_length=300)
+
+
 @router.post("/logs/{payment_log_id}/refund", summary="Refund a captured payment (admin, full refund only)")
 async def refund_payment(
     payment_log_id: uuid.UUID,
     session: SessionDep,
-    # Money leaving the platform needs the money capability, not just admin.
+    # Money leaving the platform needs the money capability (owner or finance).
     admin: MoneyAuth,
     request: Request = None,
+    body: AdminRefundIn | None = None,
 ) -> dict:
-    from app.api.club_ops.access import refuse_admin_refund
+    """Batch 9 (owner, 8-9 Dec): payments taken through MyOtherApp's
+    Razorpay only (one on the club's own keys: 403 CLUBS_REFUND), with a
+    `reason` (422 REASON_REQUIRED), off the club's next payout, audited."""
+    from sqlalchemy import select
+    from sqlalchemy.orm import joinedload
 
-    refuse_admin_refund()  # batch 4 H: clubs refund their guests (403 CLUBS_REFUND)
-    payment = await service.refund_payment(session, payment_log_id)
+    from app.api.club_ops.access import refuse_admin_refund
+    from app.api.payments.models import PaymentLogs
+
+    reason = " ".join(((body.reason if body else None) or "").split())
+    found = await session.scalar(select(PaymentLogs).where(PaymentLogs.id == payment_log_id).options(joinedload(PaymentLogs.order)))
+    refuse_admin_refund(found.order if found is not None else None)  # 403 CLUBS_REFUND: own keys, or switched off
+    if len(reason) < 3:
+        raise CustomHTTPException(422, message="Say why this payment is refunded.", error_code="REASON_REQUIRED",
+                                  errors={"reason": "Required (3 to 300 characters)."})
+    payment = await service.refund_payment(session, payment_log_id, reason=reason, by=admin.id)
+    # Off the club's next payout at once (the batch 7 balance; platform payments only).
+    from app.api.club_balance import service as balance
+
+    await balance.post_payment_now(session, payment_log_id)
     # Money leaving the platform is the action most worth being able to
     # attribute later.
     await audit.record(
@@ -202,6 +224,7 @@ async def refund_payment(
         details={
             "amount": float(payment.amount or 0),
             "razorpay_payment_id": payment.razorpay_payment_id,
+            "reason": reason,
         },
         request=request,
     )

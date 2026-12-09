@@ -273,19 +273,19 @@ async def test_a_club_refunds_only_within_the_owners_window_after_the_event(clie
         runtime._apply_values({})
 
 
-async def test_clubs_refund_admins_do_not(client, session, world, make_admin, mint_token):
-    """Batch 4 H (owner: "clubs refund"): with `admin_ticket_refunds` off (the
-    default) no admin route gives ticket or store money back -- not the admin
-    refund routes, not an admin on the club's route, not one acting as the
-    club, not a cancel that would refund. The club itself still refunds, and a
-    plan charge is still the platform's to refund."""
+async def test_clubs_refund_admins_do_not(client, session, world, make_admin, mint_token, admin_refunds_off):
+    """Batch 4 H, kept as the off switch (batch 9 turned the default on):
+    with `admin_ticket_refunds` off no admin route gives ticket or store money
+    back -- not the admin refund routes, not an admin on the club's route, not
+    one acting as the club, not a cancel that would refund. The club itself
+    still refunds, and a plan charge is still the platform's to refund."""
     boss = await make_admin(email=f"boss{uuid.uuid4().hex[:6]}@example.com")
     await session.commit()
     bh = auth_header(await mint_token(boss))
     log_id = world.pay.log.id
 
     for r in (
-        await client.post(f"/api/v1/payments/logs/{log_id}/refund", headers=bh),
+        await client.post(f"/api/v1/payments/logs/{log_id}/refund", headers=bh, json={"reason": "Guest asked"}),
         await client.post(f"/api/v1/admin/refunds/payments/{log_id}", json={"kind": "rest", "reason": "Guest asked"}, headers=bh),
         await _refund(client, world, h=bh, amount=5),
         await _refund(client, world, h=await acting_as(session, world.owner, boss), amount=5),

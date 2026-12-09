@@ -472,9 +472,13 @@ async def test_verify_and_refund_use_the_orders_own_account_after_the_club_chang
     await session.refresh(reg)
     assert reg.is_paid is True
 
-    # ...and refunded through it.
+    # ...and refunded through it -- by the club: an admin may not refund a
+    # payment taken on the club's own keys (batch 9, 403 CLUBS_REFUND).
     log = await session.scalar(select(PaymentLogs).where(PaymentLogs.razorpay_payment_id == payment_id))
-    refund = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=world.admin_h)
+    refused = await client.post(f"{API}/payments/logs/{log.id}/refund", headers=world.admin_h, json={"reason": "Guest asked"})
+    assert (refused.status_code, refused.json()["error_code"]) == (403, "CLUBS_REFUND"), refused.text
+    assert not [c for c in world.account.calls if c[0] == "payment.refund"]
+    refund = await client.post(f"{API}/events/{world.event.id}/payments/{log.id}/refund", headers=world.h, json={"reason": "Guest asked"})
     assert refund.status_code == 200, refund.text
     assert ("payment.refund", payment_id) in world.account.calls
     assert not [c for c in world.platform.calls + world.other.calls if c[0] == "payment.refund"]

@@ -18,12 +18,13 @@ from typing import Optional
 from uuid import UUID
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request
+from sqlalchemy import select
 
 from app.api.club_ops import cancel as cancel_service
 from app.api.club_ops import password as password_service
 from app.api.club_ops import refunds as refund_service
 from app.api.club_ops import results as results_service
-from app.api.club_ops.access import actor_of, refuse_admin_actor_refund, require_money
+from app.api.club_ops.access import actor_of, refuse_admin_actor_own_keys, refuse_admin_actor_refund, require_money
 from app.api.club_ops.schemas import (
     CancelRequest,
     CancelState,
@@ -89,6 +90,7 @@ async def refund_payment(event_id: int, payment_id: UUID, body: RefundRequest, r
     actor = actor_of(request, user)
     await require_money(session, actor)
     refuse_admin_actor_refund(actor)
+    await refuse_admin_actor_own_keys(session, actor, payment_log_ids=[payment_id])
     refund = await refund_service.request_refund(
         session, event, payment_id, amount=body.amount, reason=body.reason, actor=actor, client_ref=body.client_ref, request=request,
     )
@@ -101,6 +103,11 @@ async def retry_refund(event_id: int, refund_id: UUID, request: Request, session
     actor = actor_of(request, user)
     await require_money(session, actor)
     refuse_admin_actor_refund(actor)
+    from app.api.club_ops.models import ClubRefunds
+
+    log_id = await session.scalar(select(ClubRefunds.payment_log_id).where(ClubRefunds.id == refund_id, ClubRefunds.event_id == event.id))
+    if log_id is not None:
+        await refuse_admin_actor_own_keys(session, actor, payment_log_ids=[log_id])
     refund = await refund_service.retry(session, event, refund_id, actor=actor, request=request)
     return RefundResult(refund=refund_service.refund_out(refund), payment=await refund_service.payment_view(session, event.id, refund.payment_log_id))
 
@@ -125,6 +132,7 @@ async def cancel_event(event_id: int, body: CancelRequest, request: Request, ses
     if body.expected_refund_total:
         # Cancelling gives every online payment back: the club's to do (batch 4 H).
         refuse_admin_actor_refund(actor)
+        await refuse_admin_actor_own_keys(session, actor, event_id=event.id)
     return CancelState(**await cancel_service.cancel(
         session, event.id, reason=body.reason, actor=actor, expected_registrations=body.expected_registrations,
         expected_refund_total=body.expected_refund_total, request=request,
@@ -137,6 +145,7 @@ async def retry_cancel_refunds(event_id: int, request: Request, session: Session
     actor = actor_of(request, user)
     await require_money(session, actor)
     refuse_admin_actor_refund(actor)
+    await refuse_admin_actor_own_keys(session, actor, event_id=event.id)
     return CancelState(**await cancel_service.retry_failed(session, event, actor=actor, request=request))
 
 

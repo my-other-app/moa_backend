@@ -73,7 +73,19 @@ async def require_money(session, actor: Actor) -> None:
             raise _refuse("Your admin role cannot give money back")
 
 
-# ─── Batch 4 H: clubs refund, admins do not ─────────────────────────────
+# ─── Batch 4 H, as changed by batch 9: who may refund a guest ───────────
+#
+# Owner (8-9 Dec): admins MAY refund tickets and store orders, but only
+# payments taken through MyOtherApp's own Razorpay, only with the money role
+# (owner or finance), always with a reason, and the refund comes off the
+# club's next payout (the batch 7 balance). A payment taken on the club's own
+# Razorpay is the club's to refund: 403 CLUBS_REFUND for every admin, on
+# every route, whatever the runtime switch says.
+
+CLUBS_REFUND_MESSAGE = ("Clubs refund their own guests from their dashboard; MyOtherApp's team does not give ticket or store "
+                        "money back.")
+OWN_KEYS_MESSAGE = ("This payment was taken on the club's own Razorpay, so only the club can refund it, from its "
+                    "dashboard.")
 
 
 def admin_refunds_on() -> bool:
@@ -82,18 +94,59 @@ def admin_refunds_on() -> bool:
     return bool(runtime.switch("admin_ticket_refunds"))
 
 
-def refuse_admin_refund() -> None:
-    """403 CLUBS_REFUND: the owner decided clubs refund their own guests
-    (runtime `admin_ticket_refunds`, off)."""
+def _clubs_refund(message: str = CLUBS_REFUND_MESSAGE) -> CustomHTTPException:
+    return CustomHTTPException(status.HTTP_403_FORBIDDEN, error_code="CLUBS_REFUND", message=message)
+
+
+def on_club_keys(order) -> bool:
+    """The payment went to the club's own Razorpay (null gateway: ours)."""
+    return bool(getattr(order, "payment_gateway_id", None))
+
+
+def refuse_admin_refund(order=None) -> None:
+    """403 CLUBS_REFUND for an admin's ticket or store refund: always for a
+    payment on the club's own keys (`order`), and for every payment while the
+    runtime switch `admin_ticket_refunds` is off (an off switch for the
+    owner; batch 9 turned its default on)."""
+    if order is not None and on_club_keys(order):
+        raise _clubs_refund(OWN_KEYS_MESSAGE)
     if not admin_refunds_on():
-        raise CustomHTTPException(
-            status.HTTP_403_FORBIDDEN, error_code="CLUBS_REFUND",
-            message="Clubs refund their own guests from their dashboard; MyOtherApp's team does not give ticket or store money back.",
-        )
+        raise _clubs_refund()
+
+
+def is_admin_actor(actor: Actor) -> bool:
+    return bool(is_admin_user(actor.user) or actor.impersonated_by)
 
 
 def refuse_admin_actor_refund(actor: Actor) -> None:
-    """The same for a club's money route when an admin calls it, directly or
-    acting as the club."""
-    if is_admin_user(actor.user) or actor.impersonated_by:
+    """The switch half, for a club's money route when an admin calls it,
+    directly or acting as the club. The route then checks the payments
+    themselves (refuse_admin_actor_own_keys)."""
+    if is_admin_actor(actor):
         refuse_admin_refund()
+
+
+async def refuse_admin_actor_own_keys(session, actor: Actor, *, payment_log_ids=None, event_id: Optional[int] = None) -> None:
+    """403 CLUBS_REFUND when an admin (directly or acting as the club) would
+    refund a payment taken on the club's own keys: these payments, or, for a
+    cancel, any captured payment of the event. Nothing for the club itself."""
+    if not is_admin_actor(actor):
+        return
+    from sqlalchemy import exists
+
+    from app.api.events.models import EventRegistrationsLink as Reg
+    from app.api.payments.models import PaymentLogs, PaymentOrders, PaymentStatus
+
+    q = (
+        select(PaymentLogs.id).join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
+        .where(PaymentOrders.payment_gateway_id.isnot(None))
+    )
+    if payment_log_ids is not None:
+        q = q.where(PaymentLogs.id.in_(list(payment_log_ids)))
+    elif event_id is not None:
+        q = q.join(Reg, Reg.payment_receipt == PaymentOrders.receipt).where(
+            Reg.event_id == event_id, PaymentLogs.status == PaymentStatus.captured)
+    else:
+        return
+    if await session.scalar(select(exists(q))):
+        raise _clubs_refund(OWN_KEYS_MESSAGE)

@@ -31,6 +31,7 @@ import asyncio
 import logging
 import time
 import uuid
+from typing import Optional
 
 from fastapi import BackgroundTasks
 from sqlalchemy import func, or_, select, update
@@ -980,7 +981,7 @@ def _already_refunded_answer() -> CustomHTTPException:
     )
 
 
-async def refund_payment(session: AsyncSession, payment_log_id) -> PaymentLogs:
+async def refund_payment(session: AsyncSession, payment_log_id, *, reason: Optional[str] = None, by: Optional[int] = None) -> PaymentLogs:
     """Admin-triggered full refund of a captured payment.
 
     A payment refunded already -- by another admin a moment before, or from
@@ -1033,6 +1034,25 @@ async def refund_payment(session: AsyncSession, payment_log_id) -> PaymentLogs:
         .with_for_update(of=PaymentLogs).execution_options(populate_existing=True)
     )
     if db_payment.status == PaymentStatus.captured:
+        if reason and refused is None:
+            # Batch 9: the admin's refund kept beside the part refunds, with its
+            # reason (what E2's refunds and D15's "this week" count; the balance
+            # posts it as the admin's, and the rest left is then nothing).
+            from app.api.admin_ops.models import PaymentRefunds
+            from app.api.events.models import Events
+            from app.api.payments.handlers import registration_for_order
+
+            reg = await registration_for_order(session, db_payment.order, include_deleted=True)
+            left = money.rupees(db_payment.amount) - done
+            if left > 0:
+                session.add(PaymentRefunds(
+                    payment_log_id=db_payment.id, razorpay_payment_id=payment_id, razorpay_refund_id=refund_id, kind="rest",
+                    registration_id=reg.id if reg is not None else None,
+                    club_id=(await session.scalar(select(Events.club_id).where(Events.id == reg.event_id)
+                                                  .execution_options(include_deleted=True))) if reg is not None else None,
+                    amount=left, reason=reason[:300], created_by=by,
+                ))
+                await session.flush()
         await _apply_refund(session, db_payment, refund_id=refund_id, method="admin")
     else:
         await session.commit()
