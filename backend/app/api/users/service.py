@@ -1311,7 +1311,17 @@ async def delete_user(session: AsyncSession, user_id: int):
         .values(revoked=True)
         .execution_options(synchronize_session=False)
     )
+    # Batch 10: places in line and registration requests go with the
+    # account, as their tickets do -- a deleted account is never offered a
+    # place, mailed a claim link, or confirmed into a ticket later.
+    released = await _leave_lines_and_requests(session, user_id)
     await session.commit()
+    if released:
+        from app.api.ticketing import waitlist
+
+        for event_id in sorted(released):
+            # The places its offers held go to whoever is next.
+            await waitlist.fill_soon(session, event_id)
     # Sign in with Apple's token, as App Review requires (5.1.1(v)). Best
     # effort and after the commit: the account is gone whatever Apple says,
     # and a failure is logged (app.api.auth.apple_tokens).
@@ -1320,6 +1330,33 @@ async def delete_user(session: AsyncSession, user_id: int):
 
         await apple_tokens.revoke(apple_token)
     return None
+
+
+async def _leave_lines_and_requests(session: AsyncSession, user_id: int) -> set:
+    """The account's open waiting-list entries are left (an offer's claim
+    link dies with it) and its open registration requests withdrawn, as the
+    guest's own "leave" and "withdraw" do. The events whose offered places
+    were freed, for the line to move. In the caller's transaction."""
+    from app.api.approvals.models import APPROVED, PENDING, WITHDRAWN, RegistrationRequests
+    from app.api.ticketing.models import LEFT, OFFERED, OPEN_STATUSES, WaitlistEntries
+
+    now = datetime.now(timezone.utc)
+    W = WaitlistEntries
+    released = set((await session.scalars(
+        select(W.event_id).where(W.user_id == user_id, W.status == OFFERED).with_for_update()
+    )).all())
+    await session.execute(
+        update(W).where(W.user_id == user_id, W.status.in_(OPEN_STATUSES))
+        .values(status=LEFT, closed_at=now, offer_token=None, updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    await session.execute(
+        update(RegistrationRequests)
+        .where(RegistrationRequests.user_id == user_id, RegistrationRequests.status.in_((PENDING, APPROVED)))
+        .values(status=WITHDRAWN, updated_at=now)
+        .execution_options(synchronize_session=False)
+    )
+    return released
 
 
 async def list_registered_events(
