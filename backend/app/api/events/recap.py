@@ -6,6 +6,9 @@ is over, for the caller's own registration only.
 - show_ups: the event's check-ins (one count over check_ins by event).
 - winners: the competition's placings (1-3, per track), by team name only;
   no person is named (the guest's own place stays `user_position`).
+- projects (batch 9): the competition's submissions that are complete
+  (competition_submissions.completed_at: everything required is in), one per
+  team; 0 for an event with no competition.
 """
 from __future__ import annotations
 
@@ -32,7 +35,13 @@ def _iso(at):
 async def recap(session, event, registration) -> dict:
     from app.api.checkins.models import CheckIns
     from app.api.club_ops.models import CompetitionPlacings
-    from app.api.competitions.models import CompetitionTeamMembers, CompetitionTeams, CompetitionTracks, Competitions
+    from app.api.competitions.models import (
+        CompetitionSubmissions,
+        CompetitionTeamMembers,
+        CompetitionTeams,
+        CompetitionTracks,
+        Competitions,
+    )
 
     team = (await session.execute(
         select(CompetitionTeams.id, CompetitionTeams.name)
@@ -40,6 +49,12 @@ async def recap(session, event, registration) -> dict:
         .where(CompetitionTeamMembers.registration_id == registration.id).limit(1)
     )).first()
     show_ups = int(await session.scalar(select(func.count()).select_from(CheckIns).where(CheckIns.event_id == event.id)) or 0)
+    projects = int(await session.scalar(
+        select(func.count()).select_from(CompetitionSubmissions)
+        .join(CompetitionTeams, CompetitionTeams.id == CompetitionSubmissions.team_id)
+        .join(Competitions, Competitions.id == CompetitionTeams.competition_id)
+        .where(Competitions.event_id == event.id, CompetitionSubmissions.completed_at.isnot(None))
+    ) or 0)
     winners = [
         {"position": int(pos), "team": {"id": tid, "name": tname}, "track": {"id": trid, "name": trname} if trid else None,
          "yours": bool(team and team.id == tid)}
@@ -57,6 +72,7 @@ async def recap(session, event, registration) -> dict:
         "checked_in_at": _iso(registration.attended_on),
         "team": {"id": team.id, "name": team.name} if team else None,
         "show_ups": show_ups,
+        "projects": projects,
         "winners": winners,
         "position": registration.position,
     }
