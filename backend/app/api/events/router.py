@@ -9,6 +9,7 @@ from fastapi import (
     UploadFile,
 )
 import hashlib
+import uuid
 from app.core.utils.pdf import generate_image_bytes, generate_pdf_bytes  # noqa: F401 - tests patch generate_pdf_bytes here
 from app.api.events import doc_cache
 from app.api.events.documents import (
@@ -384,6 +385,11 @@ async def get_event(
         from app.api.slugs.models import EVENT
 
         data["slug_aliases"] = await slugs.aliases_of(session, EVENT, int(data["id"]))
+        # The admin's event page (E2, batch 9): counts, refunds, whose Razorpay, hosts.
+        if row is not None:
+            from app.api.events import admin_event
+
+            data.update(await admin_event.fields(session, row))
     return data
 
 
@@ -395,6 +401,23 @@ async def admin_event_figures(session: SessionDep, user: AdminAuth) -> dict:
     from app.api.events import admin_figures
 
     return await admin_figures.figures(session)
+
+
+@router.get("/admin/{event_id}/guest-fixes", summary="Guests who need a fix: bounced email, unknown college, duplicate (admin, E2)")
+async def admin_event_guest_fixes(
+    session: SessionDep, user: AdminAuth, event_id: int,
+    kind: Optional[str] = Query(None, pattern="^(bounced_email|unknown_college|duplicate)$"),
+    limit: int = Query(50, ge=1, le=200),
+    after: Optional[uuid.UUID] = Query(None, description="Keyset: the last registration_id of the page before (with kind)"),
+) -> dict:
+    """Batch 9 (PARITY 4.2). `{items: [{kind, registration_id, name, email,
+    college, guests}], total, counts {kind: n}, next}`. Without `kind`, the
+    first `limit` of each kind; with it, paged by registration id. `guests`
+    is how many registrations share the email (duplicates), else 1. A
+    college is unknown when no organisation's name or short name is it."""
+    from app.api.events import admin_event
+
+    return await admin_event.guest_fixes(session, event_id, kind=kind, limit=limit, after=after)
 
 
 @router.get("/admin/{event_id}/signups-by-day", summary="Sign-ups per day for one event (admin, D15)")

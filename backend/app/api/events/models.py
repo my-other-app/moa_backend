@@ -698,6 +698,9 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
         sa.Index("ix_registrations_ticket_type", "ticket_type_id", postgresql_where=sa.text("NOT is_deleted")),
         # Check-ins over a window, platform-wide (admin Home, batch 7).
         sa.Index("ix_registrations_attended_on", "attended_on", postgresql_where=sa.text("attended_on IS NOT NULL")),
+        # Batch 9: an event's bounced guests (E2 guest fixes).
+        sa.Index("ix_registrations_event_bounced", "event_id", "id",
+                 postgresql_where=sa.text("email_bounced_at IS NOT NULL AND NOT is_deleted")),
         sa.Index(
             "ix_registrations_discount_code", "discount_code_id",
             postgresql_where=sa.text("discount_code_id IS NOT NULL"),

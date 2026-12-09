@@ -842,6 +842,16 @@ class EventDetailResponse(CustomBaseModel):
     paid_self_cancel_until: datetime | None = Field(None)
     # "Certificate after feedback" (batch 9): the app says "finishing unlocks your certificate".
     certificate_after_feedback: bool = Field(False)
+    # The admin's event page (E2, batch 9; admins only, null for everyone else):
+    # confirmed and waiting counts, this event's refunds {count, amount,
+    # amount_paise, this_week, by_club, by_platform}, whose Razorpay holds the
+    # ticket money ("platform" | "club"), and the hosts [{club_id, name, role,
+    # plan, verified, can_see_guests}].
+    confirmed_count: int | None = Field(None)
+    waitlist_count: int | None = Field(None)
+    refunds: dict | None = Field(None)
+    payments_to: str | None = Field(None)
+    hosts: list[dict] | None = Field(None)
     # The venue's pin for the dashboard's map, and where it came from:
     # 'manual', 'link' or 'geocoded' (null when there is no point yet).
     lat: float | None = Field(None)
