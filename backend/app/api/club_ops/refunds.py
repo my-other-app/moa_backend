@@ -87,15 +87,48 @@ def payments_query(event_id: int):
     )
 
 
+#: How an admin's refund reads in the club's list (batch 10): the platform, never the admin's own name.
+ADMIN_SOURCE = "admin"
+ADMIN_BY = "MyOtherApp support"
+
+
+def _admin_row(r, now: datetime):
+    """An admin's refund (payment_refunds) shaped as a club refund row, so
+    the club's list shows it with its reason and every sum here counts it."""
+    from types import SimpleNamespace
+
+    from app.api.admin_ops.refunds import ASKING
+
+    return SimpleNamespace(
+        id=uuid.uuid5(uuid.NAMESPACE_URL, f"payment_refunds:{r.id}"), payment_log_id=r.payment_log_id, amount=r.amount,
+        reason=r.reason, status=PENDING if r.kind == ASKING else SUCCEEDED, source=ADMIN_SOURCE, error=None,
+        created_at=r.created_at, requested_by_name=ADMIN_BY, attempts=0,
+    )
+
+
 async def refunds_of(session, log_ids: list) -> dict:
-    """The club's refunds on these payments, oldest first, by payment."""
+    """The refunds on these payments, oldest first, by payment: the club's
+    own, and (batch 10) an admin's, as `source` "admin" with the reason the
+    admin gave. An admin refund still being asked of Razorpay reads as
+    pending; one left there by a dead worker (15 minutes) is left out, as
+    the admin side leaves it out (admin_ops.refunds._counted)."""
+    from app.api.admin_ops.models import PaymentRefunds
+    from app.api.admin_ops.refunds import _counted
+
     out: dict = {}
     if not log_ids:
         return out
-    rows = await session.scalars(
+    rows = list((await session.scalars(
         select(ClubRefunds).where(ClubRefunds.payment_log_id.in_(log_ids)).order_by(ClubRefunds.created_at, ClubRefunds.id)
-    )
-    for r in rows.all():
+    )).all())
+    now = datetime.now(timezone.utc)
+    admin = (await session.scalars(
+        select(PaymentRefunds).where(PaymentRefunds.payment_log_id.in_(log_ids), _counted())
+        .order_by(PaymentRefunds.created_at, PaymentRefunds.id)
+    )).all()
+    rows += [_admin_row(r, now) for r in admin]
+    rows.sort(key=lambda r: (r.created_at or now, str(r.id)))
+    for r in rows:
         out.setdefault(r.payment_log_id, []).append(r)
     return out
 
@@ -172,8 +205,12 @@ def _payments_where(q, status: str = "all", search: Optional[str] = None):
     club refund on it, asked, done or failed (the Refunded tab). Another
     value: that payment status."""
     if status == "refunded":
+        from app.api.admin_ops.models import PaymentRefunds
+
         any_refund = select(ClubRefunds.id).where(ClubRefunds.payment_log_id == PaymentLogs.id).exists()
-        q = q.where((PaymentLogs.status == PaymentStatus.refunded) | any_refund)
+        # Batch 10: an admin's part refund puts it on the Refunded tab too.
+        any_admin = select(PaymentRefunds.id).where(PaymentRefunds.payment_log_id == PaymentLogs.id).exists()
+        q = q.where((PaymentLogs.status == PaymentStatus.refunded) | any_refund | any_admin)
     elif status != "all":
         q = q.where(PaymentLogs.status == PaymentStatus(status))
     term = (search or "").strip()
@@ -187,10 +224,17 @@ async def payment_totals(session, event_id: int) -> dict:
     """The event's payment totals as one SQL aggregate: how many, what was
     captured, and what went back (all of a refunded payment, else the club's
     refunds that went through)."""
-    done = (
-        select(ClubRefunds.payment_log_id.label("lid"), func.sum(ClubRefunds.amount).label("back"))
-        .where(ClubRefunds.status == SUCCEEDED).group_by(ClubRefunds.payment_log_id).subquery()
-    )
+    from sqlalchemy import union_all
+
+    from app.api.admin_ops.models import PaymentRefunds
+    from app.api.admin_ops.refunds import ASKING
+
+    # The club's refunds that went through, and (batch 10) an admin's.
+    parts = union_all(
+        select(ClubRefunds.payment_log_id.label("lid"), ClubRefunds.amount.label("amount")).where(ClubRefunds.status == SUCCEEDED),
+        select(PaymentRefunds.payment_log_id.label("lid"), PaymentRefunds.amount.label("amount")).where(PaymentRefunds.kind != ASKING),
+    ).subquery()
+    done = select(parts.c.lid, func.sum(parts.c.amount).label("back")).group_by(parts.c.lid).subquery()
     base = payments_query(event_id).subquery()
     log = base.c
     q = (

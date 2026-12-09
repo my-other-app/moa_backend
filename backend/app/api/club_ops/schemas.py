@@ -59,7 +59,9 @@ class RefundOut(BaseModel):
     amount: float
     reason: str
     status: Literal["pending", "succeeded", "failed"]
-    source: Literal["club", "cancellation"]
+    #: "self_cancel": the guest gave a paid ticket back by its link or the app;
+    #: "admin" (batch 10): MyOtherApp support refunded it, `reason` as the admin gave it.
+    source: Literal["club", "cancellation", "self_cancel", "admin"]
     error: Optional[str] = None
     created_at: Optional[datetime] = None
     by: Optional[str] = None
