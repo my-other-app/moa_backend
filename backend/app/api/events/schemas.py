@@ -695,6 +695,13 @@ class EventListResponse(CustomBaseModel):
     #: prints it (EventRegistrationsLink.ticket_label). Null when the caller
     #: has no registration for the event, or its ticket names no type.
     ticket_label: str | None = Field(None)
+    #: Batch 9 (the app's Tickets tab): what the caller paid for this
+    #: registration as stored (0 when unpaid; null when not registered), and
+    #: its ticket type's name (the label printed on the ticket, else the
+    #: type's own name).
+    paid_amount: float | None = Field(None)
+    paid_amount_paise: int | None = Field(None)
+    ticket_type_name: str | None = Field(None)
     #: While the club asks the caller for answers they're missing:
     #: {"count", "url", "deadline"}; null otherwise (app/api/missing_answers).
     answers_needed: dict | None = Field(None)

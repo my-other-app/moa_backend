@@ -90,7 +90,7 @@ from app.api.events.volunteer.router import router as volunteer_router
 from app.api.events.registration.router import router as registration_router
 
 from app.core.auth.permissions import ContentAuth, ModerateAuth
-from app.core import public_urls
+from app.core import money, public_urls
 
 logger = logging.getLogger(__name__)
 
@@ -698,14 +698,27 @@ async def list_events(
             EventRegistrationsLink.user_id == user.id,
             EventRegistrationsLink.is_deleted == False,
         )
+        # Batch 9: the ticket type's own name beside each registration, in the same read.
+        from app.api.ticketing.models import TicketTypes
+
+        registrations_query = registrations_query.add_columns(TicketTypes.name).outerjoin(
+            TicketTypes, TicketTypes.id == EventRegistrationsLink.ticket_type_id)
         result = await session.execute(registrations_query)
-        registrations = {r.event_id: r for r in result.scalars().all()}
-        
+        type_names: dict = {}
+        registrations = {}
+        for r, type_name in result.all():
+            registrations[r.event_id] = r
+            type_names[r.event_id] = type_name
+
         for event in events:
             event_dict = jsonable_encoder(event)
             reg = registrations.get(event.id)
             if reg:
                 event_dict["is_attended"] = reg.is_attended
+                # Batch 9, the Tickets tab: "₹199 paid" and "Student pass", as stored.
+                event_dict["paid_amount"] = float(reg.paid_amount or 0) if reg.is_paid else 0.0
+                event_dict["paid_amount_paise"] = money.to_paise(reg.paid_amount or 0) if reg.is_paid else 0
+                event_dict["ticket_type_name"] = reg.ticket_label or type_names.get(event.id)
                 event_dict["is_paid"] = bool(reg.is_paid)
                 event_dict["ticket_id"] = reg.ticket_id
                 event_dict["ticket_url"] = public_urls.ticket_url(reg.ticket_id)
