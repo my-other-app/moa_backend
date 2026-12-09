@@ -93,3 +93,18 @@ async def test_the_rule_needs_the_event_loaded_or_given(session, past):  # noqa:
     reg = SimpleNamespace(certificate_revoked_at=None, certificate_issued_at=datetime.now(timezone.utc), feedback_submitted_at=None)
     assert availability(reg, SimpleNamespace(certificate_after_feedback=True)).reason == "feedback_needed"
     assert availability(reg, SimpleNamespace(certificate_after_feedback=False)).available is True
+
+
+async def test_written_answers_are_capped_at_300_and_the_form_says_so(client, session, past):  # noqa: F811
+    """Batch 9 (Figma E17): 300 characters, told to the client, 422 above."""
+    await _setup(session, past)
+    eid = past["event"].id
+    form = (await client.get(f"{API}/events/{eid}/my-feedback", headers=past["h"])).json()
+    assert form["text_max_length"] == 300
+    assert next(q for q in form["questions"] if q["kind"] == "text")["max_length"] == 300
+    stored = await session.scalar(select(FeedbackSurveys.questions).where(FeedbackSurveys.event_id == eid))
+    assert "max_length" not in next(q for q in stored if q["kind"] == "text")  # the stored survey is untouched
+    long = await client.post(f"{API}/events/{eid}/my-feedback", json={"answers": {"overall": 5, "said": "x" * 301}}, headers=past["h"])
+    assert (long.status_code, long.json()["error_code"]) == (422, "ANSWER_TOO_LONG") and "said" in long.json()["errors"]
+    ok = await client.post(f"{API}/events/{eid}/my-feedback", json={"answers": {"overall": 5, "said": "y" * 300}}, headers=past["h"])
+    assert ok.status_code == 200, ok.text

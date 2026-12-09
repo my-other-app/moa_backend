@@ -404,6 +404,8 @@ class PublicSurvey(BaseModel):
     first_name: str
     questions: list[dict]
     submitted: bool
+    #: Batch 9 (Figma E17): the longest written answer taken; each text question also says `max_length`.
+    text_max_length: int = 300
     #: Batch 9: finishing unlocks the guest's certificate ("Certificate after feedback").
     certificate_after_feedback: bool = False
     #: {issued, unlocked} for this guest.

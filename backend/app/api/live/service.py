@@ -2308,8 +2308,19 @@ async def public_survey(session, event: Events, reg_id: UUID, token: str) -> dic
         raise CustomHTTPException(404, message="This feedback link is not valid.")
     survey = await survey_of(session, event)
     done = await session.scalar(select(FeedbackResponses).where(FeedbackResponses.survey_id == survey.id, FeedbackResponses.registration_id == reg.id))
-    return {"event_name": event.name, "club_name": event.club.name if getattr(event, "club", None) else "", "first_name": (reg.full_name or "").split(" ")[0], "questions": list(survey.questions or []), "submitted": done is not None,
-            **certificate_state(event, reg)}
+    return {"event_name": event.name, "club_name": event.club.name if getattr(event, "club", None) else "", "first_name": (reg.full_name or "").split(" ")[0], "questions": form_questions(survey.questions), "submitted": done is not None,
+            "text_max_length": TEXT_ANSWER_MAX, **certificate_state(event, reg)}
+
+
+#: Batch 9 (Figma E17): a written feedback answer is at most this long, after
+#: spaces are tidied; longer is 422 ANSWER_TOO_LONG. The forms carry it.
+TEXT_ANSWER_MAX = 300
+
+
+def form_questions(questions) -> list:
+    """The survey's questions as a form draws them: each text question says
+    its `max_length`. The stored questions are not changed."""
+    return [{**q, "max_length": TEXT_ANSWER_MAX} if isinstance(q, dict) and q.get("kind") == "text" else q for q in (questions or [])]
 
 
 def certificate_state(event: Events, reg: EventRegistrationsLink) -> dict:
@@ -2335,6 +2346,7 @@ async def save_answers(session, event: Events, reg: EventRegistrationsLink, answ
     never sees who answered."""
     survey = await survey_of(session, event)
     clean: dict = {}
+    too_long: dict = {}
     for q in survey.questions or []:
         v = answers.get(q["key"])
         if v in (None, ""):
@@ -2344,7 +2356,11 @@ async def save_answers(session, event: Events, reg: EventRegistrationsLink, answ
         elif q["kind"] == "nps" and str(v).isdigit() and 0 <= int(v) <= 10:
             clean[q["key"]] = int(v)
         elif q["kind"] == "text":
-            clean[q["key"]] = " ".join(str(v).split())[:1000]
+            said = " ".join(str(v).split())
+            if len(said) > TEXT_ANSWER_MAX:
+                too_long[q["key"]] = f"At most {TEXT_ANSWER_MAX} characters."
+                continue
+            clean[q["key"]] = said
         elif q["kind"] == "choice":
             opts = q.get("options") or []
             if q.get("multiple"):
@@ -2353,6 +2369,9 @@ async def save_answers(session, event: Events, reg: EventRegistrationsLink, answ
                     clean[q["key"]] = picked
             elif isinstance(v, str) and v in opts:
                 clean[q["key"]] = v
+    if too_long:
+        raise CustomHTTPException(422, message=f"Keep each written answer to {TEXT_ANSWER_MAX} characters.",
+                                  error_code="ANSWER_TOO_LONG", errors=too_long)
     if not clean:
         raise CustomHTTPException(422, message="Answer at least one question.")
     stmt = pg_insert(FeedbackResponses).values(survey_id=survey.id, registration_id=reg.id, answers=clean, show_name=bool(show_name))
@@ -2419,7 +2438,8 @@ async def my_survey_out(session, event: Events, reg: EventRegistrationsLink, sur
         FeedbackResponses.survey_id == survey.id, FeedbackResponses.registration_id == reg.id))
     return {
         "event_id": event.id, "event_name": event.name, "club_name": event.club.name if getattr(event, "club", None) else "",
-        "registration_id": str(reg.id), "questions": questions, "sessions": await feedback_more._sessions(session, questions),
+        "registration_id": str(reg.id), "questions": form_questions(questions), "text_max_length": TEXT_ANSWER_MAX,
+        "sessions": await feedback_more._sessions(session, questions),
         "submitted": done is not None, "answers": dict(done.answers or {}) if done else {},
         "show_name": bool(done.show_name) if done else False,
         **certificate_state(event, reg),
