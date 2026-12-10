@@ -94,7 +94,8 @@ async def test_the_payouts_summary_has_the_months_payouts_fees_and_cadence(clien
 
     r = await client.get("/api/v1/admin/payouts", headers=h["viewer"])
     assert r.status_code == 200, r.text
-    assert r.json()["items"] and all("notify" in i and i["notify"] is None for i in r.json()["items"])
+    # Batch 18: "email" for a club the payout notice can write to (its owner account).
+    assert r.json()["items"] and all("notify" in i and i["notify"] == "email" for i in r.json()["items"])
 
 
 # ─── Badges: created_at, event_name ──────────────────────────────────────

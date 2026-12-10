@@ -44,6 +44,8 @@ class RenderInput:
     images: dict = field(default_factory=dict)
     # The guest's QR, as an address or a cid: reference.
     qr_url: Optional[str] = None
+    # Batch 18: a marketing-style club email's unsubscribe link (app/api/club_optouts), shown under the footer.
+    unsubscribe_url: Optional[str] = None
 
 
 @dataclass
@@ -261,6 +263,13 @@ def render_email(inp: RenderInput) -> RenderedEmail:
         f'<tr><td style="padding:22px 32px 8px 32px;font-family:{font};font-size:12px;line-height:1.5;color:{theme.muted};text-align:center">{inline(theme.footer, inp.values, theme.muted)}</td></tr>'
         if theme.footer else ""
     )
+    org = inp.values.get("org_name") or "this club"
+    if inp.unsubscribe_url:
+        footer += (
+            f'<tr><td style="padding:4px 32px 8px 32px;font-family:{font};font-size:12px;line-height:1.5;color:{theme.muted};text-align:center">'
+            f'Don\u2019t want {_esc(org)}\u2019s updates? <a href="{_esc(inp.unsubscribe_url)}" style="color:{theme.muted};text-decoration:underline">Unsubscribe</a>.'
+            "</td></tr>"
+        )
     first_paragraph = next((b for b in blocks if b.kind == "paragraph"), None)
     preheader = _esc(plain(first_paragraph.text, inp.values)[:120] if first_paragraph else subject)
     html = (
@@ -277,6 +286,8 @@ def render_email(inp: RenderInput) -> RenderedEmail:
     parts = [t for t in (_block_text(b, inp) for b in blocks) if t.strip()]
     if theme.footer:
         parts.append(plain(theme.footer, inp.values))
+    if inp.unsubscribe_url:
+        parts.append(f"Don\u2019t want {org}\u2019s updates? Unsubscribe: {inp.unsubscribe_url}")
     return RenderedEmail(subject=subject, html=html, text="\n\n".join(p for p in parts if p))
 
 

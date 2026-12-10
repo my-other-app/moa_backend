@@ -845,4 +845,6 @@ def payout_out(p: ClubPayouts, names: Optional[dict] = None, clubs: Optional[dic
         "failed_at": iso(p.failed_at), "failed_by": who(p.failed_by), "failure_reason": p.failure_reason,
         "voided_at": iso(p.voided_at), "void_reason": p.void_reason,
         "created_at": iso(p.created_at), "created_by": who(p.created_by),
+        # Batch 18: "email" once the payout notice went (admin_ops/payout_notice.py).
+        "notify": p.notify, "notified_at": iso(p.notified_at),
     }

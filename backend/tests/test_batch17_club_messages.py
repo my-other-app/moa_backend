@@ -167,7 +167,7 @@ async def test_after_the_event_has_drafts_replies_recommend_score_and_unsubscrib
     assert a["replies"] == 4
     # 2 promoters, 1 passive, 1 detractor of 4: +25; 50% would recommend.
     assert a["recommend"] == {"score": 25, "wouldRecommendPct": 50, "passivesPct": 25, "detractorsPct": 25, "answers": 4}
-    assert a["unsubscribed"] == 2 and a["unsubscribedBy"] == {"whatsapp": 1, "emailComplaints": 1}
+    assert a["unsubscribed"] == 2 and a["unsubscribedBy"] == {"whatsapp": 1, "emailComplaints": 1, "email": 0}
     assert a["checkedIn"] == 0
 
     # Another club can't read it.

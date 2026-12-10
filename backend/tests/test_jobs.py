@@ -333,6 +333,11 @@ def test_the_platforms_jobs_have_the_priorities_and_limits_chosen(monkeypatch):
         "approvals.retire_lapsed": (L, 1),
         # Razorpay's fee on each payment, read for the payouts page: one batch at a time.
         "admin_ops.fetch_fees": (L, 1),
+        # The club's payout email (batch 18).
+        "admin_ops.payout_notice": (N, 4),
+        # Left out of this list when they were added (batch 14's transfer
+        # emails, the live room's channel update).
+        "tickets.transfer_invite_email": (H, 4), "tickets.transfer_moved_email": (H, 4), "live.update_channels": (N, 4),
         # The team's desk (app/api/support): a reply, its push and the receipt
         # are waited for; the survey, the reminder, the digest and the owners'
         # overdue note are not.

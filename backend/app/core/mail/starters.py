@@ -260,3 +260,38 @@ def email_starter(stage: str) -> EmailTemplateFields:
         "channels": ["email"],
         "enabled": True,
     })
+
+
+# ─── An online event's reminder (batch 18) ───────────────────────────────
+#
+# Sent an hour before an online event instead of the "doors are open"
+# reminder (app/api/events/online_reminder.py), to every guest holding a good
+# ticket. Not a library email: the words are made when it is sent, in the
+# event's own reminder's theme, with the platform's name written in.
+
+ONLINE_REMINDER_SUBJECT = "Starting in an hour: {{event_name}}"
+
+
+def online_reminder(platform: str | None, has_link: bool, theme: dict | None = None) -> dict:
+    """{subject, design} of the online reminder. `platform`: "Zoom", "Google
+    Meet", ... or None; `has_link`: whether the club has set the joining link."""
+    global _n
+    _n = 0
+    where = f"online on {platform}" if platform else "online"
+    if has_link:
+        how = ("Your joining link is on your ticket page. It opens 15 minutes before the start: "
+               "use the button below then, or keep the page open and join from there.")
+    else:
+        how = ("The organisers will put the joining link on your ticket page before the start. "
+               "It shows there from 15 minutes before; use the button below to open it.")
+    return {
+        "subject": ONLINE_REMINDER_SUBJECT,
+        "design": {"theme": theme or THEME, "blocks": [
+            _heading("See you online in an hour, {{first_name}}."),
+            _paragraph(f"**{{{{event_name}}}}** starts at {{{{event_time}}}}, {where}."),
+            _paragraph(how),
+            _button(f"Open your ticket to join{' on ' + platform if platform else ''}", "{{join_page_url}}"),
+            _paragraph("The button opens your own ticket, so please don't forward this email.", **_QUIET),
+            _paragraph(CONTACT, **_QUIET),
+        ]},
+    }

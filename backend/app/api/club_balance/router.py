@@ -12,6 +12,7 @@ from pydantic import BaseModel, Field
 from sqlalchemy import func, select, text
 
 from app.api.admin_ops.models import ClubPayouts
+from app.api.admin_ops import payout_notice
 from app.api.audit import service as audit
 from app.api.club_balance import service
 from app.api.club_balance.models import KINDS, ClubBalanceEntries as E, ClubBalanceOpen as O
@@ -387,6 +388,8 @@ async def mark_sent(payout_id: int, body: SentIn, session: SessionDep, user: Mon
         summary=f"Marked a payout of ₹{p.amount} paid ({ref})"[:255],
         details={"payout_id": p.id, "amount": str(p.amount), "reference": ref, "paid_on": paid_on.isoformat()}, request=request,
     )
+    # Batch 18: the club is emailed (a job after the commit).
+    await payout_notice.enqueue(session, p.id)
     await session.commit()
     return (await _out(session, [p]))[0]
 

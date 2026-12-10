@@ -275,8 +275,12 @@ async def after_event(session, event: Events, now: Optional[datetime] = None) ->
     checked_in = int(await session.scalar(select(func.count()).select_from(CheckIns).where(CheckIns.event_id == event.id)) or 0)
     drafts, drafts_total = await _drafts(session, event)
 
-    wa_stops = complaints = 0
+    wa_stops = complaints = unsubscribes = 0
     if since is not None:
+        # Batch 18: the unsubscribe link of this event's marketing-style emails (app/api/club_optouts).
+        from app.api.club_optouts import service as optouts
+
+        unsubscribes = await optouts.count_for_event(session, event.id, since)
         if event.club_id is not None:
             wa_stops = int(await session.scalar(
                 select(func.count()).select_from(OptOuts).where(OptOuts.club_id == event.club_id, OptOuts.scope == ALL, OptOuts.at >= since)
@@ -291,6 +295,6 @@ async def after_event(session, event: Events, now: Optional[datetime] = None) ->
         checked_in=checked_in,
         drafts=drafts, drafts_total=drafts_total,
         replies=replies, recommend=score,
-        unsubscribed=wa_stops + complaints, unsubscribed_since=since,
-        unsubscribed_by=dict(whatsapp=wa_stops, email_complaints=complaints),
+        unsubscribed=wa_stops + complaints + unsubscribes, unsubscribed_since=since,
+        unsubscribed_by=dict(whatsapp=wa_stops, email_complaints=complaints, email=unsubscribes),
     )

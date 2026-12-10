@@ -92,6 +92,11 @@ class ClubPayouts(AbstractSQLModel):
     voided_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     voided_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     void_reason = Column(String(300), nullable=True)
+    #: Batch 18: how the club was told of it ("email"), once the notice went
+    #: (app/api/admin_ops/payout_notice.py); null until then, or if nobody
+    #: could be written to.
+    notify = Column(String(8), nullable=True)
+    notified_at = Column(TZAwareDateTime(timezone=True), nullable=True)
 
     __table_args__ = (
         sa.CheckConstraint("amount > 0", name="ck_club_payouts_amount_positive"),

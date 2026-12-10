@@ -42,6 +42,7 @@ from sqlalchemy import Numeric, case, cast, func, literal, select, union_all
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.admin_ops.models import ClubPayouts, PaymentDisputes, PaymentFees, PaymentRefunds
+from app.api.admin_ops import payout_notice
 from app.api.audit import service as audit
 from app.api.clubs.models import Clubs
 from app.api.events.models import EventRegistrationsLink as Reg, Events
@@ -256,6 +257,11 @@ async def _club(session, club_id: int) -> Clubs:
     return club
 
 
+def _notify_of(club: Clubs) -> Optional[str]:
+    """How a payout recorded now would be told to the club (batch 18)."""
+    return "email" if (club.user_id or (club.contact_email or "").strip()) and not club.is_deleted else None
+
+
 def _club_out(club: Clubs) -> dict:
     return {"id": club.id, "name": club.name, "slug": club.slug, "is_deleted": bool(club.is_deleted)}
 
@@ -303,9 +309,11 @@ async def payouts_overview(
     page = rows[offset:offset + limit]
     return {
         # Batch 16 (admin M4): `notify` is how the club hears of a payout
-        # recorded for it: null, since recording one sends nothing yet. The
-        # Record dialog shows "They're told by email" only for "email".
-        "items": [{"club": _club_out(c), **_figures(t), "notify": None} for c, t in page],
+        # recorded for it. Batch 18: "email" when the payout notice has an
+        # address to go to (the owner account or the club's contact address;
+        # app/api/admin_ops/payout_notice.py), else null. The Record dialog
+        # shows "They're told by email" only for "email".
+        "items": [{"club": _club_out(c), **_figures(t), "notify": _notify_of(c)} for c, t in page],
         "total": len(rows),
         "totals": {k: v for k, v in _figures(sums).items() if k != "last_payout_on"},
         "owing_clubs": sum(1 for _, t in rows if t["outstanding"] > 0),
@@ -336,6 +344,8 @@ def _payout_out(p: ClubPayouts, names: dict[int, str]) -> dict:
         "created_at": _iso(p.created_at), "created_by": {"id": p.created_by, "name": names.get(p.created_by)} if p.created_by else None,
         "voided": p.voided_at is not None, "voided_at": _iso(p.voided_at), "void_reason": p.void_reason,
         "voided_by": {"id": p.voided_by, "name": names.get(p.voided_by)} if p.voided_by else None,
+        # Batch 18: "email" once the payout notice went (payout_notice.py), with when.
+        "notify": p.notify, "notified_at": _iso(p.notified_at),
     }
 
 
@@ -517,6 +527,8 @@ async def record_payout(club_id: int, body: PayoutIn, session: SessionDep, user:
                  "reference": row.reference, "outstanding_before": str(totals["outstanding"]), "forced": bool(body.force)},
         request=request,
     )
+    # Batch 18: the club is emailed (a job after the commit).
+    await payout_notice.enqueue(session, row.id)
     await session.commit()
     names = await _names(session, {user.id})
     return _payout_out(row, names)

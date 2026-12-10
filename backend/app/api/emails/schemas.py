@@ -210,6 +210,8 @@ class ThankYouSent(Wire):
 class UnsubscribedBy(Wire):
     whatsapp: int
     email_complaints: int
+    #: Batch 18: people who used the unsubscribe link of this event's marketing-style emails.
+    email: int = 0
 
 
 class AfterEventOut(Wire):

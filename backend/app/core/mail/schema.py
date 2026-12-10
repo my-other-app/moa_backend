@@ -316,6 +316,10 @@ EMAIL_ONLY_TOKENS: list[dict] = [
     {"key": "survey_url", "group": "Links", "label": "Link to their feedback survey",
      "sample": "https://myotherapp.in/feedback/sample",
      "note": "Each guest's own link to the event's survey (Live room → Feedback); best sent to people who checked in."},
+    # Batch 18: the online reminder's button; any email of an online event may use it.
+    {"key": "join_page_url", "group": "Links", "label": "Link to their ticket page, to join online",
+     "sample": "https://myotherapp.in/tickets/MOA-1K2F9-QX7RT?s=sample",
+     "note": "Online events only: the joining link shows on the page from 15 minutes before the start."},
     *([] if "ticket_code" in TOKEN_BY_KEY else [_TICKET_CODE]),
 ]
 #: The tokens of the request emails (REQUEST_STAGES but the ticket one), each

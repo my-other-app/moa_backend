@@ -27,6 +27,7 @@ from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import joinedload, selectinload
 
+from app.api.club_optouts import service as optouts
 from app.api.clubs.models import Clubs
 from app.api.deliveries import pipeline
 from app.api.deliveries import service as deliveries
@@ -555,9 +556,24 @@ def guest_values(event: Events, reg: EventRegistrationsLink) -> dict:
     from app.api.live.service import survey_link
 
     v["survey_url"] = survey_link(event, reg) if getattr(reg, "id", None) else ""
+    # Batch 18: an online event's ticket page, signed (`?s=`, the ticket file's
+    # signature), where the joining link shows from 15 minutes before the start.
+    v["join_page_url"] = join_page_url(reg.ticket_id) if getattr(event, "is_online", False) and reg.ticket_id and not reg.ticket_revoked_at else ""
     # The code the door types when the QR will not scan (app.core.mail.schema).
     v.setdefault("ticket_code", reg.ticket_id or "")
     return v
+
+
+def join_page_url(ticket_id: str) -> str:
+    """The website's ticket page for this ticket, with the ticket link's
+    signature: it asks GET /events/tickets/{ticket}/join (batch 17), which
+    gives the joining link from 15 minutes before the start, and only while
+    the ticket is good."""
+    from urllib.parse import quote
+
+    from app.core.public_urls import ticket_url
+
+    return f"{ticket_url(quote(ticket_id, safe=''))}?s={links.file_token('ticket', ticket_id)}"
 
 
 def sample_values(event) -> dict:
@@ -597,6 +613,7 @@ async def compose(
     logo_url: Optional[str],
     values: Optional[dict] = None,
     cache: Optional[dict] = None,
+    unsubscribe_url: Optional[str] = None,
 ) -> Outgoing:
     """The email as it will be sent: pictures inline by Content-ID so the
     message carries them, the guest's files attached when asked for.
@@ -640,7 +657,8 @@ async def compose(
         qr = inline(base64.b64decode(png), "ticket-qr")
     out = await asyncio.to_thread(
         render_email,
-        RenderInput(subject=subject, design=design, values=values, brand_primary=brand, logo_url=logo, event_icon_url=icon, images=images, qr_url=qr),
+        RenderInput(subject=subject, design=design, values=values, brand_primary=brand, logo_url=logo, event_icon_url=icon, images=images, qr_url=qr,
+                    unsubscribe_url=unsubscribe_url),
     )
     version = 0
     if reg is not None:
@@ -922,6 +940,12 @@ class _MessageRun:
     kind: Optional[str] = None
     terms: Optional[quota.Terms] = None
     quota_terms: dict = field(default_factory=dict)
+    #: Batch 18: a marketing-style email (app/api/club_optouts): it carries the
+    #: unsubscribe link and skips people who unsubscribed from the club.
+    marketing: bool = False
+    #: Batch 18: an online event's reminder (app/api/events/online_reminder.py):
+    #: each guest's ticket is checked again as it goes.
+    online_reminder: bool = False
 
 
 def quota_kind(msg: Messages, template: Optional[EmailTemplates]) -> Optional[str]:
@@ -935,6 +959,22 @@ def quota_kind(msg: Messages, template: Optional[EmailTemplates]) -> Optional[st
     if template is not None:
         return "campaign" if template.stage is EmailStage.CUSTOM else "journey"
     return "journey" if msg.scheduled else "campaign"
+
+
+def _ticket_problem(reg: EventRegistrationsLink) -> Optional[str]:
+    """Why an online reminder does not go to this guest, or None: the ticket
+    was revoked or cancelled, not paid for on a paid event, or the event was
+    called off since the reminder was queued."""
+    from app.api.closeout.models import EventStatus
+
+    event = reg.event
+    if reg.is_deleted or reg.ticket_revoked_at is not None or not reg.ticket_id:
+        return "the ticket was revoked or cancelled"
+    if event is not None and event.has_fee and not reg.is_paid:
+        return "the ticket is not paid for"
+    if event is not None and (event.is_deleted or event.lifecycle is EventStatus.cancelled):
+        return "the event was cancelled"
+    return None
 
 
 @dataclass
@@ -957,6 +997,8 @@ async def _message_run(db: pipeline.Db, message_id) -> Optional[_MessageRun]:
             subject=msg.subject or "", design=EmailDesign.model_validate(msg.design or {}),
             attachments=EmailAttachments.model_validate(msg.attachments or {}), brand=await brand_primary(s, event), logo_url=logo_url_of(event),
             kind=quota_kind(msg, template) if event.club_id is not None else None,
+            marketing=event.club_id is not None and optouts.is_marketing(msg.kind),
+            online_reminder=template is not None and template.stage is EmailStage.REMINDER and bool(getattr(event, "is_online", False)),
         )
 
 
@@ -1051,21 +1093,28 @@ async def _handle_message_row(db: pipeline.Db, run: _MessageRun, c: _MessageClai
             # It may have bounced elsewhere since the message was queued.
             found = (await suppression.reasons(s, [reg.email])).get(suppression.normal(reg.email))
             skip = suppression.why(found) if found is not None else None
+        if skip is None and run.online_reminder:
+            skip = _ticket_problem(reg)
+        if skip is None and run.marketing and await optouts.opted_out(s, run.club_id, reg.email):
+            skip = optouts.SKIP_REASON
         if skip is None and run.kind is not None:
             # Past Free's monthly emails, an announcement or campaign is held back.
             run.terms, skip = await quota.check(s, run.club_id, quota.EMAIL, run.kind, terms=run.terms, cache=run.quota_terms)
     if skip is not None:
         await _record_message_row(db, run, c, dict(status=DeliveryStatus.skipped, error=skip, next_attempt_at=None))
         return
+    unsubscribe = optouts.url(run.club_id, reg.email, event_id=run.event_id, message_id=run.message_id) if run.marketing else None
     try:
         if values is not None:
             out = await compose(db, reg.event, None, run.subject, run.design, EmailAttachments(), brand=run.brand, logo_url=run.logo_url,
-                                values=values, cache=run.assets)
+                                values=values, cache=run.assets, unsubscribe_url=unsubscribe)
         else:
-            out = await compose(db, reg.event, reg, run.subject, run.design, run.attachments, brand=run.brand, logo_url=run.logo_url, cache=run.assets)
+            out = await compose(db, reg.event, reg, run.subject, run.design, run.attachments, brand=run.brand, logo_url=run.logo_url, cache=run.assets,
+                                unsubscribe_url=unsubscribe)
         response = await pipeline.send_with_backoff(
             email_mod.send_email, recipients=[reg.email], subject=out.subject, text=out.text, html=out.html,
             attachments=out.attachments, sender_name=run.org_name or None, idempotency_key=f"message-{c.id}", check_suppression=False,
+            headers=optouts.headers(unsubscribe) if unsubscribe else None,
         )
     except transport.MailDeferred as exc:
         error = (str(exc) or exc.__class__.__name__)[:300]
@@ -1429,6 +1478,10 @@ async def sweep(session, now: Optional[datetime] = None) -> int:
                     if again is None:
                         continue
                     tpl, event = again
+                if tpl.stage is EmailStage.REMINDER and event.is_online:
+                    # Batch 18: an online event's reminder goes an hour before,
+                    # in its own words (app/api/events/online_reminder.py).
+                    continue
                 # The stored instant chose the row; the rule itself still decides.
                 due = due_at(event, fields_of(tpl).trigger)
                 if due is None or due > now or due < now - SWEEP_GRACE:
@@ -1456,6 +1509,19 @@ async def whatsapp_reminders(session, now: Optional[datetime] = None) -> int:
         return await deliveries.queue_reminders(session, now)
     except Exception:  # noqa: BLE001
         logger.exception("WhatsApp reminders could not be queued")
+        await session.rollback()
+        return 0
+
+
+async def online_reminders(session, now: Optional[datetime] = None) -> int:
+    """Batch 18: the hour-before reminders of online events (email and push),
+    on the same minute. A failure is logged, never the sweep's."""
+    from app.api.events import online_reminder
+
+    try:
+        return await online_reminder.sweep(session, now)
+    except Exception:  # noqa: BLE001
+        logger.exception("online reminders could not be queued")
         await session.rollback()
         return 0
 
@@ -1495,6 +1561,9 @@ async def sweep_loop(interval: int = 60) -> None:
                         n = await sweep(session)
                         if n:
                             logger.info("email sweep queued %d timed email(s)", n)
+                        o = await online_reminders(session)
+                        if o:
+                            logger.info("email sweep queued %d online reminder(s)", o)
                         w = await whatsapp_reminders(session)
                         if w:
                             logger.info("email sweep queued %d WhatsApp reminder(s)", w)

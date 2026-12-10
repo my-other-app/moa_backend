@@ -141,6 +141,7 @@ CLASSIFICATION: dict[str, str] = {
     "club_teams": WIPE,
     "data_exports": WIPE,
     "event_alerts": WIPE,
+    "club_email_optouts": WIPE,
     "event_faqs": WIPE,
     "gate_devices": WIPE,
     "guideline_agreements": WIPE,
