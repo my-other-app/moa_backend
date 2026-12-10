@@ -531,12 +531,47 @@ class CardExtras(tuple):
 
     cohosts: dict
     applied: dict
+    #: Batch 13 (website W2.1, "From ₹299"): {event id: (lowest price in
+    #: paise, distinct prices)} of its ticket types on sale (ticket_prices).
+    prices: dict
 
-    def __new__(cls, going, topics, left, cohosts=None, applied=None):
+    def __new__(cls, going, topics, left, cohosts=None, applied=None, prices=None):
         made = super().__new__(cls, (going, topics, left))
         made.cohosts = cohosts or {}
         made.applied = applied or {}
+        made.prices = prices or {}
         return made
+
+
+def ticket_prices(ids: list[int], now: datetime):
+    """Per event, its ticket types on sale (not deleted, not hidden -- sold
+    only by its own link -- and not past their sales end): the lowest price
+    and how many distinct prices, grouped for the whole page
+    (ix_ticket_types_event). A subquery card_extras joins to its first
+    statement, so it costs no statement of its own. An event with none has
+    no row: its card falls back to the event's own fee."""
+    from app.api.ticketing.models import TicketTypes as T
+
+    return (
+        select(T.event_id.label("event_id"), func.min(T.price).label("low"), func.count(func.distinct(T.price)).label("prices"))
+        .where(T.event_id.in_(ids), T.is_deleted == False, T.is_hidden == False,  # noqa: E712
+               or_(T.sales_end.is_(None), T.sales_end > now))
+        .group_by(T.event_id)
+        .subquery("ticket_prices")
+    )
+
+
+def _fee_from(e: Events, prices: Optional[tuple]) -> tuple[Optional[float], Optional[int], bool]:
+    """(fee_from in rupees, in paise, has_multiple_prices) for a card."""
+    if prices is not None:
+        paise, n = prices
+        if not e.has_fee and paise == 0 and n <= 1:
+            return None, None, False
+        return round(paise / 100, 2), paise, n > 1
+    if e.has_fee and e.reg_fee is not None:
+        paise = int(round(float(e.reg_fee) * 100))
+        return round(paise / 100, 2), paise, False
+    return None, None, False
 
 
 async def card_extras(session, ids: list[int]) -> tuple[dict[int, int], dict[int, list[dict]], dict[int, Optional[int]]]:
@@ -567,6 +602,7 @@ async def card_extras(session, ids: list[int]) -> tuple[dict[int, int], dict[int
         return CardExtras({}, {}, {})
     link = EventInterestsLink
     asked = approvals.asked_by_event(ids)
+    priced = ticket_prices(list(ids), now_utc())
     # Each event's co-hosts' club ids, in the order they accepted (app/api/cohosts).
     cohost_ids = (
         select(func.array_agg(aggregate_order_by(EventCohosts.club_id, EventCohosts.responded_at)))
@@ -577,11 +613,12 @@ async def card_extras(session, ids: list[int]) -> tuple[dict[int, int], dict[int
     rows = await session.execute(
         select(
             Events.id, Events.going_count, Events.paid_count, Events.has_fee, Events.max_participants, Events.requires_approval,
-            Events.event_datetime, asked.c.asked, asked.c.linked, cohost_ids,
+            Events.event_datetime, asked.c.asked, asked.c.linked, cohost_ids, priced.c.low, priced.c.prices,
             InterestCategory.id, InterestCategory.slug, InterestCategory.name, InterestCategory.color, InterestCategory.sort_order,
         )
         .select_from(Events)
         .outerjoin(asked, asked.c.event_id == Events.id)
+        .outerjoin(priced, priced.c.event_id == Events.id)
         .outerjoin(link, and_(link.event_id == Events.id, link.is_deleted == False))  # noqa: E712
         .outerjoin(Interests, and_(Interests.id == link.interest_id, Interests.is_deleted == False))  # noqa: E712
         .outerjoin(InterestCategory, and_(InterestCategory.id == Interests.category_id, InterestCategory.is_deleted == False))  # noqa: E712
@@ -592,8 +629,11 @@ async def card_extras(session, ids: list[int]) -> tuple[dict[int, int], dict[int
     topics: dict[int, dict[int, tuple]] = {}
     shells: dict[int, SimpleNamespace] = {}
     shared_ids: dict[int, list[int]] = {}
+    prices: dict[int, tuple[int, int]] = {}
     now = now_utc()
-    for event_id, count, paid, has_fee, cap, approval, starts, n_asked, n_linked, club_ids, *topic in rows.all():
+    for event_id, count, paid, has_fee, cap, approval, starts, n_asked, n_linked, club_ids, low, n_prices, *topic in rows.all():
+        if low is not None:
+            prices[event_id] = (int(round(float(low) * 100)), int(n_prices))
         if count:
             going[event_id] = int(count)
         if approval:
@@ -609,7 +649,7 @@ async def card_extras(session, ids: list[int]) -> tuple[dict[int, int], dict[int
     room = await ticket_places.places_many(session, list(shells.values()))
     left = {event_id: p.left for event_id, p in room.items()}
     shared = await cohost_access.refs_by_club_ids(session, shared_ids, logo="url") if shared_ids else {}
-    return CardExtras(going, {k: _topic_list(v.values()) for k, v in topics.items()}, left, shared, applied)
+    return CardExtras(going, {k: _topic_list(v.values()) for k, v in topics.items()}, left, shared, applied, prices)
 
 
 def _topic_list(rows) -> list[dict]:
@@ -658,12 +698,13 @@ def status_of(e: Events, now: datetime, going: int, left=_NOT_COUNTED) -> str:
 
 def card(
     e: Events, now: datetime, going: int, distance: Optional[float] = None, topics: Optional[list] = None, left=_NOT_COUNTED,
-    cohosts: Optional[list] = None, applied_count: Optional[int] = None,
+    cohosts: Optional[list] = None, applied_count: Optional[int] = None, prices: Optional[tuple] = None,
 ) -> dict:
     """`going`, `topics`, `left`, `cohosts` and `applied_count` as card_extras
     reads them for the whole page (CardExtras: `cohosts` and `applied`)."""
     club = e.club
     cat = e.category
+    fee_from, fee_from_paise, several = _fee_from(e, prices)
     return dict(
         id=e.id,
         name=e.name,
@@ -682,6 +723,9 @@ def card(
         distance_km=round(distance, 1) if distance is not None else None,
         has_fee=bool(e.has_fee),
         fee=float(e.reg_fee) if e.has_fee and e.reg_fee is not None else None,
+        # Batch 13 (website W2.1): "From ₹299" -- the lowest price on sale, and
+        # whether the types on sale differ in price (card_extras' `prices`).
+        fee_from=fee_from, fee_from_paise=fee_from_paise, has_multiple_prices=several,
         category=dict(id=cat.id, name=cat.name) if cat is not None else None,
         club=dict(id=club.id, name=club.name, slug=club.slug, logo=_img(club.logo, "thumbnail", "medium", "original"),
                   verified=bool(club.verified_badge)) if club is not None else None,
@@ -724,7 +768,9 @@ async def cards(session, rows: list[Events], now: datetime, here=None, extras: O
     going, topics, left = extras
     shared = getattr(extras, "cohosts", {})
     applied = getattr(extras, "applied", {})
-    return [card(e, now, going.get(e.id, 0), _event_km(e, here), topics.get(e.id), left.get(e.id), shared.get(e.id), applied.get(e.id)) for e in rows]
+    prices = getattr(extras, "prices", {})
+    return [card(e, now, going.get(e.id, 0), _event_km(e, here), topics.get(e.id), left.get(e.id), shared.get(e.id), applied.get(e.id),
+                 prices.get(e.id)) for e in rows]
 
 
 async def category_counts(session, now: datetime, since: Optional[datetime] = None) -> dict[int, int]:

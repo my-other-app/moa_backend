@@ -58,6 +58,13 @@ class EventCard(BaseModel):
     distance_km: Optional[float] = None
     has_fee: bool
     fee: Optional[float] = None
+    #: Batch 13 (website W2.1, "From ₹299"): the lowest price of the ticket
+    #: types on sale (not hidden, not past their sales end), in rupees and in
+    #: paise; with no ticket types, the event's fee. Null for a free event.
+    fee_from: Optional[float] = None
+    fee_from_paise: Optional[int] = None
+    #: The types on sale have more than one price: show "From".
+    has_multiple_prices: bool = False
     category: Optional[CategoryRef] = None
     club: Optional[EventClub] = None
     going: int
