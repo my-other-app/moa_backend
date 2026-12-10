@@ -154,6 +154,10 @@ class CancelNotice(BaseModel):
     push_sent: Optional[int] = None
     whatsapp_sent: int = 0
     whatsapp_skipped: int = 0
+    #: Batch 13 (club F1.5): the cancel email's deliveries the provider
+    #: confirmed (delivered or opened) and those that bounced or complained.
+    email_delivered: int = 0
+    email_bounced: int = 0
 
 
 class CancelState(BaseModel):

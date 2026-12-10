@@ -169,8 +169,11 @@ async def state(session, event: Events) -> dict:
                 "email": reg.email if reg else None, "amount": float(money.rupees(r.amount)), "error": r.error,
                 "attempts": r.attempts or 0, "gateway": "club" if gateway_of.get(r.payment_log_id) else "platform",
             })
-    notice = {"email_message_id": None, "push_sent": None, "whatsapp_sent": 0, "whatsapp_skipped": 0}
+    notice = {"email_message_id": None, "push_sent": None, "whatsapp_sent": 0, "whatsapp_skipped": 0, "email_delivered": 0, "email_bounced": 0}
     if c is not None:
+        from app.api.emails.service import outcome_counts
+
+        delivered, bounced = (await outcome_counts(session, [c.message_id])).get(c.message_id, (0, 0)) if c.message_id else (0, 0)
         wa = dict((await session.execute(
             select(GuestNotices.status, func.count()).where(GuestNotices.ref == f"cancel:{event.id}", GuestNotices.channel == WHATSAPP)
             .group_by(GuestNotices.status)
@@ -178,6 +181,7 @@ async def state(session, event: Events) -> dict:
         notice = {
             "email_message_id": c.message_id, "push_sent": c.push_sent,
             "whatsapp_sent": int(wa.get("sent", 0)), "whatsapp_skipped": int(sum(v for k, v in wa.items() if k != "sent")),
+            "email_delivered": delivered, "email_bounced": bounced,
         }
     blocked = _blocked(event)
     return {
