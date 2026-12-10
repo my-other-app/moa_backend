@@ -455,6 +455,7 @@ async def walkup(session, event: Events, body, actor: GateActor, background_task
         dup = await session.scalar(active.where(EventRegistrationsLink.phone == phone))
         if dup is not None:
             return _duplicate(dup, "CONTACT")
+    ticket_type_id = await _walkup_type(session, event, getattr(body, "ticket_type_id", None))
     if not email and not phone and not body.confirm_new:
         same = await session.scalar(active.where(func.lower(EventRegistrationsLink.full_name) == name.lower()).order_by(EventRegistrationsLink.created_at))
         if same is not None:
@@ -474,7 +475,7 @@ async def walkup(session, event: Events, body, actor: GateActor, background_task
     data = await register_event(
         session=session, full_name=name, email=account_email, phone=phone, user_id=user.id, event_id=event.id,
         additional_details=body.custom_fields or None, role=role, notify=False, relaxed_fields=True,
-        store_picks=body.store or None, by_organiser=True,
+        store_picks=body.store or None, by_organiser=True, ticket_type_id=ticket_type_id,
     )
     reg = await registration_of(session, event, data["event_registration_id"])
     reg.walk_up = True
@@ -633,7 +634,29 @@ async def context(session, event: Events, actor: GateActor) -> dict:
         "has_store": bool(getattr(event, "merch_enabled", False)),
         "quests": await quest_gate.context_block(session, event, actor) if knows_quests else None,
         "printers": {"online": await _printers_online(session, event.id)},
+        # Batch 13 (club F8.4): what a walk-up can be sold.
+        "door_ticket_types": [{"id": t.id, "name": t.name, "price": float(t.price or 0)} for t in await door_types(session, event.id)],
     }
+
+
+async def door_types(session, event_id: int) -> list:
+    """The event's "Sell at the door" ticket types, in sort order."""
+    from app.api.ticketing import types as ticket_types
+
+    return [t for t in await ticket_types.live(session, event_id) if t.sell_at_door]
+
+
+async def _walkup_type(session, event: Events, wanted: Optional[int]) -> Optional[int]:
+    """The ticket type a walk-up gets (batch 13): the one the door picked,
+    which must be sold at the door; else the first sold at the door; else
+    None (the event's default, as before)."""
+    at_door = await door_types(session, event.id)
+    if wanted is not None:
+        if not any(t.id == wanted for t in at_door):
+            raise CustomHTTPException(422, message="That ticket isn't sold at the door.", error_code="TICKET_TYPE_NOT_AT_DOOR",
+                                      errors={"fields": {"ticket_type_id": "Pick one of the door's tickets."}})
+        return wanted
+    return at_door[0].id if at_door else None
 
 
 async def _printers_online(session, event_id: int) -> int:

@@ -200,7 +200,7 @@ async def follow_event_edit(session, event) -> None:
 # ─── What the club writes ───────────────────────────────────────────────
 
 
-FIELDS = ("name", "description", "price", "capacity", "sales_start", "sales_end", "is_hidden", "per_person_limit", "sort_order")
+FIELDS = ("name", "description", "price", "capacity", "sales_start", "sales_end", "is_hidden", "per_person_limit", "sort_order", "sell_at_door")
 
 
 def _check_window(start, end) -> None:
@@ -273,7 +273,7 @@ async def create(session, event, data: dict, *, actor=None) -> TicketTypes:
         price=money.rupees(data.get("price") or 0), capacity=data.get("capacity"),
         sales_start=data.get("sales_start"), sales_end=data.get("sales_end"),
         is_hidden=bool(data.get("is_hidden")), per_person_limit=data.get("per_person_limit"),
-        sort_order=order, is_default=False, taken_count=0,
+        sort_order=order, is_default=False, taken_count=0, sell_at_door=bool(data.get("sell_at_door")),
     )
     session.add(row)
     await _after_change(session, event, was_paid)
@@ -309,7 +309,7 @@ async def update_type(session, event, ttype: TicketTypes, data: dict, *, actor=N
             value = (value or "").strip() or ttype.name
         elif key == "price":
             value = money.rupees(value or 0)
-        elif key == "is_hidden":
+        elif key in ("is_hidden", "sell_at_door"):
             value = bool(value)
         elif key == "sort_order" and value is None:
             continue
@@ -463,6 +463,7 @@ async def save_all(session, event, items: list[dict], *, event_capacity="unchang
         row.sales_start = item.get("sales_start")
         row.sales_end = item.get("sales_end")
         row.is_hidden = bool(item.get("is_hidden"))
+        row.sell_at_door = bool(item.get("sell_at_door"))
         row.per_person_limit = item.get("per_person_limit")
         row.sort_order = n
         saved.append(row)
@@ -505,7 +506,7 @@ async def copy_from(session, source, new_event_id: int, *, allow_more: bool = Tr
     for n, t in enumerate(source_types):
         session.add(TicketTypes(
             event_id=new_event_id, name=t.name, description=t.description, price=t.price, capacity=t.capacity,
-            is_hidden=bool(t.is_hidden), per_person_limit=t.per_person_limit, sort_order=n,
+            is_hidden=bool(t.is_hidden), per_person_limit=t.per_person_limit, sort_order=n, sell_at_door=bool(t.sell_at_door),
             is_default=bool(t.is_default) or (not allow_more), taken_count=0,
         ))
     await session.flush()

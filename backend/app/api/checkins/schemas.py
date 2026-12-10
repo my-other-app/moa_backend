@@ -234,6 +234,10 @@ class WalkupBody(BaseModel):
     client_ref: str = Field(min_length=8, max_length=64)
     # What they take from the shelf, paid at the desk with the ticket.
     store: Optional[list[StorePick]] = Field(default=None, max_length=20)
+    # Batch 13 (club F8.4): one of the event's "Sell at the door" types
+    # (context.door_ticket_types). Left out: the first of them, or, with none
+    # switched on, the event's default as before.
+    ticket_type_id: Optional[int] = None
 
 
 class WalkupResult(BaseModel):
@@ -271,6 +275,9 @@ class GateContext(BaseModel):
     # Print stations paired to the event and seen in the last 30 s: the console offers
     # "Send to the print station" only when one is online.
     printers: dict = {"online": 0}
+    # Batch 13 (club F8.4): the ticket types sold at the door, [{id, name,
+    # price}] in sort order; a walk-up gets the first unless the door picks one.
+    door_ticket_types: list[dict] = []
 
 
 class GateSearchRow(AttendeeSummary):

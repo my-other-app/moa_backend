@@ -46,6 +46,10 @@ class TicketTypes(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     sales_end = Column(TZAwareDateTime(timezone=True), nullable=True)
     #: Not listed on the event's page; sold only to a request that names it.
     is_hidden = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    #: Batch 13 (club F8.4): "Sell at the door": a walk-up registered at the
+    #: gate gets this type (the first such type by sort order, or the one the
+    #: door picks among them). Off on every type until the club turns it on.
+    sell_at_door = Column(Boolean, nullable=False, default=False, server_default=sa.false())
     #: How many of this type one person may hold: one account, one email
     #: address or one phone number. Null for no limit beyond the one
     #: registration per account an event always allows.

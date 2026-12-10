@@ -26,6 +26,8 @@ class TicketTypeIn(CustomBaseModel):
     is_hidden: bool = Field(False)
     per_person_limit: Optional[int] = Field(None, ge=1, le=100)
     sort_order: Optional[int] = Field(None, ge=0, le=1000)
+    #: Batch 13 (F8.4): walk-ups at the door get this type.
+    sell_at_door: bool = Field(False)
 
 
 class TicketTypePatch(CustomBaseModel):
@@ -40,6 +42,7 @@ class TicketTypePatch(CustomBaseModel):
     is_hidden: Optional[bool] = Field(None)
     per_person_limit: Optional[int] = Field(None, ge=1, le=100)
     sort_order: Optional[int] = Field(None, ge=0, le=1000)
+    sell_at_door: Optional[bool] = Field(None)
 
 
 class TicketTypeItem(TicketTypeIn):
@@ -72,6 +75,8 @@ class TicketTypeOut(CustomBaseModel):
     per_person_limit: Optional[int] = None
     sort_order: int = 0
     is_default: bool = False
+    #: Batch 13 (F8.4): walk-ups at the door get this type.
+    sell_at_door: bool = False
     #: Holding a place now: paid, or confirmed with nothing to pay.
     sold: int = 0
     #: Left for someone new (null: no cap).

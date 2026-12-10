@@ -141,6 +141,7 @@ async def club_types(session, event, *, links: bool = True) -> dict:
                 "capacity": types_mod.capacity_of(event, t, types) if not types_mod.follows(types) else event.max_participants,
                 "sales_start": t.sales_start, "sales_end": t.sales_end, "is_hidden": bool(t.is_hidden),
                 "per_person_limit": t.per_person_limit, "sort_order": t.sort_order, "is_default": bool(t.is_default),
+                "sell_at_door": bool(t.sell_at_door),
                 "sold": int(t.taken_count or 0), "available": room.for_type(t.id),
                 "waiting": lines_.get(t.id, places.Line()).waiting,
                 # The waiting list's offers; a confirmed request's hold is `held`.
