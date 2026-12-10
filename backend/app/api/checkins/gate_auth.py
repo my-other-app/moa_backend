@@ -10,7 +10,7 @@ import logging
 from dataclasses import dataclass
 from typing import Annotated, Optional
 
-from fastapi import Depends, Request
+from fastapi import BackgroundTasks, Depends, Request
 from sqlalchemy import or_, select
 from sqlalchemy.orm import joinedload
 
@@ -110,7 +110,7 @@ def actor_key(actor: GateActor) -> str:
     return f"gate:user:{actor.user_id}"
 
 
-async def gate_actor(request: Request, session: SessionDep, event_id: int, user: AnyUser) -> GateActor:
+async def gate_actor(request: Request, session: SessionDep, event_id: int, user: AnyUser, background: BackgroundTasks) -> GateActor:
     """The key from the X-Gate-Key header only: a key in the query string
     lands in every access log between the phone and here. A gate link or a
     volunteer reads the guests masked (club_access.door): `door_view`."""
@@ -122,6 +122,13 @@ async def gate_actor(request: Request, session: SessionDep, event_id: int, user:
     request.state.gate_event = event
     request.state.gate_actor_key = actor_key(actor)
     request.state.door_view = not actor.full
+    # Batch 13 (club F2.x): this phone has the door console open; noted after
+    # the response, at most every 30 s per device (checkins/devices.py).
+    from app.api.checkins import devices
+
+    note = devices.due(request, event.id, request.state.gate_actor_key)
+    if note is not None:
+        background.add_task(devices.touch, note, actor.name)
     return actor
 
 

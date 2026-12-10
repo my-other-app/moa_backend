@@ -78,6 +78,10 @@ class EventFigures(BaseModel):
     cards: CardFigures
     timing: Timing
     contacts: ContactFigures
+    #: Batch 13 (club F5.4): admissions before the doors could open, left out
+    #: of every figure above: {count, first_at, at (the latest), before (the
+    #: doors' opening)}. Null on a report frozen before batch 13.
+    test_scans: Optional[dict] = None
 
 
 # --- the live summary ------------------------------------------------------
@@ -155,6 +159,9 @@ class EventSummary(BaseModel):
     #: `test_source` "club" | "demo" | "name_marker".
     is_test: bool = False
     test_source: Optional[str] = None
+    #: Batch 13 (club F2.x, "door mode on 3 phones"): {phones, kiosks,
+    #: window_seconds, last_seen_at}, the door consoles and kiosks seen lately.
+    door_devices: Optional[dict] = None
     #: Registration requests waiting for the club (docs/APPROVALS.md).
     requests_pending: int = 0
     #: Every request's figure for the funnel; null for an event that never

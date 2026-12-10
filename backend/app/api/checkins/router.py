@@ -46,6 +46,18 @@ router = APIRouter(prefix="/events/{event_id}")
 # --- doors ----------------------------------------------------------------------
 
 
+@router.get("/door-devices", summary="The phones with the door console open, and the kiosks (batch 13)")
+async def door_devices(session: SessionDep, user: ClubAuth, event_id: int) -> dict:
+    """{counts: {phones, kiosks, window_seconds, last_seen_at}, items: [{id,
+    name, kind: app|web, who, first_seen_at, last_seen_at, active}]}: a
+    phone is "on" when its console reached the gate in the last two minutes.
+    At most 200 devices, the latest seen first."""
+    from app.api.checkins import devices
+
+    event = await deliveries.event_for_club(session, user, event_id)
+    return {"counts": await devices.counts(session, event.id), "items": await devices.listing(session, event.id)}
+
+
 @router.get("/doors", summary="Every door on the event")
 async def list_doors(session: SessionDep, user: ClubAuth, event_id: int) -> list[DoorOut]:
     event = await deliveries.event_for_club(session, user, event_id)

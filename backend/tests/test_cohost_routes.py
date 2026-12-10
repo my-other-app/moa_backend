@@ -57,6 +57,8 @@ ROUTES = {
     "GET /api/v1/events/{event_id}/summary": ALLOW,
     # batch 13: marking the event a test is the host's
     "PUT /api/v1/events/{event_id}/test": HOST_ONLY,
+    # batch 13: the phones with the door console open
+    "GET /api/v1/events/{event_id}/door-devices": ALLOW,
     # social posting (app/api/social): a co-host plans the event's posts from its own accounts
     "GET /api/v1/clubs/social/events/{event_id}/posts": ALLOW,
     "GET /api/v1/clubs/social/events/{event_id}/drafts": ALLOW,

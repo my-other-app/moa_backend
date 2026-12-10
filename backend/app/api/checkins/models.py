@@ -105,3 +105,29 @@ class CheckIns(AbstractSQLModel, TimestampsMixin):
         # An event's check-ins, in time order (made by add_doors_check_ins).
         sa.Index("ix_check_ins_event_checked_in_at", "event_id", "checked_in_at"),
     )
+
+
+class GateDevices(AbstractSQLModel):
+    """A phone (or browser) with the event's door console open (batch 13,
+    club F2.x "door mode on 3 phones"). One row per event and device, its
+    `last_seen_at` moved by the gate's own requests (checkins/devices.py) at
+    most every TOUCH_SECONDS. The device is the console's X-Gate-Device
+    header, else a hash of who is asking and their browser."""
+
+    __tablename__ = "gate_devices"
+
+    id = Column(sa.BigInteger, primary_key=True, autoincrement=True)
+    event_id = Column(Integer, ForeignKey("events.id", ondelete="CASCADE", name="fk_gate_devices_event"), nullable=False)
+    device_key = Column(String(64), nullable=False)
+    #: gate:door:{id} or gate:user:{id} (gate_auth.actor_key).
+    actor_key = Column(String(80), nullable=False)
+    name = Column(String(80), nullable=True)
+    #: "app" (the phone app, X-App-Version), else "web".
+    kind = Column(String(8), nullable=False, default="web", server_default="web")
+    first_seen_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=sa.text("now()"))
+    last_seen_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=sa.text("now()"))
+
+    __table_args__ = (
+        sa.UniqueConstraint("event_id", "device_key", name="uq_gate_devices_event_device"),
+        sa.Index("ix_gate_devices_event_seen", "event_id", "last_seen_at"),
+    )

@@ -15,6 +15,7 @@ from sqlalchemy import and_, func, literal_column, or_, select
 from sqlalchemy.orm import joinedload
 
 from app.api.approvals import service as approvals
+from app.api.checkins import devices as door_devices
 from app.api.checkins import service as checkins
 from app.api.checkins.models import CheckIns, CheckInVia, Doors
 from app.api.checkins.service import WALKUP_DOMAIN
@@ -107,18 +108,27 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
     """The door as a shape, from live rows. Aggregates only, every date an ISO
     string, so the dict can be frozen into a report as it is."""
     now = _now(now)
+    # Batch 13 (club F5.4): admissions before the doors could open (the start
+    # less open_before_minutes) are the team trying the scanner: they are
+    # left out of every number and chart here, and counted in `test_scans`.
+    opens = event.event_datetime - timedelta(minutes=checkins.opens_before(event))
+    real = and_(CheckIns.event_id == event.id, CheckIns.checked_in_at >= opens)
     bucket = func.to_timestamp(func.floor(func.extract("epoch", CheckIns.checked_in_at) / BUCKET) * BUCKET).label("bucket")
     buckets = (
         await session.execute(
-            select(bucket, CheckIns.door_id, func.count()).where(CheckIns.event_id == event.id).group_by(literal_column("1"), CheckIns.door_id).order_by(literal_column("1"))
+            select(bucket, CheckIns.door_id, func.count()).where(real).group_by(literal_column("1"), CheckIns.door_id).order_by(literal_column("1"))
         )
     ).all()
+    tests_n, tests_first, tests_last = (await session.execute(
+        select(func.count(), func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at))
+        .where(CheckIns.event_id == event.id, CheckIns.checked_in_at < opens)
+    )).one()
     doors = (
         await session.execute(
             select(CheckIns.door_id, Doors.name, Doors.kind, func.min(CheckIns.door_label), func.count(), func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at))
             .select_from(CheckIns)
             .outerjoin(Doors, Doors.id == CheckIns.door_id)
-            .where(CheckIns.event_id == event.id)
+            .where(real)
             .group_by(CheckIns.door_id, Doors.name, Doors.kind, Doors.sort_order)
             .order_by(Doors.sort_order.nulls_last(), func.count().desc())
         )
@@ -137,7 +147,7 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
             select(Deliveries.channel, Deliveries.status, func.count()).where(Deliveries.event_id == event.id, Deliveries.kind == DeliveryKind.ticket).group_by(Deliveries.channel, Deliveries.status)
         )
     ).all()
-    vias = (await session.execute(select(CheckIns.via, func.count()).where(CheckIns.event_id == event.id).group_by(CheckIns.via))).all()
+    vias = (await session.execute(select(CheckIns.via, func.count()).where(real).group_by(CheckIns.via))).all()
     cards = (
         await session.execute(
             select(func.coalesce(func.sum(PrintJobs.cards).filter(PrintJobs.error.is_(None)), 0), func.count().filter(PrintJobs.error.isnot(None)))
@@ -228,6 +238,8 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
             "half_house_at": _iso(datetime.fromtimestamp(half_at, tz=timezone.utc)) if half_at is not None else None, "half_house_minutes": half_minutes,
         },
         "contacts": {"phone": int(contacts[0] or 0), "email": int(contacts[1] or 0), "bounced": int(contacts[2] or 0)},
+        # Batch 13 (club F5.4): "2 test scans on 19 Dec at 21:02 were left out".
+        "test_scans": {"count": int(tests_n or 0), "first_at": _iso(tests_first), "at": _iso(tests_last), "before": _iso(opens)},
     }
 
 
@@ -420,6 +432,8 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
         "qa": {"waiting": await _qa_waiting(session, event.id)},
         # Batch 13 (club F1.6): a test event (app/api/events/test_events.py).
         "is_test": bool(event.is_test), "test_source": event.test_source,
+        # Batch 13 (club F2.x): the phones with the door console open, and kiosks.
+        "door_devices": await door_devices.counts(session, event.id, now),
         "generated_at": _iso(now),
     }
 

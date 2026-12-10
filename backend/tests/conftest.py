@@ -569,6 +569,13 @@ def _check_in_hooks_on_the_test_session(request, monkeypatch):
         yield test_session
 
     monkeypatch.setattr(after, "session_scope", scope)
+    # Batch 13: the door console's presence (checkins/devices.py), noted
+    # after the response, on the test's session too; and each test starts
+    # with no device noted.
+    from app.api.checkins import devices
+
+    monkeypatch.setattr(devices, "session_scope", scope)
+    devices.forget()
     yield
 
 
