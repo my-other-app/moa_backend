@@ -47,7 +47,7 @@ from uuid import UUID, uuid4
 from zoneinfo import ZoneInfo
 
 import sqlalchemy as sa
-from sqlalchemy import Float, Numeric, delete, func, inspect, literal, select, update
+from sqlalchemy import Float, Numeric, delete, func, inspect, literal, select, tuple_, update
 from sqlalchemy import cast as sql_cast
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -82,6 +82,8 @@ from app.api.live.models import (
     LiveQuizQuestions,
     LiveQuizzes,
     LiveUpdates,
+    UPDATE_DRAFT,
+    UPDATE_SENT,
     PollKind,
     PollStatus,
     QuestionStatus,
@@ -145,13 +147,17 @@ async def audience_regs(session, event: Events, audience: Audience) -> list:
     q = select(EventRegistrationsLink).where(EventRegistrationsLink.event_id == event.id, EventRegistrationsLink.is_deleted == False)  # noqa: E712
     if audience is Audience.checked_in:
         q = q.join(CheckIns, CheckIns.registration_id == EventRegistrationsLink.id)
+    elif audience is Audience.not_checked_in:
+        # Batch 13 (F4.7 "not in yet"): registered, no check-in.
+        q = q.where(~select(CheckIns.id).where(CheckIns.registration_id == EventRegistrationsLink.id).exists())
     return list((await session.scalars(q)).all())
 
 
 async def audience_counts(session, event: Events) -> dict:
     registered = await session.scalar(select(func.count()).select_from(EventRegistrationsLink).where(EventRegistrationsLink.event_id == event.id, EventRegistrationsLink.is_deleted == False)) or 0  # noqa: E712
     checked_in = await session.scalar(select(func.count()).select_from(CheckIns).where(CheckIns.event_id == event.id)) or 0
-    return {"registered": registered, "checked_in": checked_in}
+    # Batch 13: "not in yet" (a check-in is always of a live registration's).
+    return {"registered": registered, "checked_in": checked_in, "not_checked_in": max(0, registered - checked_in)}
 
 
 async def _registration_of(session, event: Events, user) -> Optional[EventRegistrationsLink]:
@@ -2552,35 +2558,67 @@ update_out = room.update_out
 UPDATE_PUSH_JOB = "live.update_push"
 
 
-async def push_update(session, event: Events, kind: str, text_: str, audience: str, by=None) -> dict:
+def _update_body(text_: str) -> str:
+    body = " ".join((text_ or "").split())
+    if len(body) < 3:
+        raise CustomHTTPException(422, message="Say what changed.")
+    return body[:500]
+
+
+async def _told(session, event: Events, aud: Audience, regs: list) -> list[int]:
+    """The people the push is written for (notify.py's rule): the audience's
+    accounts that have not muted the club or turned clubs' pushes off."""
+    from app.api.live import notify
+
+    if aud is Audience.not_checked_in:
+        only = {int(r.user_id) for r in regs if r.user_id}
+        if not only:
+            return []
+        q = notify.recipients(event.id, event.club_id, checked_in=False, only=only)
+    else:
+        q = notify.recipients(event.id, event.club_id, checked_in=aud is Audience.checked_in)
+    return sorted(int(u) for u in (await session.scalars(q)).all())
+
+
+async def push_update(session, event: Events, kind: str, text_: str, audience: str, by=None, channels=None) -> dict:
     """An update: the banner on the event page, a line in the inbox of
     everyone in the audience with an account, and a push to those of them
     who have not muted the club or turned clubs' pushes off (notify.py's
     rule). The inbox lines, the push's job and the update are one commit;
     the push goes from the job (`live.update_push`), never inside the
     request. `recipients` counts the audience; `pushed`, the people the push
-    was written for."""
-    from app.api.live import notify
+    was written for.
+
+    Batch 13: `channels` may add "whatsapp" and "email" for the people the
+    push does not reach (live/update_channels.py), from a job after the commit."""
+    from app.api.live import update_channels
+
+    body = _update_body(text_)
+    row = LiveUpdates(id=uuid4(), event_id=event.id, kind=UpdateKind(kind), text=body, audience=Audience(audience), recipients=0,
+                      sent_by=getattr(by, "id", None), sent_at=now_utc(), pushed=0, status=UPDATE_SENT,
+                      channels=update_channels.clean(channels))
+    session.add(row)
+    return await _send_update(session, event, row)
+
+
+async def _send_update(session, event: Events, row: LiveUpdates) -> dict:
+    from app.api.live import update_channels
     from app.core.notifications import fanout
 
-    body = " ".join((text_ or "").split())
-    if len(body) < 3:
-        raise CustomHTTPException(422, message="Say what changed.")
-    aud = Audience(audience)
+    aud = row.audience
+    body = row.text
     regs = await audience_regs(session, event, aud)
     user_ids = sorted({r.user_id for r in regs if r.user_id})
-    row = LiveUpdates(id=uuid4(), event_id=event.id, kind=UpdateKind(kind), text=body[:500], audience=aud, recipients=len(regs), sent_by=getattr(by, "id", None), sent_at=now_utc(), pushed=0)
-    session.add(row)
+    row.recipients = len(regs)
     push_id = f"live-update:{row.id}"
     data = {"type": UPDATE_TYPE, "event_id": str(event.id), "kind": row.kind.value, "push_id": push_id}
+    told: list[int] = []
     if user_ids:
         await fanout.insert_for_audience(
             session, fanout.users_in(user_ids), title=event.name, description=body, type=UPDATE_TYPE, data=data,
             from_club_id=event.club_id, event_id=event.id, line_key=row.id,
         )
-        told = sorted(int(u) for u in (await session.scalars(
-            notify.recipients(event.id, event.club_id, checked_in=aud is Audience.checked_in)
-        )).all())
+        told = await _told(session, event, aud, regs)
         from app.api.admin_console import club_moderation
 
         if told and await club_moderation.club_pushes_paused(session, event.club_id):
@@ -2591,13 +2629,76 @@ async def push_update(session, event: Events, kind: str, text_: str, audience: s
             push = {"user_ids": told, "title": event.name, "body": body, "data": fanout.with_line(data, row.id)}
             await jobs.enqueue(session, UPDATE_PUSH_JOB, push, dedupe_key=f"live:update:{row.id}")
         row.pushed = len(told)
+    if row.channels:
+        parts = update_channels.split(regs, await update_channels.on_phones(session, told), row.channels)
+        row.reach = {k: len(parts[k]) for k in update_channels.CHANNELS}
+        await update_channels.enqueue(session, row, parts)
     await session.commit()
     room.room_changed(event.id)
     if user_ids:
         from app.api.clubs import announcements_page
 
         announcements_page.forget(event.club_id)
-    return update_out(row)
+    return club_update_out(row)
+
+
+def club_update_out(u: LiveUpdates, stats: Optional[dict] = None) -> dict:
+    """The club's view of an update: the room's, and (batch 13) its status,
+    channels, reach, and how it did (`stats`, update_channels.stats)."""
+    out = {**update_out(u), "status": u.status or UPDATE_SENT, "channels": list(u.channels or ["push"]), "reach": u.reach}
+    if stats is not None:
+        out.update(stats)
+    return out
+
+
+# --- drafts (batch 13, club F4.x "Save draft") ----------------------------------
+
+
+async def _draft_of(session, event: Events, draft_id: UUID) -> LiveUpdates:
+    row = await session.scalar(select(LiveUpdates).where(
+        LiveUpdates.id == draft_id, LiveUpdates.event_id == event.id, LiveUpdates.status == UPDATE_DRAFT).with_for_update())
+    if row is None:
+        raise CustomHTTPException(404, message="That draft could not be found.", error_code="DRAFT_NOT_FOUND")
+    return row
+
+
+async def save_draft(session, event: Events, body, by=None, draft_id: Optional[UUID] = None) -> dict:
+    """A new draft, or a change to one: nothing is shown or sent."""
+    from app.api.live import update_channels
+
+    if draft_id is None:
+        row = LiveUpdates(id=uuid4(), event_id=event.id, status=UPDATE_DRAFT, recipients=0, pushed=0, sent_by=getattr(by, "id", None))
+        session.add(row)
+    else:
+        row = await _draft_of(session, event, draft_id)
+    row.kind = UpdateKind(body.kind)
+    row.text = _update_body(body.text)
+    row.audience = Audience(body.audience)
+    row.channels = update_channels.clean(body.channels)
+    row.sent_at = now_utc()
+    await session.commit()
+    return club_update_out(row)
+
+
+async def send_draft(session, event: Events, draft_id: UUID, by=None) -> dict:
+    """Send a draft as it stands: it becomes an update like any other."""
+    row = await _draft_of(session, event, draft_id)
+    row.status = UPDATE_SENT
+    row.sent_at = now_utc()
+    row.sent_by = getattr(by, "id", None) or row.sent_by
+    return await _send_update(session, event, row)
+
+
+async def delete_draft(session, event: Events, draft_id: UUID) -> None:
+    row = await _draft_of(session, event, draft_id)
+    await session.delete(row)
+    await session.commit()
+
+
+async def list_drafts(session, event: Events, limit: int = 30) -> list:
+    rows = (await session.scalars(select(LiveUpdates).where(LiveUpdates.event_id == event.id, LiveUpdates.status == UPDATE_DRAFT)
+                                  .order_by(LiveUpdates.sent_at.desc(), LiveUpdates.id.desc()).limit(limit))).all()
+    return [club_update_out(u) for u in rows]
 
 
 @jobs.handler(UPDATE_PUSH_JOB, max_attempts=4, timeout=300.0, concurrency=2, priority=jobs.HIGH)
@@ -2612,8 +2713,55 @@ async def _update_push_job(p: dict) -> None:
 
 
 async def list_updates(session, event: Events, limit: int = 30) -> list:
-    rows = (await session.scalars(select(LiveUpdates).where(LiveUpdates.event_id == event.id).order_by(LiveUpdates.sent_at.desc()).limit(limit))).all()
-    return [update_out(u) for u in rows]
+    """The sent updates, newest first, each with how it did (batch 13)."""
+    return (await list_updates_page(session, event, None, limit))[0]
+
+
+def _update_cursor(u: LiveUpdates) -> str:
+    return f"{u.sent_at.isoformat()}|{u.id}"
+
+
+async def list_updates_page(session, event: Events, before: Optional[str] = None, limit: int = 30) -> tuple[list, Optional[str]]:
+    """A page of the sent updates, newest first, keyset on (sent_at, id), with
+    how each did; the cursor for the next page, or None."""
+    from app.api.live import update_channels
+
+    q = select(LiveUpdates).where(LiveUpdates.event_id == event.id, LiveUpdates.status == UPDATE_SENT)
+    if before:
+        try:
+            at, _, uid = before.partition("|")
+            q = q.where(tuple_(LiveUpdates.sent_at, LiveUpdates.id) < tuple_(datetime.fromisoformat(at), UUID(uid)))
+        except ValueError:
+            raise CustomHTTPException(422, message="That page cursor is not valid.", error_code="BAD_CURSOR")
+    rows = list((await session.scalars(q.order_by(LiveUpdates.sent_at.desc(), LiveUpdates.id.desc()).limit(limit + 1))).all())
+    more = len(rows) > limit
+    rows = rows[:limit]
+    stats = await update_channels.stats(session, event, rows)
+    return [club_update_out(u, stats.get(u.id)) for u in rows], (_update_cursor(rows[-1]) if more and rows else None)
+
+
+async def update_reach(session, event: Events, audience: str, channels: Optional[list] = None) -> dict:
+    """What a send to `audience` on `channels` would reach now (batch 13)."""
+    from app.api.live import update_channels
+
+    aud = Audience(audience)
+    regs = await audience_regs(session, event, aud)
+    told = await _told(session, event, aud, regs) if any(r.user_id for r in regs) else []
+    chans = update_channels.clean(channels) or [update_channels.PUSH]
+    return {"audience": audience, "channels": chans, "reach": await update_channels.reach(session, event, regs, told, chans)}
+
+
+async def pushes_left(session, event: Events, now: Optional[datetime] = None) -> dict:
+    """Batch 13 (F4.x "4 pushes left today"): the event's go-live pings
+    (notify.py: LIVE_NOTIFY_PER_DAY a day in India) used and left today."""
+    from app.api.live import notify
+
+    now = now or now_utc()
+    gap = timedelta(seconds=max(0, int(settings.LIVE_NOTIFY_GAP_SECONDS)))
+    used, last = await notify._sent_lately(session, event.id, now, notify.day_start(now), gap)
+    per_day = max(0, int(settings.LIVE_NOTIFY_PER_DAY))
+    return {"per_day": per_day, "used_today": used, "left_today": max(0, per_day - used), "last_sent_at": last,
+            "resets_at": notify.day_start(now) + timedelta(days=1)}
 
 
 async def shift_schedule(session, event: Events, item_id: UUID, minutes: int, by=None) -> dict:
@@ -2707,7 +2855,7 @@ async def screen(session, event: Events, now: Optional[datetime] = None) -> dict
             select(LivePolls).where(LivePolls.event_id == event.id, LivePolls.status == PollStatus.closed).order_by(LivePolls.closed_at.desc().nullslast()).limit(1)
         )
     quiz = await quiz_of(session, event, create=False)
-    latest = list((await session.scalars(select(LiveUpdates).where(LiveUpdates.event_id == event.id).order_by(LiveUpdates.sent_at.desc()).limit(5))).all())
+    latest = list((await session.scalars(select(LiveUpdates).where(LiveUpdates.event_id == event.id, LiveUpdates.status == UPDATE_SENT).order_by(LiveUpdates.sent_at.desc()).limit(5))).all())
     fresh = [u for u in latest if now - u.sent_at <= BANNER_FOR]
     custom, resolved, version = await looks.state(session, event.id)
     quiz_live = quiz is not None and quiz.status is QuizStatus.live

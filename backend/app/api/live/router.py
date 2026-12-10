@@ -12,7 +12,7 @@ from fastapi import APIRouter, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
 from app.api.deliveries import service as deliveries
-from app.api.live import compat, limits, looks, notify, room, service, stream
+from app.api.live import compat, limits, looks, notify, room, service, stream, update_channels  # noqa: F401 -- update_channels registers its job
 from app.api.live.schemas import (
     IdsIn,
     MarkOut,
@@ -68,6 +68,8 @@ from app.api.live.schemas import (
     SurveyOut,
     UpdateIn,
     UpdateOut,
+    ClubUpdateOut,
+    ReachOut,
     UpdatesPage,
     VoteOut,
 )
@@ -641,16 +643,60 @@ async def submit_survey(request: Request, session: SessionDep, event_id: int, re
 
 
 @router.get("/updates", summary="What was pushed tonight, and who it can reach")
-async def list_updates(session: SessionDep, user: ClubAuth, event_id: int) -> UpdatesPage:
+async def list_updates(
+    session: SessionDep, user: ClubAuth, event_id: int,
+    before: Optional[str] = Query(None, description="Batch 13 keyset cursor: next_before from the page before"),
+) -> UpdatesPage:
     event = await deliveries.event_for_club(session, user, event_id)
-    return UpdatesPage(audience=await service.audience_counts(session, event), items=[UpdateOut(**u) for u in await service.list_updates(session, event)])
+    items, next_before = await service.list_updates_page(session, event, before)
+    return UpdatesPage(
+        audience=await service.audience_counts(session, event), items=[ClubUpdateOut(**u) for u in items],
+        drafts=[] if before else [ClubUpdateOut(**u) for u in await service.list_drafts(session, event)],
+        pushes=await service.pushes_left(session, event), next_before=next_before,
+    )
 
 
 @router.post("/updates", summary="Push an update: a banner on the event page and a phone notification", status_code=201)
 @limiter.limit("60/hour", key_func=account_or_address)
-async def push_update(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: UpdateIn) -> UpdateOut:
+async def push_update(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: UpdateIn) -> ClubUpdateOut:
     event = await deliveries.event_for_club(session, user, event_id)
-    return UpdateOut(**await service.push_update(session, event, body.kind, body.text, body.audience, user))
+    return ClubUpdateOut(**await service.push_update(session, event, body.kind, body.text, body.audience, user, channels=body.channels))
+
+
+@router.get("/updates/reach", summary="Batch 13: how many people a send would reach now, per channel")
+async def update_reach(
+    session: SessionDep, user: ClubAuth, event_id: int,
+    audience: str = Query("checked_in", pattern="^(checked_in|registered|not_checked_in)$"),
+    channels: Optional[str] = Query(None, description="Comma separated: push,whatsapp,email"),
+) -> ReachOut:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return ReachOut(**await service.update_reach(session, event, audience, channels.split(",") if channels else None))
+
+
+@router.post("/updates/drafts", summary="Batch 13: save an update as a draft (nothing is shown or sent)", status_code=201)
+async def save_update_draft(session: SessionDep, user: ClubAuth, event_id: int, body: UpdateIn) -> ClubUpdateOut:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return ClubUpdateOut(**await service.save_draft(session, event, body, user))
+
+
+@router.patch("/updates/drafts/{draft_id}", summary="Batch 13: change a draft")
+async def change_update_draft(session: SessionDep, user: ClubAuth, event_id: int, draft_id: UUID, body: UpdateIn) -> ClubUpdateOut:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return ClubUpdateOut(**await service.save_draft(session, event, body, user, draft_id=draft_id))
+
+
+@router.post("/updates/drafts/{draft_id}/send", summary="Batch 13: send a draft as it stands")
+@limiter.limit("60/hour", key_func=account_or_address)
+async def send_update_draft(request: Request, session: SessionDep, user: ClubAuth, event_id: int, draft_id: UUID) -> ClubUpdateOut:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return ClubUpdateOut(**await service.send_draft(session, event, draft_id, user))
+
+
+@router.delete("/updates/drafts/{draft_id}", summary="Batch 13: throw a draft away", status_code=204)
+async def delete_update_draft(session: SessionDep, user: ClubAuth, event_id: int, draft_id: UUID) -> Response:
+    event = await deliveries.event_for_club(session, user, event_id)
+    await service.delete_draft(session, event, draft_id)
+    return Response(status_code=204)
 
 
 @router.post("/schedule/shift", summary="Move a block and everything after it; the room is told")

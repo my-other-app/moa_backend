@@ -396,11 +396,20 @@ class UpdateKind(enum.Enum):
     schedule = "schedule"
     room = "room"
     general = "general"
+    #: Batch 13 (club F4.x): "Food & breaks". Apps and sites from before show
+    #: a kind they don't know as a plain "Update" (checked: they never crash).
+    food = "food"
 
 
 class Audience(enum.Enum):
     checked_in = "checked_in"
     registered = "registered"
+    #: Batch 13 (club F4.7): registered, not checked in yet ("not in yet").
+    not_checked_in = "not_checked_in"
+
+
+#: An update's status (batch 13): a saved draft, or sent (every row from before).
+UPDATE_DRAFT, UPDATE_SENT = "draft", "sent"
 
 
 class LiveUpdates(AbstractSQLModel):
@@ -417,6 +426,16 @@ class LiveUpdates(AbstractSQLModel):
     pushed = Column(Integer, nullable=False, default=0)
     sent_by = Column(Integer, ForeignKey("users.id"), nullable=True)
     sent_at = Column(TZAwareDateTime(timezone=True), server_default=sa.func.now(), nullable=False)
+    #: Batch 13 (club F4.x). "draft" (saved, not sent: never on the event page,
+    #: in an inbox or on a phone) or "sent". A draft's sent_at is when it was saved.
+    status = Column(String(8), nullable=False, default=UPDATE_SENT, server_default=UPDATE_SENT)
+    #: The channels allowed beside the app ("push", "whatsapp", "email"); each
+    #: person gets it once, on the fastest they have. Null: push only (before).
+    channels = Column(JSONB, nullable=True)
+    #: How many each channel was to reach: {"push", "whatsapp", "email"}.
+    reach = Column(JSONB, nullable=True)
+    #: The email that carried it to people without the app or WhatsApp.
+    email_message_id = Column(UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL", name="fk_live_updates_email_message"), nullable=True)
 
 
 # ─── feedback_surveys.due_at, kept by the database ───────────────────────

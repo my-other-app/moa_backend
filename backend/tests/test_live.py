@@ -337,7 +337,8 @@ async def test_an_update_reaches_the_room_and_shifting_a_block_sends_one(client,
     monkeypatch.setattr(push_mod, "send_notification_to_users", fake_push)
 
     page = await client.get(_u(world, "/updates"), headers=h)
-    assert page.json() == {"audience": {"registered": 3, "checked_in": 2}, "items": []}
+    body = page.json()
+    assert body["audience"] == {"registered": 3, "checked_in": 2, "not_checked_in": 1} and body["items"] == []  # batch 13 added not_checked_in
 
     sent = await client.post(_u(world, "/updates"), json={"kind": "general", "text": "Doors are open — collect your board at the front desk", "audience": "registered"}, headers=h)
     assert sent.status_code == 201, sent.text

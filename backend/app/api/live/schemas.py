@@ -428,9 +428,12 @@ class SubmitIn(BaseModel):
 
 
 class UpdateIn(BaseModel):
-    kind: Literal["schedule", "room", "general"] = "general"
+    kind: Literal["schedule", "room", "general", "food"] = "general"
     text: str = Field(..., min_length=3, max_length=500)
-    audience: Literal["checked_in", "registered"] = "checked_in"
+    audience: Literal["checked_in", "registered", "not_checked_in"] = "checked_in"
+    #: Batch 13: who the push misses may be reached by WhatsApp or email
+    #: instead (live/update_channels.py). None = the push alone, as before.
+    channels: Optional[list[Literal["push", "whatsapp", "email"]]] = None
 
 
 class UpdateOut(BaseModel):
@@ -441,6 +444,18 @@ class UpdateOut(BaseModel):
     recipients: int
     pushed: int
     sent_at: datetime
+
+
+class ClubUpdateOut(UpdateOut):
+    """Batch 13: the club's view of an update (the room's feed keeps UpdateOut)."""
+    status: Optional[str] = None
+    channels: Optional[list[str]] = None
+    reach: Optional[dict] = None
+    app_lines: Optional[int] = None
+    read: Optional[dict] = None
+    whatsapp: Optional[dict] = None
+    email: Optional[dict] = None
+    bounced: Optional[int] = None
 
 
 class ShiftIn(BaseModel):
@@ -455,7 +470,18 @@ class ShiftOut(BaseModel):
 
 class UpdatesPage(BaseModel):
     audience: dict
-    items: list[UpdateOut]
+    items: list[ClubUpdateOut]
+    #: Batch 13: unsent drafts, the day's go-live pings left, and the keyset
+    #: cursor for the next (older) page of `items` (?before=).
+    drafts: list[ClubUpdateOut] = []
+    pushes: Optional[dict] = None
+    next_before: Optional[str] = None
+
+
+class ReachOut(BaseModel):
+    audience: str
+    channels: list[str]
+    reach: dict
 
 
 # --- the room ----------------------------------------------------------------------
