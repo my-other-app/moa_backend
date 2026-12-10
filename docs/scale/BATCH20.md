@@ -48,21 +48,21 @@ The count of this view's alerts in the bell's 30-day window: same filters, `kind
 - "Let in again" needs a re-entry record: a new table, or rows in the log. That needs an owner decision (question 3).
 
 **Admin, the first list:**
-- **K1 search extras:** clubs `city`, `followers_count`, `plan`, `open_cases`, `owed`; people `created_at`; payments `label`, `created_at`.
+- **K1 search extras:** clubs `city`, `followers_count`, `plan`, `open_cases`, `owed`; people `created_at`; payments `label`, `created_at`. **Closed in batch 21.**
 - **Alerts:** new kinds `job_stuck`, `webhook_failing`, `daily_takings`. Each needs an emitter: a sweep for stuck jobs, a webhook failure-rate check, and a daily takings job.
-- **Follow-ups:** `context`, `club`.
-- **Cases:** `requester_name`, `channel`, `reply_due_at`, `due_at`.
-- **Mail thread:** `from_org`.
-- **Lead:** `owner_name`, `last_contact_at`.
+- **Follow-ups:** `context`, `club`. **Closed in batch 21.**
+- **Cases:** `requester_name`, `channel`, `reply_due_at`, `due_at`. **Closed in batch 21.**
+- **Mail thread:** `from_org`. **Closed in batch 21.**
+- **Lead:** `owner_name`, `last_contact_at`. **Closed in batch 21.**
 - **WhatsApp:**
   - `user_id`, `support_case_id`, `support_case_number`, `opted_out_conversations`;
   - `POST /inbox/{id}/to-case`.
 - **Reports:**
-  - `q` filter, `target_created_at`, `thread_title`, `reply_to`, `reasons[]`, `author_joined_at`.
-- **N1:** `counts.overdue` and the channel filter.
-- **M4:** `payouts_this_month`, `fees_this_month`, `run_cadence`.
-- **M2:** payment `for_label`/`club`/`kind`/`refund_to`, and the list's `since`. Check against batch 17, which added some of these.
-- **S1:** admins `total`/`by_role`.
+  - `q` filter, `target_created_at`, `thread_title`, `reply_to`, `reasons[]`, `author_joined_at`. **Batch 21 closed `target_created_at`, `thread_title`, `reasons[]`, `author_joined_at`; `q` and `reply_to` are left.**
+- **N1:** `counts.overdue` and the channel filter. **Already there (batch 16).**
+- **M4:** `payouts_this_month`, `fees_this_month`, `run_cadence`. **Already there (batch 16).**
+- **M2:** payment `for_label`/`club`/`kind`/`refund_to`, and the list's `since`. Check against batch 17, which added some of these. **Already there (batch 17, admin_rows).**
+- **S1:** admins `total`/`by_role`. **Already there (batch 16).**
 
 **Admin, the coordinator's addition:**
 - **M3 subscriptions:**
@@ -83,17 +83,17 @@ The count of this view's alerts in the bell's 30-day window: same filters, `kind
   - by_plan `price_paise`/`cycle`;
   - `credits_paise`.
 - **GW1 gateways:** `sort=problems`, `failing_count`, `failing_since`, `disabled_by`.
-- **S2 audit:** `since` filter, `entity_label`, `days` (a count per India day).
-- **S3 jobs:** each job's `title`/`context`; summary `stuck_for_seconds`, `retried_ok_today`; a queue label.
+- **S2 audit:** `since` filter, `entity_label`, `days` (a count per India day). **Closed in batch 21.**
+- **S3 jobs:** each job's `title`/`context`; summary `stuck_for_seconds`, `retried_ok_today`; a queue label. **Closed in batch 21.**
 - **Organisations:** `region`, `created_at`, `blocked_at`, `created_by_name`, `sort=clubs|name|created`, `paying_clubs`, `events_this_term`.
-- **Clubs:** `plan.cycle`, `draft_events_count`.
+- **Clubs:** `plan.cycle`, `draft_events_count`. **Closed in batch 21.**
 - **Club domains:** `failing_since`, `ssl_expires_at`, `sort=problems`.
 - **Games:**
   - `sort=players`;
   - totals `events_in_range`, `clubs`, `clubs_both`, `checkins`;
   - cards `prizes_claimed`;
   - hunt `started`, `avg_minutes`, `connected_now`.
-- **Payouts:** summary `record_over`.
+- **Payouts:** summary `record_over`. **Closed in batch 21 (null: no minimum exists; owner question).**
 
 **Columns these will need.** Most of the "Left" fields read from existing rows. Some need new columns or tables, so a batch 21 migration is likely:
 - organisations `region` and `created_by`;

@@ -31,6 +31,8 @@ class ThreadOut(ClubThreadOut):
     mailbox: str
     #: The support case it was turned into (POST /admin/mail/threads/{id}/to-case), or null.
     support_case_id: int | None = None
+    #: Batch 21 (admin N3): the organisation the sender writes from, as a lead knows it.
+    from_org: str | None = None
 
 
 class ThreadList(BaseModel):

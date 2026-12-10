@@ -46,8 +46,44 @@ async def leads_for(session, email: Optional[str]) -> dict:
         )).all()
         for lead in rows:
             found.setdefault(lead.id, (lead, "domain"))
-    items = [{**leads.match_out([lead])[0], "via": via} for lead, via in list(found.values())[:LIMIT]]
+    picked = list(found.values())[:LIMIT]
+    # Batch 21 (admin N3): whose lead it is and when they last talked, one keyed read of the owners.
+    from app.api.users.models import Users
+
+    owner_ids = {lead.owner_id for lead, _ in picked if lead.owner_id}
+    owners = dict((await session.execute(select(Users.id, Users.full_name).where(Users.id.in_(owner_ids)))).all()) if owner_ids else {}
+    items = [{**leads.match_out([lead])[0], "via": via, "owner_name": owners.get(lead.owner_id), "last_contact_at": lead.last_activity_at}
+             for lead, via in picked]
     return {"email": email, "domain": domain, "leads": items}
+
+
+async def from_orgs(session, threads) -> dict:
+    """Batch 21 (admin N3): {thread id: "Nimbus Cloud" | None}: the
+    organisation a thread's sender writes from, as a lead knows it: a lead
+    contact with their address, else a lead with their mail domain (free
+    mail never matches). Two keyed reads for the page."""
+    from app.api.leads import service as leads
+    from app.api.leads.models import LeadContacts, Leads
+
+    sender = {}
+    for t in threads:
+        first = next((p for p in (t.participants or []) if isinstance(p, str) and "@" in p), None)
+        if first:
+            sender[t.id] = first.strip().lower()
+    if not sender:
+        return {}
+    by_email = dict((await session.execute(
+        select(sa.func.lower(LeadContacts.email), Leads.name).join(Leads, Leads.id == LeadContacts.lead_id)
+        .where(sa.func.lower(LeadContacts.email).in_(set(sender.values())), Leads.merged_into_id.is_(None))
+    )).all())
+    domains = {d for d in (leads.domain_of(a) for a in sender.values()) if d}
+    by_domain = {}
+    if domains:
+        for d, n in (await session.execute(
+            select(Leads.email_domain, Leads.name).where(Leads.email_domain.in_(domains), Leads.merged_into_id.is_(None)).order_by(Leads.updated_at)
+        )).all():
+            by_domain[d] = n  # the most recently updated wins
+    return {tid: by_email.get(a) or by_domain.get(leads.domain_of(a)) for tid, a in sender.items()}
 
 
 async def for_thread(session, thread_id: int) -> dict:

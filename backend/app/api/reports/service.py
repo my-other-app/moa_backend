@@ -8,6 +8,7 @@ from datetime import datetime, timedelta, timezone
 
 from app.core import jobs
 from sqlalchemy import case, delete, func, select, update
+from sqlalchemy import tuple_ as sa_tuple
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
@@ -481,6 +482,7 @@ async def items(session, rows: list[ContentReports]) -> list[dict]:
     earlier = await _author_earlier(session, rows)
     counts = await open_counts(session, [(r.target_type, r.target_id) for r in rows])
     profiles = await _profiles(session, {r.target_id for r in rows if r.target_type == "profile"})
+    extras = await _extras(session, rows)
     out = []
     for r in rows:
         reporter = found.get(r.reporter_id)
@@ -525,8 +527,56 @@ async def items(session, rows: list[ContentReports]) -> list[dict]:
                 "club_action_by_user": (
                     {"id": r.club_action_by, "name": display_name(found.get(r.club_action_by))} if r.club_action_by is not None else None
                 ),
+                # Batch 21 (admin N5): when the thing was written, the post a
+                # comment is under (its first words: posts have no title), every
+                # report's reason on it, and when its author joined.
+                **extras.get((r.target_type, r.target_id), {"target_created_at": None, "thread_title": None, "reasons": [r.reason]}),
+                "author_joined_at": getattr(author, "created_at", None) if author is not None else None,
             }
         )
+    return out
+
+
+async def _extras(session, rows: list[ContentReports]) -> dict:
+    """{(type, id): {target_created_at, thread_title, reasons}} for a page:
+    one keyed read per kind, and one grouped read of the reasons
+    (ix_content_reports_target)."""
+    out: dict = {}
+    keys = {(r.target_type, r.target_id) for r in rows}
+    for k in keys:
+        out[k] = {"target_created_at": None, "thread_title": None, "reasons": []}
+    seen = {INCLUDE_DELETED: True}
+
+    def uuids(t):
+        found = []
+        for kind, key in keys:
+            if kind == t:
+                try:
+                    found.append(uuid.UUID(key))
+                except ValueError:
+                    pass
+        return found
+
+    def title(body) -> str:
+        first = (body or "").strip().splitlines()[0] if (body or "").strip() else ""
+        return _clip(first, 80) if first else ""
+
+    if uuids("thread"):
+        for tid, body, at in (await session.execute(select(ClubThreads.id, ClubThreads.body, ClubThreads.created_at).where(ClubThreads.id.in_(uuids("thread"))).execution_options(**seen))).all():
+            out[("thread", str(tid))].update(target_created_at=at, thread_title=title(body) or None)
+    if uuids("comment"):
+        for cid, at, body in (await session.execute(
+            select(ThreadComments.id, ThreadComments.created_at, ClubThreads.body).join(ClubThreads, ClubThreads.id == ThreadComments.thread_id)
+            .where(ThreadComments.id.in_(uuids("comment"))).execution_options(**seen)
+        )).all():
+            out[("comment", str(cid))].update(target_created_at=at, thread_title=title(body) or None)
+    for kind, key, reasons in (await session.execute(
+        select(ContentReports.target_type, ContentReports.target_id, func.array_agg(ContentReports.reason))
+        .where(sa_tuple(ContentReports.target_type, ContentReports.target_id).in_(list(keys)))
+        .group_by(ContentReports.target_type, ContentReports.target_id)
+    )).all() if keys else []:
+        if (kind, str(key)) in out:
+            out[(kind, str(key))]["reasons"] = sorted(set(reasons or []))
     return out
 
 

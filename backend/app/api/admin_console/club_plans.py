@@ -24,7 +24,9 @@ async def current_plans(session, club_ids: list[int]) -> dict[int, dict]:
     def shape(plan, source, row=None, ends=None):
         return {"key": plan.key if plan else "free", "name": plan.name if plan else "Free", "source": source,
                 "status": getattr(getattr(row, "status", None), "value", None), "paying": bool(row is not None and service.paying(row, now)),
-                "mrr_paise": int(row.mrr_paise or 0) if row is not None else 0, "trial_ends_at": ends.isoformat() if ends else None}
+                "mrr_paise": int(row.mrr_paise or 0) if row is not None else 0, "trial_ends_at": ends.isoformat() if ends else None,
+                # Batch 21 (admin CLL1): monthly or yearly, for a paid plan.
+                "cycle": getattr(getattr(row, "cycle", None), "value", None) if source in ("paid", "complimentary") else None}
 
     out = {i: shape(free, "free") for i in club_ids}
     for row in rows:

@@ -19,12 +19,28 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def _follow_up_out(f, lead_name: Optional[str], number: Optional[int], subject: Optional[str]) -> dict:
+def _follow_up_out(f, lead_name: Optional[str], number: Optional[int], subject: Optional[str], lead=None, club=None, now=None) -> dict:
     about = f"lead {lead_name}" if f.lead_id else f"case #{number}"
-    return {
+    out = {
         "id": f.id, "kind": f.kind, "title": f.title, "due_at": f.due_at, "lead_id": f.lead_id, "case_id": f.case_id,
         "lead_name": lead_name, "case_number": number, "case_subject": subject, "about": about, "owner_id": f.owner_id,
+        # Batch 21 (admin N2): the thing it is about, as objects, and a line of context.
+        "done": bool(f.done), "overdue": (not f.done) and now is not None and f.due_at < now,
+        "lead": {"id": f.lead_id, "name": lead_name} if f.lead_id else None,
+        "case": {"id": f.case_id, "number": number, "subject": subject} if f.case_id else None,
+        "club": club, "context": _context(lead, subject),
     }
+    return out
+
+
+def _context(lead, subject: Optional[str]) -> Optional[str]:
+    """"Proposal stage · ₹54,000 a year" for a lead; the case's subject for a case."""
+    if lead is not None:
+        parts = [f"{(lead.stage or 'new').capitalize()} stage"]
+        if lead.value_inr:
+            parts.append(f"₹{lead.value_inr:,} a year")
+        return " · ".join(parts)
+    return subject or None
 
 
 async def my_day(session, user_id: int, now: Optional[datetime] = None) -> dict:
@@ -32,14 +48,22 @@ async def my_day(session, user_id: int, now: Optional[datetime] = None) -> dict:
 
     now = now or _now()
     start, end = hours.today_bounds(now)
+    from app.api.clubs.models import Clubs
+
     rows = (await session.execute(
-        select(FollowUps, Leads.name, SupportCases.number, SupportCases.subject)
+        select(FollowUps, Leads.name, SupportCases.number, SupportCases.subject, Leads, Clubs.id, Clubs.name)
         .outerjoin(Leads, Leads.id == FollowUps.lead_id).outerjoin(SupportCases, SupportCases.id == FollowUps.case_id)
+        .outerjoin(Clubs, Clubs.id == Leads.club_id)
         .where(FollowUps.owner_id == user_id, FollowUps.done.is_(False), FollowUps.due_at < end)
         .order_by(FollowUps.due_at, FollowUps.id)
     )).all()
-    due = [_follow_up_out(f, n, num, subj) for f, n, num, subj in rows if f.due_at >= start]
-    overdue = [_follow_up_out(f, n, num, subj) for f, n, num, subj in rows if f.due_at < start]
+
+    def out(r):
+        f, n, num, subj, lead, cid, cname = r
+        return _follow_up_out(f, n, num, subj, lead=lead, club={"id": cid, "name": cname} if cid else None, now=now)
+
+    due = [out(r) for r in rows if r[0].due_at >= start]
+    overdue = [out(r) for r in rows if r[0].due_at < start]
     from app.api.support import cases as cases_mod
 
     mine = (await session.scalars(
@@ -50,7 +74,12 @@ async def my_day(session, user_id: int, now: Optional[datetime] = None) -> dict:
     cases_out = [
         {"id": c.id, "number": c.number, "subject": c.subject, "status": c.status, "priority": c.priority,
          "first_reply_due": c.first_reply_due, "resolution_due": c.resolution_due, "overdue": cases_mod.is_overdue(c, now),
-         "updated_at": c.updated_at}
+         "updated_at": c.updated_at,
+         # Batch 21 (admin N2): who asked, where, and what is due next: the
+         # first reply while none was sent, then the resolution.
+         "requester_name": c.requester_name or c.requester_email, "channel": c.channel,
+         "reply_due_at": c.first_reply_due if c.first_replied_at is None else None,
+         "due_at": c.resolution_due if c.first_replied_at is not None else None}
         for c in mine
     ]
     return {

@@ -100,7 +100,12 @@ async def list_jobs(
         select(jobs.Jobs).where(*where).order_by(jobs.Jobs.updated_at.desc(), jobs.Jobs.id.desc()).offset(offset).limit(limit)
     )).all()
     counts = {s: int(await session.scalar(select(func.count()).select_from(jobs.Jobs).where(*_where(s, now))) or 0) for s in STATES}
-    return {"items": [_out(r, now) for r in rows], "total": total, "counts": counts, "state": state,
+    from app.api.admin_ops import job_labels
+
+    # Batch 21 (admin S3): each job's title and what it was working on.
+    ctx = await job_labels.contexts(session, rows)
+    items = [{**_out(r, now), "title": job_labels.title(r.name), "context": ctx.get(r.id), "queue_label": job_labels.queue_label(r.name)} for r in rows]
+    return {"items": items, "total": total, "counts": counts, "state": state,
             "stuck_after_minutes": int(STUCK_AFTER.total_seconds() // 60), "offset": offset, "limit": limit}
 
 

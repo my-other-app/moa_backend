@@ -230,8 +230,20 @@ async def list_all_clubs_admin(
     from app.api.admin_console import club_plans
 
     plans = await club_plans.current_plans(session, [c.id for c in page.items])
+    # Batch 21 (admin CLL1): each club's unpublished drafts, one grouped count.
+    from sqlalchemy import func as sa_func
+
+    from app.api.closeout.models import EventStatus
+    from app.api.events.models import Events as _Events
+
+    ids = [c.id for c in page.items]
+    drafts = dict((await session.execute(
+        select(_Events.club_id, sa_func.count()).where(_Events.club_id.in_(ids), _Events.is_deleted == False, _Events.lifecycle == EventStatus.draft)  # noqa: E712
+        .group_by(_Events.club_id)
+    )).all()) if ids else {}
     for item in page.items:
         item.plan = plans.get(item.id)
+        item.draft_events_count = int(drafts.get(item.id, 0))
     return page
 
 

@@ -56,12 +56,13 @@ async def _people(session, q: str, words: list[str], limit: int) -> list[dict]:
     if words:
         found.append(sa.and_(*[Users.search_text.like(_like(w), escape="\\") for w in words]))
     rows = (await session.execute(
-        select(Users.id, Users.full_name, Users.username, Users.email, Users.user_type, Users.is_active)
+        select(Users.id, Users.full_name, Users.username, Users.email, Users.user_type, Users.is_active, Users.created_at)
         .where(Users.is_deleted == False, sa.or_(*found))  # noqa: E712
         .order_by(Users.id.desc()).limit(limit)
     )).all()
     return [{"id": r.id, "full_name": r.full_name, "username": r.username, "email": r.email,
-             "user_type": getattr(r.user_type, "value", r.user_type), "is_active": r.is_active} for r in rows]
+             "user_type": getattr(r.user_type, "value", r.user_type), "is_active": r.is_active,
+             "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]
 
 
 async def _clubs(session, words: list[str], limit: int) -> list[dict]:
@@ -74,7 +75,38 @@ async def _clubs(session, words: list[str], limit: int) -> list[dict]:
         .where(Clubs.is_deleted == False, *[Clubs.search_text.like(_like(w), escape="\\") for w in words])  # noqa: E712
         .order_by(Clubs.id.desc()).limit(limit)
     )).all()
-    return [{"id": r.id, "name": r.name, "slug": r.slug, "is_verified": r.is_verified} for r in rows]
+    extra = await _club_extras(session, [r.id for r in rows])
+    return [{"id": r.id, "name": r.name, "slug": r.slug, "is_verified": r.is_verified, **extra.get(r.id, {})} for r in rows]
+
+
+async def _club_extras(session, ids: list[int]) -> dict:
+    """Batch 21 (admin K1): each found club's city, followers, plan, open
+    support cases and what it is owed: one grouped read each, for at most
+    MAX_PER_GROUP clubs."""
+    if not ids:
+        return {}
+    from app.api.admin_console import club_plans
+    from app.api.admin_ops.models import ClubPayouts
+    from app.api.club_balance.service import paise, rupees
+    from app.api.clubs.models import ClubUsersLink, Clubs
+    from app.api.support.models import UNFINISHED, SupportCases
+
+    city = dict((await session.execute(select(Clubs.id, Clubs.location_name).where(Clubs.id.in_(ids)))).all())
+    followers = dict((await session.execute(
+        select(ClubUsersLink.club_id, sa.func.count()).where(ClubUsersLink.club_id.in_(ids), ClubUsersLink.is_following == True,  # noqa: E712
+                                                             ClubUsersLink.is_deleted == False).group_by(ClubUsersLink.club_id)  # noqa: E712
+    )).all())
+    cases = dict((await session.execute(
+        select(SupportCases.requester_club_id, sa.func.count()).where(SupportCases.requester_club_id.in_(ids), SupportCases.status.in_(UNFINISHED))
+        .group_by(SupportCases.requester_club_id)
+    )).all())
+    owed = dict((await session.execute(
+        select(ClubPayouts.club_id, sa.func.coalesce(sa.func.sum(ClubPayouts.amount), 0))
+        .where(ClubPayouts.club_id.in_(ids), ClubPayouts.status == "due", ClubPayouts.voided_at.is_(None)).group_by(ClubPayouts.club_id)
+    )).all())
+    plans = await club_plans.current_plans(session, ids)
+    return {i: {"city": city.get(i), "followers_count": int(followers.get(i, 0)), "plan": (plans.get(i) or {}).get("name"),
+                "open_cases": int(cases.get(i, 0)), "owed": rupees(paise(owed.get(i, 0)))} for i in ids}
 
 
 async def _events(session, words: list[str], limit: int) -> list[dict]:
@@ -125,9 +157,18 @@ async def _payments(session, q: str, limit: int) -> list[dict]:
         .where(PaymentLogs.is_deleted == False, sa.or_(*match))  # noqa: E712
         .order_by(PaymentLogs.created_at.desc()).limit(limit)
     )).all()
+    labels: dict = {}
+    if rows:
+        # Batch 21 (admin K1): what the payment was for, as the payments list says it.
+        from sqlalchemy.orm import joinedload
+
+        from app.api.payments import admin_rows
+
+        full = (await session.scalars(select(PaymentLogs).options(joinedload(PaymentLogs.order)).where(PaymentLogs.id.in_([r.id for r in rows])))).all()
+        labels = {k: (v.get("for_label") or None) for k, v in (await admin_rows.extras(session, full)).items()}
     return [{"id": str(r.id), "razorpay_payment_id": r.razorpay_payment_id, "amount": float(r.amount or 0),
              "status": getattr(r.status, "value", r.status), "order_id": str(r.order_id),
-             "created_at": r.created_at.isoformat() if r.created_at else None} for r in rows]
+             "created_at": r.created_at.isoformat() if r.created_at else None, "label": labels.get(r.id)} for r in rows]
 
 
 async def search(session, q: str, *, per_group: int = 5, groups: Optional[set[str]] = None) -> dict:

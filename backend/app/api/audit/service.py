@@ -169,6 +169,53 @@ async def list_entries(
     return list(rows), total or 0
 
 
+async def per_day(session: AsyncSession, *, since, **f) -> list[dict]:
+    """Batch 21 (admin S2): how many rows match on each India day since
+    `since`, newest first: one grouped count on ix_admin_audit_logs_created_at's range."""
+    if since is None:
+        return []
+    filters = entry_filters(since=since, **f)
+    day = func.date(func.timezone("Asia/Kolkata", AdminAuditLogs.created_at)).label("day")
+    rows = (await session.execute(select(day, func.count()).where(*filters).group_by(day).order_by(day.desc()))).all()
+    return [{"day": d.isoformat(), "count": int(n)} for d, n in rows]
+
+
+_LABELS = {"club": "Club", "user": "Person", "event": "Event", "payment": "Payment", "support_case": "Case", "organisation": "Organisation",
+           "org": "Organisation", "subscription": "Subscription", "payout": "Payout", "report": "Report", "dispute": "Dispute"}
+
+
+async def entity_labels(session: AsyncSession, rows) -> dict:
+    """Batch 21 (admin S2): {row id: "Club · Kochi Devs"}: the record's kind
+    and its name, one keyed read per kind on the page (clubs, people,
+    events, cases); other kinds read "Payment #101"."""
+    from app.api.clubs.models import Clubs
+    from app.api.events.models import Events
+    from app.api.support.models import SupportCases
+    from app.api.users.models import Users
+
+    ids: dict[str, set] = {}
+    for r in rows:
+        if r.entity_type and r.entity_id and str(r.entity_id).isdigit():
+            ids.setdefault(r.entity_type, set()).add(int(r.entity_id))
+    names: dict = {}
+    reads = {"club": (Clubs.id, Clubs.name), "user": (Users.id, Users.full_name), "event": (Events.id, Events.name)}
+    for kind, (col_id, col_name) in reads.items():
+        if ids.get(kind):
+            for i, n in (await session.execute(select(col_id, col_name).where(col_id.in_(ids[kind])).execution_options(include_deleted=True))).all():
+                names[(kind, i)] = n
+    if ids.get("support_case"):
+        for i, num, subj in (await session.execute(select(SupportCases.id, SupportCases.number, SupportCases.subject).where(SupportCases.id.in_(ids["support_case"])))).all():
+            names[("support_case", i)] = f"#{num} {subj or ''}".strip()
+    out = {}
+    for r in rows:
+        kind = r.entity_type or ""
+        label = _LABELS.get(kind, kind.replace("_", " ").capitalize() or "Record")
+        key = (kind, int(r.entity_id)) if r.entity_id and str(r.entity_id).isdigit() else None
+        name = names.get(key) if key else None
+        out[r.id] = f"{label} · {name}" if name else (f"{label} #{r.entity_id}" if r.entity_id else label)
+    return out
+
+
 EXPORT_HEADERS = ("id", "when", "actor_id", "actor_name", "actor_email", "action", "entity_type", "entity_id", "summary",
                   "reason", "ip_address")
 EXPORT_BATCH = 2000

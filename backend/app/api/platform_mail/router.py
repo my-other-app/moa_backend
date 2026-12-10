@@ -39,8 +39,10 @@ def _mailbox_filter(mailbox: Optional[str]) -> Optional[str]:
 async def _detail(session, thread) -> dict:
     messages = await mail.messages_of(session, thread)
     files = await mail.attachments_of(session, [m.id for m in messages])
+    from app.api.admin_console.lead_match import from_orgs
+
     return {
-        "thread": mail.thread_out(thread),
+        "thread": {**mail.thread_out(thread), "from_org": (await from_orgs(session, [thread])).get(thread.id)},
         "messages": [mail.message_out(m, files.get(m.id, [])) for m in messages],
         "own_addresses": service.own_addresses(),
     }
@@ -65,7 +67,10 @@ async def list_threads(
     box = _mailbox_filter(mailbox)
     rows, total = await mail.list_threads(session, mailbox=box, folder=folder, q=q, unread=unread,
                                           offset=(page - 1) * page_size, limit=page_size)
-    return {"items": [mail.thread_out(t) for t in rows], "total": total, "page": page, "page_size": page_size,
+    from app.api.admin_console.lead_match import from_orgs
+
+    orgs = await from_orgs(session, rows)
+    return {"items": [{**mail.thread_out(t), "from_org": orgs.get(t.id)} for t in rows], "total": total, "page": page, "page_size": page_size,
             "counts": await mail.counts(session, box)}
 
 

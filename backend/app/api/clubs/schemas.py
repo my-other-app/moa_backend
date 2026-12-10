@@ -407,6 +407,8 @@ class ClubAdminDetailResponse(CustomBaseModel):
     #: Batch 3: the plan the club is on now {key, name, source (paid|trial|enterprise_trial|complimentary|free),
     #: status, paying, mrr_paise, trial_ends_at}; filled by the admin list.
     plan: dict | None = Field(None)
+    #: Batch 21 (admin CLL1): its events still in draft; filled by the admin list.
+    draft_events_count: int | None = Field(None)
     id: int = Field(...)
     name: str = Field(...)  # see ClubPublicDetailResponse.name
     slug: str = Field(...)

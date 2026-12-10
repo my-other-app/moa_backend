@@ -37,6 +37,16 @@ FROM jobs WHERE finished_at IS NULL AND NOT dead
 """
 
 
+_JOBS_EXTRA_SQL = """
+SELECT (SELECT extract(epoch FROM statement_timestamp() - min(coalesce(locked_until, run_at + interval '10 minutes')))
+          FROM jobs WHERE finished_at IS NULL AND NOT dead
+           AND ((locked_until IS NOT NULL AND locked_until <= statement_timestamp())
+                OR (locked_until IS NULL AND run_at <= statement_timestamp() - interval '10 minutes'))) AS stuck_s,
+       (SELECT count(*) FROM jobs WHERE attempts > 1 AND NOT dead
+           AND finished_at >= date_trunc('day', statement_timestamp() AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata') AS retried_ok
+"""
+
+
 async def job_figures(session) -> dict:
     """D22: waiting (oldest), running, stuck, failed today, and per queue."""
     from app.core import jobs
@@ -47,11 +57,19 @@ async def job_figures(session) -> dict:
     stats = await jobs.stats(session)
     oldest = float(row["oldest_s"]) if row["oldest_s"] is not None else None
     workers = stats.get("workers") or []
+    # Batch 21 (admin S3): how long the oldest stuck job has been stuck, and
+    # the jobs that failed at least once and then finished today (India).
+    extra = (await session.execute(sa.text(_JOBS_EXTRA_SQL))).mappings().one()
+    from app.api.admin_ops import job_labels
+
+    queues = [{**q, "label": job_labels.queue_label(q.get("name") or "")} for q in (stats.get("queues") or [])]
     return {
         "waiting": int(row["waiting"] or 0), "running": int(row["running"] or 0), "stuck": int(row["stuck"] or 0),
         "failed_today": failed_today, "oldest_waiting_seconds": round(oldest, 1) if oldest is not None else None,
         "max_attempts_default": jobs.DEFAULT_MAX_ATTEMPTS,
-        "queues": stats.get("queues") or [], "runners": len(workers),
+        "queues": queues, "runners": len(workers),
+        "stuck_for_seconds": round(float(extra["stuck_s"])) if extra["stuck_s"] is not None else None,
+        "retried_ok_today": int(extra["retried_ok"] or 0),
         "mode": "worker" if settings.JOBS_WORKER else "in-process",
     }
 

@@ -202,6 +202,29 @@ You're getting this because your MyOtherApp account was suspended.
 - **Cost:** one read per page for the page's event ids, on `ix_event_ratings_user`.
 - Test: `test_past_tickets_carry_the_callers_own_rating` (tests/test_batch21_club.py).
 
+## Part 3: the rest of batch 20 (admin), group A
+
+Read-only fields from rows that already exist; no migration. Each is one keyed or grouped read per page.
+
+| Item | Where | What's new |
+|---|---|---|
+| S2 audit | `GET /admin/audit-log` | `since=YYYY-MM-DD` (from midnight India); `days` [{day, count}] with `since` (one grouped count); each row's `entity_label` ("Club · Kochi Devs", "Payment #101"): one keyed read per kind on the page |
+| S3 jobs | `GET /admin/jobs/items`, `GET /admin/health` | each job's `title`, `context`, `queue_label` (app/api/admin_ops/job_labels.py); the jobs tile's `stuck_for_seconds`, `retried_ok_today` (range on `ix_jobs_finished_at`), each queue's `label` |
+| N2 my day | `GET /admin/teamwork/my-day` | follow-ups: `done`, `overdue`, `lead`/`case`/`club` objects, `context` ("Proposal stage · ₹54,000 a year"); cases: `requester_name`, `channel`, `reply_due_at`, `due_at` |
+| N3 mail | `GET /admin/mail/threads[/{id}]` | `from_org` (the sender's lead/club match, one read per page); leads also carry `owner_name`, `last_contact_at` |
+| N5 reports | `GET /admin/reports` | `target_created_at`, `thread_title` (the post's first line), `reasons[]` (distinct, one grouped read), `author_joined_at` |
+| CLL1 clubs | admin clubs list | `draft_events_count` (one grouped count); `plan.cycle` |
+| K1 search | `GET /admin/search` | clubs `city`, `followers_count`, `plan`, `open_cases`, `owed` (rupees due in payouts); people `created_at`; payments `label` |
+| M1 payouts | `GET /admin/payouts/summary` | `record_over`: **null**. The run pays any club owed above zero; there is no minimum to show. See owner question 4. |
+
+Already there, nothing to build: S1 `total`/`by_role`, M4 `payouts_this_month`/`fees_this_month`/`run_cadence`, N1 `counts.overdue`, M2 `for_label`/`club`/`kind`/`refund_to`, WhatsApp and mail `to-case`.
+
+Tests: `tests/test_batch21_admin.py` (4). Run: that file with `test_admin_console`, `test_reports`, `test_batch20`, `test_batch16_admin_fields`, `test_support_desk` (77 passed); `test_platform_mail`, `test_leads`, `test_jobs`, `test_health`, `test_health_endpoints`, `test_audit_and_impersonation`, `test_audit_search`, `test_admin_ops_payouts`, `test_batch7_payouts`, `test_org_search`, `test_admin_list_filters` (206 passed).
+
+Seen, not caused here:
+- `tests/test_admin_ops_jobs.py` fails 3 on a clean tree too: its `support` admin now gets 403 "Your admin role cannot open Sales or System".
+- `test_batch16_admin_fields.py::test_the_support_list_counts_overdue_cases_and_filters_by_channel` errors in setup (`admin_teams` row missing) only after other files in the same run; alone it passes.
+
 ## Migration `b21_door_reentries`
 
 | Change | Notes |
@@ -280,3 +303,5 @@ You're getting this because your MyOtherApp account was suspended.
 1. **Editors.** I counted Admin and Editor members as organisers (both run events) and only Door members as door staff. Should Editors be refused "Let in again" too?
 2. **Turnstile outage.** When Cloudflare doesn't answer, I let the request through (the rate limits still hold). Would you rather refuse?
 3. **Schedule shifts at the limit.** A "shift the schedule" sends an update. Past 10 that day, the shift is refused too. Should a shift's notice be exempt from the limit instead?
+4. **`record_over` (admin M1).** The screen says "Clubs owed over ₹X". There is no minimum payout today, so it is null and the screen shows its fallback line. Do you want a minimum (for example ₹10,000, as the design shows), below which a club's money waits for the next run?
+5. **Reports `reply_to`.** Comments have no parent comment, so there is nothing to fill it with. Drop it from the design, or should replies become threaded first?

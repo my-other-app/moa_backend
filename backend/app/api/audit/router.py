@@ -1,6 +1,6 @@
 """Reading the audit log, and the admin-wide notification log."""
 
-from datetime import datetime
+from datetime import date, datetime
 from typing import Any, Optional
 
 from fastapi import APIRouter, Query, Request
@@ -40,6 +40,8 @@ class AuditLogResponse(CustomBaseModel):
     ip_address: str | None = Field(None)
     created_at: datetime = Field(...)
     actor: AuditActorResponse | None = Field(None)
+    #: Batch 21 (admin S2): the record as a person reads it, "Club · Kochi Devs".
+    entity_label: Optional[str] = Field(None)
 
 
 class AuditLogPage(PaginatedResponse[AuditLogResponse]):
@@ -47,6 +49,9 @@ class AuditLogPage(PaginatedResponse[AuditLogResponse]):
     # or null for none. Always sent: a dashboard tells from it that this API
     # searches, and hides its search box from one that does not.
     search: Optional[str] = Field(None)
+    #: Batch 21 (admin S2): with `since`, how many rows match on each India
+    #: day from it, newest first: [{day: "2026-12-07", count}].
+    days: Optional[list[dict]] = Field(None)
 
 
 @router.get("/audit-log", summary="Admin action history")
@@ -63,6 +68,7 @@ async def list_audit_log(
     sort: Optional[str] = Query(None, pattern="^(date|action)$", description="date (default) or action"),
     order: Optional[str] = Query(None, pattern="^(asc|desc)$", description="unset: newest first"),
     days: Optional[int] = Query(None, ge=1, le=3650, description="Only the last N days"),
+    since: Optional[date] = Query(None, description="Batch 21: only from this India day on (YYYY-MM-DD); adds `days`, a count per day"),
 ) -> AuditLogPage:
     """
     Who did what, newest first.
@@ -87,8 +93,9 @@ async def list_audit_log(
         offset=pagination.offset,
         sort=sort,
         order=order,
-        since=_since(days),
+        since=_since(days, since),
     )
+    labels = await service.entity_labels(session, rows)
     items = [
         AuditLogResponse(
             id=row.id,
@@ -107,6 +114,7 @@ async def list_audit_log(
                 email=row.actor_email,
                 avatar=avatar(row.actor),
             ),
+            entity_label=labels.get(row.id),
         )
         for row in rows
     ]
@@ -114,15 +122,21 @@ async def list_audit_log(
     return AuditLogPage(
         limit=page.limit, offset=page.offset, total=page.total, next=page.next, items=page.items,
         search=" ".join(words) or None,
+        days=await service.per_day(session, since=_since(days, since), action=action, entity_type=entity_type, entity_id=entity_id, actor_id=actor_id, q=q) if since else None,
     )
 
 
-def _since(days: Optional[int]):
-    if not days:
-        return None
+def _since(days: Optional[int], since: Optional[date] = None):
+    """The later of "the last N days" and midnight in India of `since`."""
     from datetime import timedelta, timezone
+    from zoneinfo import ZoneInfo
 
-    return datetime.now(timezone.utc) - timedelta(days=days)
+    out = []
+    if days:
+        out.append(datetime.now(timezone.utc) - timedelta(days=days))
+    if since:
+        out.append(datetime(since.year, since.month, since.day, tzinfo=ZoneInfo("Asia/Kolkata")).astimezone(timezone.utc))
+    return max(out) if out else None
 
 
 @router.get("/audit-log/export.csv", summary="The activity log for the filters, as a CSV written from a cursor (export_data)")

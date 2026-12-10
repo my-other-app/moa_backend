@@ -97,6 +97,10 @@ async def payouts_summary(session: SessionDep, user: AdminAuth) -> dict:
         "payouts_this_month": int(figures.get("paid_out_this_month_payouts") or 0),
         "fees_this_month": await _fees_this_month(session),
         "run_cadence": "daily",
+        # Batch 20 (admin M1 "Clubs owed over ₹X"): the run makes a payout for
+        # any club owed above zero; there is no minimum, so null until the
+        # owner sets one (docs/scale/BATCH21.md, owner questions).
+        "record_over": None,
     }
 
 
