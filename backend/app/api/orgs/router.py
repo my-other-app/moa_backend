@@ -60,7 +60,7 @@ async def create_organization(
     org: OrganizationCreate = Depends(),
     request: Request = None,
 ) -> OrganizationDetailResponse:
-    created = await service.create_organization(org, session)
+    created = await service.create_organization(org, session, created_by=getattr(user, "id", None))
     await audit.record(
         session, actor=user, action="org.create", entity_type="org",
         entity_id=created.id, summary=f"Created organisation “{created.name}”",
@@ -215,6 +215,9 @@ async def admin_list_organizations_endpoint(
     type: OrgTypes | None = Query(None),
     is_verified: bool | None = Query(None),
     is_blocked: bool | None = Query(None),
+    sort: str | None = Query(None, pattern="^(clubs|name|created)$",
+                             description="clubs (most first), name (A-Z) or created (newest first); unset: by name, or best match with q"),
+    order: str | None = Query(None, pattern="^(asc|desc)$"),
 ) -> PaginatedResponse[OrganizationAdminRow]:
     """The admin's list. Unlike /orgs/list it is paged, searchable and shows
     whether a row is verified; blocked rows are in it, since an admin has to
@@ -222,7 +225,7 @@ async def admin_list_organizations_endpoint(
     path wins."""
     orgs, total = await service.admin_list_organizations(
         session, q=q, type_=type, is_verified=is_verified, is_blocked=is_blocked,
-        limit=pagination.limit, offset=pagination.offset,
+        limit=pagination.limit, offset=pagination.offset, sort=sort, order=order,
     )
     return paginated_response(orgs, request, schema=OrganizationAdminRow, total=total)
 
@@ -286,6 +289,8 @@ class OrgShortCityIn(BaseModel):
     checks then derive initials from the name). Left out: unchanged."""
     short_name: str | None = Field(None, max_length=30)
     city: str | None = Field(None, max_length=80)
+    #: Batch 20 group B: the state or region ("Kerala").
+    region: str | None = Field(None, max_length=80)
 
 
 @router.patch("/admin/{id}/details", summary="Set an organisation's short name and city (admin, audited)")
@@ -304,7 +309,7 @@ async def set_org_short_city(id: int, body: OrgShortCityIn, session: SessionDep,
         raise CustomHTTPException(404, message="Organisation not found", error_code="ORG_NOT_FOUND")
     sent = body.model_dump(exclude_unset=True)
     changes = {}
-    for key in ("short_name", "city"):
+    for key in ("short_name", "city", "region"):
         if key not in sent:
             continue
         value = " ".join((sent[key] or "").split()) or None
@@ -315,7 +320,8 @@ async def set_org_short_city(id: int, body: OrgShortCityIn, session: SessionDep,
         await audit.record(session, actor=user, action="org.short_city", entity_type="org", entity_id=id,
                            summary=f"Edited the short name / city of {org.name}"[:255], details=changes, request=request)
         await session.commit()
-    return {"id": org.id, "name": org.name, "short_name": org.short_name, "city": org.city, "changed": sorted(changes)}
+    return {"id": org.id, "name": org.name, "short_name": org.short_name, "city": org.city, "region": org.region,
+            "changed": sorted(changes)}
 
 
 @router.get("/{id}", summary="Get one organization")

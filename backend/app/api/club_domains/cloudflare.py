@@ -162,6 +162,25 @@ def statuses(result: dict) -> tuple[str | None, str | None]:
     return result.get("status"), (result.get("ssl") or {}).get("status")
 
 
+def ssl_expires_at(result: dict):
+    """When the hostname's certificate runs out, as Cloudflare says
+    (`ssl.expires_on`, else the latest of `ssl.certificates[].expires_on`),
+    or None."""
+    from datetime import datetime
+
+    ssl = (result or {}).get("ssl") or {}
+    found = [ssl.get("expires_on")] + [c.get("expires_on") for c in ssl.get("certificates") or [] if isinstance(c, dict)]
+    out = []
+    for raw in found:
+        if not isinstance(raw, str) or not raw:
+            continue
+        try:
+            out.append(datetime.fromisoformat(raw.replace("Z", "+00:00")))
+        except ValueError:
+            continue
+    return max(out) if out else None
+
+
 def is_live(result: dict) -> bool:
     hostname, ssl = statuses(result)
     return hostname == "active" and ssl == "active"

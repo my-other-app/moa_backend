@@ -73,7 +73,6 @@ class ClubPaymentGateways(AbstractSQLModel, TimestampsMixin):
     disabled_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_club_payment_gateways_disabled_by"), nullable=True)
 
     club = relationship("Clubs", foreign_keys=[club_id])
-    disabler = relationship("Users", foreign_keys=[disabled_by], lazy="raise")
 
     __table_args__ = (
         Index(

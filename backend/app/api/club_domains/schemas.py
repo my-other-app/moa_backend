@@ -65,6 +65,9 @@ class AdminDomainItem(CustomBaseModel):
     last_error: str | None = None
     verified_at: datetime | None = None
     created_at: datetime
+    #: Batch 20 group B (CD1): when it began failing (null: fine), and when its certificate runs out.
+    failing_since: datetime | None = None
+    ssl_expires_at: datetime | None = None
 
 
 class AdminDomainList(CustomBaseModel):

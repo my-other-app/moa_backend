@@ -40,6 +40,11 @@ class AdminGatewayClub(CustomBaseModel):
     slug: str | None = None
 
 
+class AdminGatewayUser(CustomBaseModel):
+    id: int
+    name: str | None = None
+
+
 class AdminGatewayItem(CustomBaseModel):
     id: int
     club: AdminGatewayClub | None = None
@@ -51,6 +56,11 @@ class AdminGatewayItem(CustomBaseModel):
     last_error: str | None = None
     created_at: datetime
     ended_at: datetime | None = None
+    #: Batch 20 group B (GW1): the current run of failures (0 / null: none),
+    #: and the admin who disabled it.
+    failing_count: int = 0
+    failing_since: datetime | None = None
+    disabled_by: AdminGatewayUser | None = None
 
 
 class AdminGatewayList(CustomBaseModel):

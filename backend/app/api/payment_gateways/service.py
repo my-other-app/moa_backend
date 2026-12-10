@@ -24,7 +24,7 @@ from datetime import datetime, timezone
 from typing import Any
 
 from razorpay.errors import BadRequestError
-from sqlalchemy import func, or_, select
+from sqlalchemy import case as sa_case, func, or_, select
 
 from app.api.payment_gateways import crypto
 from app.api.payments import rzp
@@ -287,6 +287,17 @@ async def _club_name(session, club_id: int) -> str:
     return await session.scalar(select(Clubs.name).where(Clubs.id == club_id)) or f"Club {club_id}"
 
 
+def _count_failure(gateway: ClubPaymentGateways) -> None:
+    """Batch 20 group B (admin GW1): the run of failures, from its first."""
+    gateway.failing_since = gateway.failing_since or _now()
+    gateway.failing_count = int(gateway.failing_count or 0) + 1
+
+
+def _clear_failures(gateway: ClubPaymentGateways) -> None:
+    gateway.failing_since = None
+    gateway.failing_count = 0
+
+
 async def mark_failed(session, gateway: ClubPaymentGateways, reason: str, *, alert: bool = True) -> None:
     """The keys stopped working. A live row becomes `failed` (new orders go
     to the platform until the owner fixes it); any other keeps its status."""
@@ -295,6 +306,7 @@ async def mark_failed(session, gateway: ClubPaymentGateways, reason: str, *, ale
     if gateway.status in LIVE:
         gateway.status = FAILED
     gateway.last_error = reason[:300]
+    _count_failure(gateway)
     if alert:
         name = await _club_name(session, gateway.club_id)
         await notify(
@@ -430,6 +442,7 @@ async def _recheck(session, gateway: ClubPaymentGateways) -> str:
     gateway.status = ACTIVE
     gateway.verified_at = _now()
     gateway.last_error = None
+    _clear_failures(gateway)
     return "ok"
 
 
@@ -510,6 +523,7 @@ async def disable(session, club_id: int, admin, *, request=None) -> ClubPaymentG
         raise _refuse(404, "This club has no Razorpay account connected.", "NO_GATEWAY")
     gateway.status = DISABLED
     gateway.ended_at = _now()
+    gateway.disabled_by = getattr(admin, "id", None)
     name = await _club_name(session, club_id)
     who = getattr(admin, "full_name", None) or getattr(admin, "email", None) or "An admin"
     await audit.record(
@@ -559,6 +573,7 @@ async def enable(session, club_id: int, admin, *, request=None) -> ClubPaymentGa
     # Live again (failed first: one live row per club), then checked.
     gateway.status = FAILED
     gateway.ended_at = None
+    gateway.disabled_by = None
     await session.flush()
     result = await _recheck(session, gateway)
     name = await _club_name(session, club_id)
@@ -638,9 +653,14 @@ async def gateway_out(session, club_id: int, *, owner: bool = True) -> dict:
     return out
 
 
-def admin_item(row: ClubPaymentGateways) -> dict:
+def admin_item(row: ClubPaymentGateways, names: dict | None = None) -> dict:
+    """`names`: {user id: name} for `disabled_by` (admin_list reads them per page)."""
     club = row.club
+    names = names or {}
     return {
+        "failing_count": int(row.failing_count or 0),
+        "failing_since": row.failing_since,
+        "disabled_by": {"id": row.disabled_by, "name": names.get(row.disabled_by)} if row.disabled_by else None,
         "id": row.id,
         "club": {"id": club.id, "name": club.name, "slug": club.slug} if club is not None else None,
         "status": row.status,
@@ -654,7 +674,19 @@ def admin_item(row: ClubPaymentGateways) -> dict:
     }
 
 
-async def admin_list(session, *, status: str | None, q: str | None, offset: int, limit: int) -> tuple[list, int]:
+async def disabler_names(session, rows) -> dict:
+    """{user id: name} of the admins who disabled the page's gateways: one keyed read."""
+    from app.api.users.models import Users
+
+    ids = {r.disabled_by for r in rows if r.disabled_by}
+    if not ids:
+        return {}
+    return dict((await session.execute(
+        select(Users.id, Users.full_name).where(Users.id.in_(ids)).execution_options(include_deleted=True))).all())
+
+
+async def admin_list(session, *, status: str | None, q: str | None, offset: int, limit: int,
+                     sort: str | None = None) -> tuple[list, int]:
     from sqlalchemy.orm import contains_eager
 
     from app.api.clubs.models import Clubs
@@ -674,11 +706,25 @@ async def admin_list(session, *, status: str | None, q: str | None, offset: int,
     total = await session.scalar(select(func.count()).select_from(base.subquery()))
     rows = await session.scalars(
         base.options(contains_eager(ClubPaymentGateways.club))
-        .order_by(ClubPaymentGateways.created_at.desc(), ClubPaymentGateways.id.desc())
+        .order_by(*_admin_order(sort))
         .offset(offset)
         .limit(limit)
     )
     return list(rows), int(total or 0)
+
+
+def _admin_order(sort: str | None) -> tuple:
+    """GW1's `sort=problems`: failed (longest failing first), then any other
+    with an error, then disabled, disconnected, active; else newest first.
+    One row per club at most, so the table is small."""
+    G = ClubPaymentGateways
+    if sort == "problems":
+        rank = sa_case(
+            (G.status == FAILED, 0), (G.last_error.isnot(None) & (G.status == ACTIVE), 1),
+            (G.status == DISABLED, 2), (G.status == DISCONNECTED, 3), else_=4,
+        )
+        return (rank, G.failing_since.asc().nulls_last(), G.created_at.desc(), G.id.desc())
+    return (G.created_at.desc(), G.id.desc())
 
 
 # ─── Webhooks ───────────────────────────────────────────────────────────
@@ -703,6 +749,7 @@ async def bad_signature(session, gateway: ClubPaymentGateways) -> None:
     from app.api.admin_alerts import notify
 
     gateway.last_error = "A webhook arrived with a signature that doesn't match. Check the webhook secret in Razorpay."
+    _count_failure(gateway)
     name = await _club_name(session, gateway.club_id)
     await notify(
         session,

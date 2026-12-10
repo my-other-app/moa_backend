@@ -104,8 +104,9 @@ async def list_domains(
     q: str | None = Query(None, max_length=100, description="Host, club name or slug"),
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
+    sort: str | None = Query(None, pattern="^(problems|created)$", description="problems: failing first (longest first); default newest"),
 ) -> AdminDomainList:
-    rows, total = await service.admin_list(session, status=status or None, q=q, offset=offset, limit=limit)
+    rows, total = await service.admin_list(session, status=status or None, q=q, offset=offset, limit=limit, sort=sort)
     return {"items": [service.admin_item(row) for row in rows], "total": total}
 
 

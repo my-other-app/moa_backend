@@ -1,4 +1,5 @@
 import asyncio
+from datetime import datetime, timedelta, timezone
 import io
 import logging
 from sqlalchemy import func, literal_column, select, update
@@ -25,8 +26,10 @@ SEARCH_LIMIT_DEFAULT = 10
 SEARCH_LIMIT_MAX = 25
 
 
-async def create_organization(org: OrganizationCreate, session: AsyncSession):
+async def create_organization(org: OrganizationCreate, session: AsyncSession, created_by: int | None = None):
     db_org = Organizations(
+        created_by=created_by,
+        region=(" ".join((getattr(org, "region", None) or "").split()) or None),
         name=org.name,
         type=org.type,
         address=org.address,
@@ -79,7 +82,7 @@ async def update_organization(id: int, org_data, session: AsyncSession):
     if org_data.website is not None:
         org.website = org_data.website
     # Batch 8: sent empty, cleared.
-    for key in ("short_name", "city"):
+    for key in ("short_name", "city", "region"):
         value = getattr(org_data, key, None)
         if value is not None:
             setattr(org, key, " ".join(value.split()) or None)
@@ -114,7 +117,13 @@ async def block_organization(
     if not org or org.is_deleted:
         raise CustomHTTPException(status_code=404, message="Organization not found")
 
+    was = bool(org.is_blocked)
     org.is_blocked = (not org.is_blocked) if is_blocked is None else is_blocked
+    # Batch 20 group B: when it was blocked (OR1), kept while it stays blocked.
+    if org.is_blocked and not was:
+        org.blocked_at = datetime.now(timezone.utc)
+    elif not org.is_blocked:
+        org.blocked_at = None
     await session.commit()
     return {"message": f"Organization {'blocked' if org.is_blocked else 'unblocked'} successfully", "is_blocked": org.is_blocked}
 
@@ -125,6 +134,13 @@ async def get_organization(id: int, session: AsyncSession):
     org = await session.get(Organizations, id)
     if not org or org.is_deleted:
         raise CustomHTTPException(status_code=404, message="Organization not found")
+    # Batch 20 group B (OR2 "Added by"): one keyed read.
+    org.created_by_name = None
+    if org.created_by is not None:
+        from app.api.users.models import Users
+
+        org.created_by_name = await session.scalar(
+            select(Users.full_name).where(Users.id == org.created_by).execution_options(include_deleted=True))
     return org
 
 
@@ -198,7 +214,35 @@ async def get_organization_analytics(id: int, session: AsyncSession) -> Organiza
         total_events=total_events,
         total_followers=total_followers,
         **students,
+        **await _paying_and_term(session, active_club_ids_query),
     )
+
+
+def term_bounds(now: datetime) -> tuple[datetime, datetime]:
+    """This term in India: 1 Jan-30 Jun or 1 Jul-31 Dec (the two halves of
+    an Indian academic year), as UTC instants."""
+    ist = timezone(timedelta(hours=5, minutes=30))
+    local = now.astimezone(ist)
+    first = 1 if local.month <= 6 else 7
+    start = datetime(local.year, first, 1, tzinfo=ist)
+    end = datetime(local.year, 7, 1, tzinfo=ist) if first == 1 else datetime(local.year + 1, 1, 1, tzinfo=ist)
+    return start.astimezone(timezone.utc), end.astimezone(timezone.utc)
+
+
+async def _paying_and_term(session: AsyncSession, club_ids) -> dict:
+    """OR2's captions: clubs paying now (the clubs list's `paying` rule) and
+    events starting this term. Two counts over the organisation's clubs
+    (ix_clubs_org, the subscriptions' club index, the events' club index)."""
+    from app.api.subscriptions.models import ClubSubscriptions as S, SubscriptionStatus
+
+    paying = await session.scalar(select(func.count(func.distinct(S.club_id))).where(
+        S.club_id.in_(club_ids), S.is_deleted == False, S.complimentary == False, S.mrr_paise > 0,  # noqa: E712
+        S.status.in_([SubscriptionStatus.active, SubscriptionStatus.past_due])))
+    start, end = term_bounds(datetime.now(timezone.utc))
+    term = await session.scalar(select(func.count(Events.id)).where(
+        Events.club_id.in_(club_ids), Events.is_deleted == False,  # noqa: E712
+        Events.event_datetime >= start, Events.event_datetime < end))
+    return {"paying_clubs": int(paying or 0), "events_this_term": int(term or 0)}
 
 
 async def college_students(session: AsyncSession, org) -> dict:
@@ -296,6 +340,7 @@ async def suggest_organization(
         return existing, False
 
     org = Organizations(
+        created_by=getattr(actor, "id", None),
         name=proposal.name.strip(),
         type=proposal.type,
         address=(proposal.address or "").strip() or None,
@@ -384,6 +429,8 @@ async def admin_list_organizations(
     is_blocked: bool | None = None,
     limit: int = 20,
     offset: int = 0,
+    sort: str | None = None,
+    order: str | None = None,
 ) -> tuple[List[Organizations], int]:
     """The admin's list: a page of organisations and how many there are.
 
@@ -406,13 +453,36 @@ async def admin_list_organizations(
 
     total = await session.scalar(select(func.count(Organizations.id)).where(*criteria))
     query = select(Organizations).where(*criteria)
-    if words:
+    if sort:
+        query = _admin_order(query, sort, order)
+    elif words:
         query = search.ordered(query, nq, words)
     else:
         query = query.order_by(Organizations.name, Organizations.id)
     rows = list(await session.scalars(query.limit(limit).offset(offset)))
     await _attach_counts(session, rows)
     return rows, (total or 0)
+
+
+def _admin_order(query, sort: str, order: str | None):
+    """Batch 20 group B (OR1): `sort=clubs` (most clubs first), `name`
+    (A-Z), `created` (newest first, ix_organizations_created); `order`
+    turns it round. `clubs` joins one grouped count of live clubs per
+    organisation (ix_clubs_org, index-only) and pages over it."""
+    from app.api.clubs.models import Clubs
+
+    O = Organizations
+    if sort == "clubs":
+        per = (select(Clubs.org_id.label("org_id"), func.count().label("n"))
+               .where(Clubs.org_id.isnot(None), Clubs.is_deleted == False).group_by(Clubs.org_id).subquery())  # noqa: E712
+        query = query.outerjoin(per, per.c.org_id == O.id)
+        column, default_desc = func.coalesce(per.c.n, 0), True
+    elif sort == "created":
+        column, default_desc = O.created_at, True
+    else:
+        column, default_desc = O.name, False
+    desc = order == "desc" if order in ("asc", "desc") else default_desc
+    return query.order_by(column.desc() if desc else column.asc(), O.id.desc() if desc else O.id.asc())
 
 
 async def _attach_counts(session: AsyncSession, orgs: list) -> None:

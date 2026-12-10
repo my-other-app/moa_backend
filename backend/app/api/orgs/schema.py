@@ -1,5 +1,6 @@
 from fastapi import File, Form, UploadFile
 from pydantic import AliasChoices, BaseModel, ConfigDict, Field
+from datetime import datetime
 from typing import List, Optional
 from app.api.orgs.models import OrgTypes
 
@@ -32,6 +33,7 @@ class OrganizationCreate:
         website: Optional[str] = Form(None, max_length=100),
         short_name: Optional[str] = Form(None, max_length=30),
         city: Optional[str] = Form(None, max_length=80),
+        region: Optional[str] = Form(None, max_length=80),
         logo: Optional[UploadFile] = File(None),
     ):
         self.name = name
@@ -42,6 +44,7 @@ class OrganizationCreate:
         self.website = website
         self.short_name = short_name
         self.city = city
+        self.region = region
         self.logo = logo
 
 
@@ -56,6 +59,7 @@ class OrganizationUpdate:
         website: Optional[str] = Form(None, max_length=100),
         short_name: Optional[str] = Form(None, max_length=30),
         city: Optional[str] = Form(None, max_length=80),
+        region: Optional[str] = Form(None, max_length=80),
         logo: Optional[UploadFile] = File(None),
     ):
         self.name = name
@@ -66,6 +70,7 @@ class OrganizationUpdate:
         self.website = website
         self.short_name = short_name
         self.city = city
+        self.region = region
         self.logo = logo
 
 
@@ -85,6 +90,12 @@ class OrganizationDetailResponse(BaseModel):
     city: Optional[str] = Field(None, max_length=80)
     logo: Optional[dict] = Field(None)
     is_blocked: bool = Field(False)
+    # Batch 20 group B (admin OR2): "Kochi, Kerala", "Added by Nikhil Varma ·
+    # 4 Jan 2025", and when it was blocked. Optional: older rows have none.
+    region: Optional[str] = Field(None, max_length=80)
+    created_at: Optional[datetime] = Field(None)
+    created_by_name: Optional[str] = Field(None)
+    blocked_at: Optional[datetime] = Field(None)
 
 
 class OrganizationAnalyticsResponse(BaseModel):
@@ -98,6 +109,9 @@ class OrganizationAnalyticsResponse(BaseModel):
     students: int = Field(0, description="App accounts whose profile names this organisation")
     students_with_college_email: int = Field(0, description="Of those, signed in with an address at the organisation's domain")
     college_domain: Optional[str] = Field(None, description="The domain that counts as the college's")
+    # Batch 20 group B (admin OR2 captions "2 paying" / "11 this term").
+    paying_clubs: int = Field(0, description="Its live clubs paying for a plan now (active, or past due within retries or grace)")
+    events_this_term: int = Field(0, description="Its clubs' events starting this term: 1 Jan-30 Jun or 1 Jul-31 Dec, India time")
 
 
 class OrganizationSearchHit(BaseModel):
@@ -156,6 +170,12 @@ class OrganizationAdminRow(BaseModel):
     logo: Optional[dict] = Field(None)
     is_verified: bool = Field(False)
     is_blocked: bool = Field(False)
+    # Batch 20 group B (admin OR1): the place, when it was added and blocked.
+    short_name: Optional[str] = Field(None)
+    city: Optional[str] = Field(None)
+    region: Optional[str] = Field(None)
+    created_at: Optional[datetime] = Field(None)
+    blocked_at: Optional[datetime] = Field(None)
     # Batch 3 (D16): its live clubs, their events and their followers (summed per club).
     clubs_count: Optional[int] = Field(None)
     events_count: Optional[int] = Field(None)

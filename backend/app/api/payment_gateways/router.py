@@ -94,9 +94,11 @@ async def list_gateways(
     q: str | None = Query(None, description="Club name or slug, or key id"),
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
+    sort: str | None = Query(None, pattern="^(problems|created)$", description="problems: failing first (longest first); default newest"),
 ) -> AdminGatewayList:
-    rows, total = await service.admin_list(session, status=status, q=q, offset=offset, limit=limit)
-    return {"items": [service.admin_item(row) for row in rows], "total": total}
+    rows, total = await service.admin_list(session, status=status, q=q, offset=offset, limit=limit, sort=sort)
+    names = await service.disabler_names(session, rows)
+    return {"items": [service.admin_item(row, names) for row in rows], "total": total}
 
 
 @admin_router.post("/{club_id}/disable", summary="Switch off a club's own Razorpay account (admin)")
@@ -104,7 +106,7 @@ async def disable_gateway(club_id: int, session: SessionDep, admin: MoneyAuth, r
     """The club's new orders go to the platform's account; its existing orders keep theirs."""
     gateway = await service.disable(session, club_id, admin, request=request)
     await session.refresh(gateway, attribute_names=["club"])
-    return service.admin_item(gateway)
+    return service.admin_item(gateway, {getattr(admin, "id", None): getattr(admin, "full_name", None)})
 
 
 @admin_router.post("/{club_id}/enable", summary="Lift an admin's disable (admin)")

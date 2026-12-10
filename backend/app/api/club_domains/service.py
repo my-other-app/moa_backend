@@ -28,7 +28,7 @@ import logging
 from datetime import datetime, timedelta, timezone
 from urllib.parse import urlsplit
 
-from sqlalchemy import func, or_, select
+from sqlalchemy import case, func, or_, select
 from sqlalchemy.exc import IntegrityError
 from sqlalchemy.orm import selectinload
 
@@ -161,6 +161,14 @@ def _apply(row: ClubDomains, result: dict, now: datetime) -> None:
         row.records = fresh
     row.last_error = None if cf.is_live(result) else cf.problem(result)
     row.checked_at = now
+    # Batch 20 group B (admin CD1): when the trouble began, and the certificate's end.
+    if cf.is_live(result):
+        row.failing_since = None
+    elif row.last_error and row.failing_since is None:
+        row.failing_since = now
+    expires = cf.ssl_expires_at(result)
+    if expires is not None:
+        row.ssl_expires_at = expires
 
 
 async def _forget(hostname_id: str | None) -> bool:
@@ -178,6 +186,7 @@ async def _fail(row: ClubDomains, now: datetime, reason: str) -> None:
     await _forget(row.cf_hostname_id)
     row.status = FAILED
     row.last_error = reason[:300]
+    row.failing_since = row.failing_since or now
     row.cf_hostname_id = None
     row.paused_at = None
     row.checked_at = now
@@ -521,7 +530,9 @@ async def resolve(session, raw_host: str | None) -> dict | None:
 # ─── The admins ──────────────────────────────────────────────────────────
 
 
-async def admin_list(session, *, status: str | None, q: str | None, offset: int, limit: int):
+#: CD1's `sort=problems`: failed, then any other with an error, paused,
+#: pending, active; the longest-failing first within each.
+async def admin_list(session, *, status: str | None, q: str | None, offset: int, limit: int, sort: str | None = None):
     criteria = []
     if status:
         if status not in STATUSES:
@@ -537,10 +548,20 @@ async def admin_list(session, *, status: str | None, q: str | None, offset: int,
     rows = (
         await session.scalars(
             query.where(*criteria).options(selectinload(ClubDomains.club))
-            .order_by(ClubDomains.created_at.desc(), ClubDomains.id.desc()).offset(offset).limit(limit)
+            .order_by(*_admin_order(sort)).offset(offset).limit(limit)
         )
     ).all()
     return list(rows), int(total)
+
+
+def _admin_order(sort: str | None) -> tuple:
+    if sort == "problems":
+        rank = case(
+            (ClubDomains.status == FAILED, 0), (ClubDomains.last_error.isnot(None), 1),
+            (ClubDomains.status == PAUSED, 2), (ClubDomains.status == PENDING, 3), else_=4,
+        )
+        return (rank, ClubDomains.failing_since.asc().nulls_last(), ClubDomains.created_at.desc(), ClubDomains.id.desc())
+    return (ClubDomains.created_at.desc(), ClubDomains.id.desc())
 
 
 def admin_item(row: ClubDomains) -> dict:
@@ -554,6 +575,8 @@ def admin_item(row: ClubDomains) -> dict:
         "last_error": row.last_error,
         "verified_at": row.verified_at,
         "created_at": row.created_at,
+        "failing_since": row.failing_since,
+        "ssl_expires_at": row.ssl_expires_at,
     }
 
 
