@@ -2587,6 +2587,36 @@ async def _told(session, event: Events, aud: Audience, regs: list) -> list[int]:
     return sorted(int(u) for u in (await session.scalars(q)).all())
 
 
+# --- the daily push limit (batch 21) -------------------------------------------
+
+PUSH_LIMIT_REACHED = "PUSH_LIMIT_REACHED"
+
+
+async def update_pushes(session, event: Events, now: Optional[datetime] = None) -> dict:
+    """{pushes_limit, pushes_used_today, pushes_left_today, resets_at}: the
+    event's sent updates today (India), on ix_live_updates_event_id."""
+    from app.api.live import notify
+
+    now = now or now_utc()
+    start = notify.day_start(now)
+    limit = max(0, int(settings.LIVE_UPDATE_PUSHES_PER_DAY))
+    used = int(await session.scalar(select(func.count()).select_from(LiveUpdates).where(
+        LiveUpdates.event_id == event.id, LiveUpdates.status == UPDATE_SENT, LiveUpdates.sent_at >= start)) or 0)
+    return {"pushes_limit": limit, "pushes_used_today": used, "pushes_left_today": max(0, limit - used), "resets_at": start + timedelta(days=1)}
+
+
+async def _within_push_limit(session, event: Events) -> None:
+    """Refuse the update past the day's limit. Two sends at once are put in
+    line by a lock on the event, so both cannot take the last one."""
+    await session.execute(sa.text("SELECT pg_advisory_xact_lock(hashtext('live-update-pushes'), :e)"), {"e": int(event.id)})
+    q = await update_pushes(session, event)
+    if q["pushes_left_today"] <= 0:
+        raise CustomHTTPException(
+            429, message=f"This event has sent its {q['pushes_limit']} updates for today. More can go after midnight.",
+            error_code=PUSH_LIMIT_REACHED, errors={"pushes_limit": q["pushes_limit"], "resets_at": q["resets_at"].isoformat()},
+        )
+
+
 async def push_update(session, event: Events, kind: str, text_: str, audience: str, by=None, channels=None) -> dict:
     """An update: the banner on the event page, a line in the inbox of
     everyone in the audience with an account, and a push to those of them
@@ -2601,6 +2631,7 @@ async def push_update(session, event: Events, kind: str, text_: str, audience: s
     from app.api.live import update_channels
 
     body = _update_body(text_)
+    await _within_push_limit(session, event)
     row = LiveUpdates(id=uuid4(), event_id=event.id, kind=UpdateKind(kind), text=body, audience=Audience(audience), recipients=0,
                       sent_by=getattr(by, "id", None), sent_at=now_utc(), pushed=0, status=UPDATE_SENT,
                       channels=update_channels.clean(channels))
@@ -2655,6 +2686,7 @@ def club_update_out(u: LiveUpdates, stats: Optional[dict] = None) -> dict:
     out = {**update_out(u), "status": u.status or UPDATE_SENT, "channels": list(u.channels or ["push"]), "reach": u.reach}
     if stats is not None:
         out.update(stats)
+        out["read_pct"] = (stats.get("read") or {}).get("rate_pct")
     return out
 
 
@@ -2689,6 +2721,7 @@ async def save_draft(session, event: Events, body, by=None, draft_id: Optional[U
 
 async def send_draft(session, event: Events, draft_id: UUID, by=None) -> dict:
     """Send a draft as it stands: it becomes an update like any other."""
+    await _within_push_limit(session, event)
     row = await _draft_of(session, event, draft_id)
     row.status = UPDATE_SENT
     row.sent_at = now_utc()
@@ -2755,7 +2788,9 @@ async def update_reach(session, event: Events, audience: str, channels: Optional
     regs = await audience_regs(session, event, aud)
     told = await _told(session, event, aud, regs) if any(r.user_id for r in regs) else []
     chans = update_channels.clean(channels) or [update_channels.PUSH]
-    return {"audience": audience, "channels": chans, "reach": await update_channels.reach(session, event, regs, told, chans)}
+    q = await update_pushes(session, event)
+    return {"audience": audience, "channels": chans, "reach": await update_channels.reach(session, event, regs, told, chans),
+            "pushes_left_today": q["pushes_left_today"], "pushes_limit": q["pushes_limit"]}
 
 
 async def pushes_left(session, event: Events, now: Optional[datetime] = None) -> dict:

@@ -339,6 +339,8 @@ def test_the_platforms_jobs_have_the_priorities_and_limits_chosen(monkeypatch):
         "follower_digest.plan": (L, 4), "follower_digest.send": (L, 2),
         # A report acted on: its author and reporters told (batch 20, N5).
         "reports.outcome_notice": (N, 4),
+        # An event message's WhatsApp copy (batch 21, G79): pages of guests, each once.
+        "emails.message_whatsapp": (N, 2),
         # Left out of this list when they were added (batch 14's transfer
         # emails, the live room's channel update).
         "tickets.transfer_invite_email": (H, 4), "tickets.transfer_moved_email": (H, 4), "live.update_channels": (N, 4),

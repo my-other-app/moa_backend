@@ -54,6 +54,9 @@ class MessageOut(Wire):
     #: typed in the composer, or whose template is gone.
     stage: Optional[str] = None
     trigger_mode: Optional[str] = None
+    #: Batch 21 (G79): the WhatsApp copies {sent, failed, skipped}, on a
+    #: message sent with the "whatsapp" channel; null otherwise.
+    whatsapp: Optional[dict] = None
 
 
 class JourneyStageOut(Wire):
@@ -113,6 +116,10 @@ class AudienceRequest(EmailAudience):
 class AudienceCount(Wire):
     recipients: int
     without_email: int
+    #: Batch 21 (G79): how many of them a WhatsApp copy would reach (opted
+    #: in, a number, not bounced); 0 while the platform's sender is not set up.
+    whatsapp: Optional[int] = None
+    whatsapp_available: Optional[bool] = None
 
 
 class MessageCreate(Wire):
@@ -126,6 +133,9 @@ class MessageCreate(Wire):
     audience: EmailAudience = Field(default_factory=EmailAudience)
     # From the composer, so a double submit sends once.
     client_ref: Optional[UUID] = None
+    # Batch 21 (G79): "email" always; "whatsapp" adds a WhatsApp copy to the
+    # people of the audience who opted in (app/api/emails/whatsapp_channel.py).
+    channels: list[Literal["email", "whatsapp"]] = Field(default_factory=lambda: ["email"], max_length=2)
 
 
 class TemplateSendRequest(Wire):

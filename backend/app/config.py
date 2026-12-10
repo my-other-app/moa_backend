@@ -996,6 +996,9 @@ class AppConfig(BaseSettings):
     LIVE_NOTIFY_GAP_SECONDS: int = 180
     # ...and this many per event per day, midnight to midnight in India.
     LIVE_NOTIFY_PER_DAY: int = 10
+    # Batch 21 (club F4.3/F4.7 "7 of 10 pushes left today"): live updates an
+    # event may send a day, midnight to midnight in India; the next is refused.
+    LIVE_UPDATE_PUSHES_PER_DAY: int = 10
 
     # ─── AI assist (app/core/ai, app/api/ai; docs/OPERATIONS.md section 14) ─
     # The switch. Off (the default): every AI endpoint answers 403

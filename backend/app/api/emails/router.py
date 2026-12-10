@@ -99,7 +99,11 @@ async def send_test(session: SessionDep, user: ClubAuth, event_id: int, body: Te
 @router.post("/audience", summary="How many guests an audience reaches")
 async def audience(session: SessionDep, user: ClubAuth, event_id: int, body: AudienceRequest) -> AudienceCount:
     event = await deliveries.event_for_club(session, user, event_id)
-    return AudienceCount(**await service.audience_count(session, event, body))
+    from app.api.emails import whatsapp_channel
+    from app.core import whatsapp
+
+    return AudienceCount(**await service.audience_count(session, event, body), whatsapp=await whatsapp_channel.reach(session, event, body),
+                         whatsapp_available=whatsapp.configured())
 
 
 @router.post("/images", summary="A picture for an email")
@@ -261,11 +265,17 @@ async def list_messages(
     data = await service.list_messages(session, event, page=page, page_size=page_size, order=order, kind=kind)
     outcomes = await service.outcome_counts(session, [m.id for m in data["items"]])
     meta = await figures.message_meta(session, data["items"])
+    from app.api.emails import whatsapp_channel
+
+    # Batch 21 (G79): the WhatsApp copies of the messages sent with them, one grouped read.
+    wa = await whatsapp_channel.counts(session, event.id, [m.id for m in data["items"] if "whatsapp" in (m.channels or [])])
     items = []
     for m in data["items"]:
         out = service.message_out(m)
         out["delivered_count"], out["bounced_count"] = outcomes.get(m.id, (0, 0))
         out["stage"], out["trigger_mode"] = meta.get(m.id, (None, None))
+        if "whatsapp" in (m.channels or []):
+            out["whatsapp"] = wa.get(m.id, {"sent": 0, "failed": 0, "skipped": 0})
         items.append(out)
     return MessagePage(
         items=items, total=data["total"], page=data["page"], page_size=data["page_size"],
@@ -296,10 +306,24 @@ async def create_message(session: SessionDep, user: ClubAuth, event_id: int, bod
         earlier = await service.existing_message(session, event, body.client_ref)
         if earlier is not None:
             return MessageOut(**service.message_out(earlier, user.full_name))
+    from app.api.emails import whatsapp_channel
+    from app.core import whatsapp
+
+    channels = whatsapp_channel.clean(body.channels)
+    if whatsapp_channel.WHATSAPP in channels:
+        if not whatsapp.configured():
+            raise CustomHTTPException(422, message="WhatsApp isn't set up for messages yet. Send it by email.", error_code="WHATSAPP_NOT_SET_UP")
+        if body.audience.who == "WAITING_FOR_REVIEW":
+            raise CustomHTTPException(422, message="People waiting for review get this by email only.", error_code="WHATSAPP_NOT_FOR_REQUESTS")
     msg = await service.send_broadcast(
         session, event, subject=body.subject, body=body.body, design=body.design, attachments=body.attachments, audience=body.audience,
         client_ref=body.client_ref, created_by=user.id,
     )
+    if whatsapp_channel.WHATSAPP in channels:
+        # Batch 21 (G79): the WhatsApp copy, from a job after the commit.
+        msg.channels = channels
+        await whatsapp_channel.enqueue(session, msg, body.audience)
+        await session.commit()
     return MessageOut(**service.message_out(msg, user.full_name))
 
 

@@ -456,6 +456,9 @@ class ClubUpdateOut(UpdateOut):
     whatsapp: Optional[dict] = None
     email: Optional[dict] = None
     bounced: Optional[int] = None
+    #: Batch 21 (G82): the share of the app's inbox lines read, 0-100 (null
+    #: before any line); the same as read.rate_pct, at the top for the list.
+    read_pct: Optional[int] = None
 
 
 class ShiftIn(BaseModel):
@@ -476,12 +479,20 @@ class UpdatesPage(BaseModel):
     drafts: list[ClubUpdateOut] = []
     pushes: Optional[dict] = None
     next_before: Optional[str] = None
+    #: Batch 21 (F4.3/F4.7 "7 of 10 pushes left today"): updates the event may
+    #: still send today (India), of `pushes_limit`; the next past it is 429
+    #: PUSH_LIMIT_REACHED. `pushes` above is the go-live ping, a separate count.
+    pushes_left_today: Optional[int] = None
+    pushes_limit: Optional[int] = None
 
 
 class ReachOut(BaseModel):
     audience: str
     channels: list[str]
     reach: dict
+    #: Batch 21: as UpdatesPage's, for the composer's "N of 10 pushes left today".
+    pushes_left_today: Optional[int] = None
+    pushes_limit: Optional[int] = None
 
 
 # --- the room ----------------------------------------------------------------------

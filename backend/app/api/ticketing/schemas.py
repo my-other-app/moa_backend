@@ -123,6 +123,8 @@ class TypeSales(CustomBaseModel):
     offered: int = 0
     #: Places held for confirmed registration requests not paid yet (app/api/approvals).
     held: int = 0
+    #: Batch 21 (club F8.5 "Came"): people of this type checked in.
+    checked_in: int = 0
 
 
 class CodeSales(CustomBaseModel):

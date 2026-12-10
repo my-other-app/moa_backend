@@ -726,13 +726,17 @@ async def send_test(session, event: Events, *, to: str, subject: str, design: Em
 # --- audiences ------------------------------------------------------------------
 
 
-def audience_query(event_id: int, audience: EmailAudience):
+def audience_query(event_id: int, audience: EmailAudience, for_email: bool = True):
     # An address that bounced is left alone until it is corrected, and one
     # that bounced or complained anywhere on the platform is left alone too.
-    q = deliveries._active(event_id).where(
-        EventRegistrationsLink.email_bounced_at.is_(None),
-        suppression.not_suppressed(EventRegistrationsLink.email),
-    )
+    # `for_email=False` (batch 21, G79): the same people, whatever their
+    # address, for the message's WhatsApp copy (emails/whatsapp_channel.py).
+    q = deliveries._active(event_id)
+    if for_email:
+        q = q.where(
+            EventRegistrationsLink.email_bounced_at.is_(None),
+            suppression.not_suppressed(EventRegistrationsLink.email),
+        )
     if audience.who == "CHECKED_IN":
         q = q.where(EventRegistrationsLink.is_attended == True)
     elif audience.who == "NOT_CHECKED_IN":
@@ -1608,3 +1612,7 @@ def context(event, *, brand: str) -> dict:
         "stages": EMAIL_STAGE_META,
         "blocks": EMAIL_BLOCK_META,
     }
+
+
+# Batch 21 (G79): the WhatsApp copy of an event message; imported here so its job is registered.
+from app.api.emails import whatsapp_channel  # noqa: E402,F401

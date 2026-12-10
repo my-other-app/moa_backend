@@ -323,9 +323,9 @@ async def test_a_timed_email_that_cannot_be_queued_holds_up_none_after_it(client
 
 async def test_a_broadcast_is_sent_once_per_client_ref(client, world, outbox, background):
     count = await client.post(_url(world, "/audience"), json={"who": "CHECKED_IN", "roles": []}, headers=world["club"])
-    assert count.json() == {"recipients": 2, "withoutEmail": 0}
+    assert {k: count.json()[k] for k in ("recipients", "withoutEmail")} == {"recipients": 2, "withoutEmail": 0}
     count = await client.post(_url(world, "/audience"), json={"who": "ALL", "roles": ["speaker"]}, headers=world["club"])
-    assert count.json() == {"recipients": 1, "withoutEmail": 0}
+    assert {k: count.json()[k] for k in ("recipients", "withoutEmail")} == {"recipients": 1, "withoutEmail": 0}
 
     ref = "6f1b9b2e-5a0e-4b2a-9c4e-9a3c2d1e0f11"
     body = {
@@ -672,7 +672,7 @@ async def test_a_message_can_go_to_one_picked_guest(client, world, outbox, backg
     """The guest profile's "Message": one person, whatever else the audience says."""
     b = world["b"]
     count = await client.post(_url(world, "/audience"), json={"who": "ALL", "roles": [], "registrationIds": [str(b.id)]}, headers=world["club"])
-    assert count.json() == {"recipients": 1, "withoutEmail": 0}
+    assert {k: count.json()[k] for k in ("recipients", "withoutEmail")} == {"recipients": 1, "withoutEmail": 0}
     body = {"subject": "A note for you, {{first_name}}", "body": "Your table is 4.", "audience": {"who": "ALL", "registrationIds": [str(b.id)]}}
     r = await client.post(f"/api/v1/events/{world['event'].id}/messages", json=body, headers=world["club"])
     assert r.status_code == 200, r.text
@@ -720,19 +720,19 @@ async def test_confirmed_and_review_queue_audiences(client, session, world, outb
 
     event = world["event"]
     count = await client.post(_url(world, "/audience"), json={"who": "CONFIRMED"}, headers=world["club"])
-    assert count.json() == {"recipients": 3, "withoutEmail": 1}  # free: everyone holds the place
+    assert {k: count.json()[k] for k in ("recipients", "withoutEmail")} == {"recipients": 3, "withoutEmail": 1}  # free: everyone holds the place
     event.has_fee = True
     world["a"].is_paid = True
     await session.commit()
     count = await client.post(_url(world, "/audience"), json={"who": "CONFIRMED"}, headers=world["club"])
-    assert count.json() == {"recipients": 1, "withoutEmail": 0}
+    assert {k: count.json()[k] for k in ("recipients", "withoutEmail")} == {"recipients": 1, "withoutEmail": 0}
 
     for n in range(2):
         session.add(RegistrationRequests(event_id=event.id, full_name=f"Q{n}", email=f"q{n}@example.com", token=secrets.token_hex(16)))
     session.add(RegistrationRequests(event_id=event.id, full_name="Done", email="d@example.com", token=secrets.token_hex(16), status="declined"))
     await session.commit()
     count = await client.post(_url(world, "/audience"), json={"who": "WAITING_FOR_REVIEW"}, headers=world["club"])
-    assert count.json() == {"recipients": 2, "withoutEmail": 0}
+    assert {k: count.json()[k] for k in ("recipients", "withoutEmail")} == {"recipients": 2, "withoutEmail": 0}
     send = await client.post(f"/api/v1/events/{event.id}/messages",
                              json={"subject": "Hi {{first_name}}", "body": "We are still reviewing, {{first_name}}.", "audience": {"who": "WAITING_FOR_REVIEW"}},
                              headers=world["club"])

@@ -189,6 +189,8 @@ async def sales(session, event) -> dict:
             func.coalesce(func.sum(R.paid_amount).filter(R.is_paid == True), 0),  # noqa: E712
             func.count().filter(and_(R.is_paid == False, R.actual_amount > 0)),  # noqa: E712
             func.coalesce(func.sum(R.discount_amount).filter(holding), 0),
+            # Batch 21 (club F8.5 "Came"): checked in, by type.
+            func.count().filter(R.is_attended == True),  # noqa: E712
         )
         .where(R.event_id == event.id, R.is_deleted == False)  # noqa: E712
         .group_by(R.ticket_type_id)
@@ -197,7 +199,7 @@ async def sales(session, event) -> dict:
     lines_ = await places.lines(session, event.id)
     room = places.compute(event, types, lines_)
     out_types = []
-    totals = {"sold": 0, "paid": 0, "revenue": 0.0, "pending": 0, "discount_total": 0.0, "waiting": 0, "offered": 0, "held": 0}
+    totals = {"sold": 0, "paid": 0, "revenue": 0.0, "pending": 0, "discount_total": 0.0, "waiting": 0, "offered": 0, "held": 0, "checked_in": 0}
     for t in types:
         r = by_type.get(t.id)
         line = lines_.get(t.id, places.Line())
@@ -212,6 +214,7 @@ async def sales(session, event) -> dict:
             "discount_total": float(money.rupees(r[5])) if r else 0.0,
             "available": room.for_type(t.id),
             "waiting": line.waiting, "offered": line.offered - line.held, "held": line.held,
+            "checked_in": int(r[6]) if r else 0,
         }
         for key in totals:
             totals[key] += item[key]
@@ -222,6 +225,7 @@ async def sales(session, event) -> dict:
         totals["paid"] += int(untyped[2])
         totals["revenue"] += float(money.rupees(untyped[3]))
         totals["pending"] += int(untyped[4])
+        totals["checked_in"] += int(untyped[6])
     code_rows = (await session.execute(
         select(DiscountCodes.id, DiscountCodes.code, func.count(R.id), func.coalesce(func.sum(R.discount_amount), 0))
         .join(R, R.discount_code_id == DiscountCodes.id)

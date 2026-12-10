@@ -2,7 +2,7 @@
 
 Branch `feat/scale-clubs-v2`, on top of batch 20. Nothing was pushed or deployed. Prod and every real `.env` were left alone.
 
-**Migration `b21_door_reentries`** (revises `b19_follower_digest`).
+**Migration `b21_door_reentries`** (revises `b19_follower_digest`). Part 2 (the club asks) needs no migration.
 
 ## Part 1: owner decisions (11 Dec)
 
@@ -136,6 +136,66 @@ You're getting this because your MyOtherApp account was suspended.
   - **Remove** (no suspension) sends no email; the in-app note stays as in batch 20.
   - "Your account broke our rule" is used when the reported thing is the account itself.
 
+## Part 2: the club redesign's asks (the owner's priority)
+
+| Ask | State | Where |
+|---|---|---|
+| G79: WhatsApp + email on **live updates** | Already built in batch 13 (`live/update_channels.py`: `channels: ["push","whatsapp","email"]`, each person on their fastest channel, template `event_update`). No change. | — |
+| G79: WhatsApp on **event messages** | **New.** | `app/api/emails/whatsapp_channel.py`, `emails/router.py`, `schemas.py`, `service.audience_query(for_email=)` |
+| G83: "Food & breaks" update kind | Already built in batch 13 (`kind: "food"`). No change. | — |
+| "Not in yet" audience | Already built: updates `audience: "not_checked_in"` (batch 13); messages `audience.who: "NOT_CHECKED_IN"`. No change. | — |
+| G82: read % on updates | Was `read.rate_pct` (batch 13). **New:** `read_pct` at the top of each update, for the list. | `live/service.club_update_out`, `ClubUpdateOut` |
+| Daily push limit, 10 per event a day | **New.** | `live/service.update_pushes`, `_within_push_limit`; `UpdatesPage`, `ReachOut`; setting `LIVE_UPDATE_PUSHES_PER_DAY` |
+| F8.5 "Came": checked in per ticket type | **New:** `types[].checked_in` and `totals.checked_in` on `GET /events/{id}/ticketing/sales` (the ticket-type figures the tickets page reads). The door figures' `by_type[]` (by role) already had `checked_in`. | `ticketing/views.sales`, `TypeSales` |
+
+### WhatsApp on an event message (G79)
+
+**Sending.**
+- `POST /events/{id}/messages` takes `channels: ["email"]` (the default) or `["email", "whatsapp"]`.
+- Email always goes; the message is an email.
+- `whatsapp` adds a WhatsApp copy for the people of the same audience who can take one:
+  - opted in to WhatsApp (`whatsapp_opt_in`);
+  - a number that reads as one;
+  - not known to bounce.
+- Their email address doesn't matter for this copy.
+
+**Owner step: none.** It uses the platform sender and the **already-approved `event_update` template**, the one live updates use: "Hi {name}, {club} has an update about {event}: {update}".
+- `update` is "Subject: words", as plain text, cut at 500 characters:
+  - markup is stripped;
+  - `{{first_name}}`/`{{name}}` become the guest's first name;
+  - other tokens are left out.
+- A message that needs links or a ticket stays an email. A free-form WhatsApp (no template) is impossible outside the 24-hour window, so no new Meta template is needed unless you want the WhatsApp to carry its own button.
+
+**Refused:**
+
+| Case | Answer |
+|---|---|
+| The platform sender is not set up | 422 `WHATSAPP_NOT_SET_UP` |
+| Audience "waiting for review" (requests have no registration to message) | 422 `WHATSAPP_NOT_FOR_REQUESTS` |
+
+**How it runs.**
+- From a job (`emails.message_whatsapp`, NORMAL, 2 at a time) after the message commits.
+- 500 guests a page, keyset on the registration id.
+- Each person once: a `guest_notices` row `message:{id}` (channel `whatsapp`) is claimed before the send.
+- Metered as `update` (utility, the event's own guests).
+
+**Read.**
+- `POST /events/{id}/emails/audience` adds `whatsapp` (how many the copy would reach; 0 while the sender is not set up) and `whatsappAvailable`.
+- The message list's items sent with WhatsApp carry `whatsapp: {sent, failed, skipped}`, from one grouped read; `channels` is `["email","whatsapp"]`.
+
+### The daily push limit (F4.3/F4.7 "7 of 10 pushes left today")
+
+- **What counts:** each **sent** live update (a typed one, a sent draft, a schedule shift's notice). A saved draft doesn't count.
+- **The window:** midnight to midnight in India. The limit is `LIVE_UPDATE_PUSHES_PER_DAY`, default 10.
+- **The one past it:** **429 `PUSH_LIMIT_REACHED`**, "This event has sent its 10 updates for today. More can go after midnight.", with `errors: {pushes_limit, resets_at}`.
+- **Races:** two sends at once queue on a transaction lock on the event, so both can't take the last one.
+- **Read:**
+  - `GET /events/{id}/live/updates` → `pushes_left_today`, `pushes_limit`;
+  - `GET …/updates/reach` → the same.
+  - The old `pushes` object (the go-live ping's own limit) is unchanged.
+- **Cost:** one count on the event's updates since midnight (`live_updates.event_id` index).
+- **A side effect:** a schedule shift past the limit is refused whole (its notice is an update). See the owner questions.
+
 ## Migration `b21_door_reentries`
 
 | Change | Notes |
@@ -155,6 +215,20 @@ You're getting this because your MyOtherApp account was suspended.
 4. Up again.
 
 `scripts/check_migrations.py`: no new findings (the 2 it lists are from older migrations).
+
+## Tests (part 2)
+- **New: `tests/test_batch21_club.py` (5 tests):**
+  - the push limit (2 for the test): two go, the third and a draft's send get 429, and the page and reach say 0 left;
+  - a message with WhatsApp goes to the opted-in guest only, with the template, the guest's name and plain words; a second run sends nobody again; the list shows `whatsapp` counts; the audience count says 1;
+  - WhatsApp refused when the sender is not set up;
+  - the plain-text rules;
+  - `checked_in` per ticket type and in total.
+- **Updated:**
+  - `test_jobs.py`: the new job;
+  - `test_emails.py`: the audience count is compared on its two old keys.
+- **Run, one process at a time:**
+  - `test_batch21_club`, `test_jobs`, `test_batch13_update_channels`, `test_live`, `test_ticketing`, `test_emails`, `test_batch17_club_messages`, `test_announcements_page`: all passed after the `test_emails` update (116 + 25);
+  - `test_cohost_routes`, `test_hot_reads`, `test_live_fair`, `test_approval_stats` (912 passed).
 
 ## Cost
 - **A scan of a guest already in:** unchanged (the count is on the check-in row it already reads).
@@ -190,8 +264,13 @@ You're getting this because your MyOtherApp account was suspended.
 ## Deploy notes
 - Deploy with **`migrate=true`** (`b21_door_reentries`, after `b19_follower_digest`). requirements.txt is unchanged.
 - **The door console** (club redesign, F5.2): its `letInAgain`, `again`/`reentries` and `scanners` already match. It may also read `may_let_in_again` (or `permissions.let_in_again`) to show the button.
+- **Club composer (F4.2/F4.3/F4.7):**
+  - send `channels: ["email","whatsapp"]` on a message once `whatsappAvailable`;
+  - read `pushes_left_today`/`pushes_limit` and handle `PUSH_LIMIT_REACHED`;
+  - read `read_pct`, and `types[].checked_in` on the sales.
 - **The website (W11.1):** render the Turnstile widget and send `turnstile_token`. See the owner steps for the order.
 
 ## Owner questions
 1. **Editors.** I counted Admin and Editor members as organisers (both run events) and only Door members as door staff. Should Editors be refused "Let in again" too?
 2. **Turnstile outage.** When Cloudflare doesn't answer, I let the request through (the rate limits still hold). Would you rather refuse?
+3. **Schedule shifts at the limit.** A "shift the schedule" sends an update. Past 10 that day, the shift is refused too. Should a shift's notice be exempt from the limit instead?
