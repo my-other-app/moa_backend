@@ -6,9 +6,20 @@ from sqlalchemy import select
 
 from app.api.audit.models import AdminAuditLogs
 from app.core import jobs
-from tests.admin_ops_support import role_headers
+from app.api.users.models import AdminRoles
+from tests.admin_ops_support import auth_header, role_headers as _role_headers
 
 API = "/api/v1"
+
+
+async def role_headers(make_admin, mint_token) -> dict[str, dict]:
+    """Viewer, Support and Owner, plus Content: Jobs is under System, which
+    Support no longer opens (owner decision, batch 3 item 14: Support has no
+    SEE_INTERNAL). Content moderates and sees System, so it stands for "a
+    moderator who may open Jobs"; Support is asserted refused."""
+    h = await _role_headers(make_admin, mint_token)
+    h["content"] = auth_header(await mint_token(await make_admin(email="content-jobs@example.com", role=AdminRoles.content)))
+    return h
 
 
 @pytest.fixture
@@ -31,23 +42,26 @@ async def queue(session):
 
 async def test_dead_failing_and_stuck_jobs_are_listed(client, make_admin, mint_token, queue):
     h = await role_headers(make_admin, mint_token)
-    dead = await client.get(f"{API}/admin/jobs/items", params={"state": "dead"}, headers=h["support"])
+    refused = await client.get(f"{API}/admin/jobs/items", params={"state": "dead"}, headers=h["support"])
+    assert refused.status_code == 403 and refused.json()["error_code"] == "INSUFFICIENT_ADMIN_ROLE"
+    dead = await client.get(f"{API}/admin/jobs/items", params={"state": "dead"}, headers=h["content"])
     assert dead.status_code == 200, dead.text
     assert [j["id"] for j in dead.json()["items"]] == [queue["dead"].id]
     assert dead.json()["items"][0]["error"] == "SES said no" and dead.json()["items"][0]["attempts"] == 6
     assert dead.json()["counts"] == {"dead": 1, "failing": 1, "stuck": 2}
-    failing = (await client.get(f"{API}/admin/jobs/items", params={"state": "failing"}, headers=h["support"])).json()
+    failing = (await client.get(f"{API}/admin/jobs/items", params={"state": "failing"}, headers=h["content"])).json()
     assert [j["id"] for j in failing["items"]] == [queue["failing"].id]
-    stuck = (await client.get(f"{API}/admin/jobs/items", params={"state": "stuck"}, headers=h["support"])).json()
+    stuck = (await client.get(f"{API}/admin/jobs/items", params={"state": "stuck"}, headers=h["content"])).json()
     assert {j["id"] for j in stuck["items"]} == {queue["abandoned"].id, queue["waiting_long"].id}
     assert all(j["state"] == "stuck" for j in stuck["items"])
-    assert (await client.get(f"{API}/admin/jobs/items", params={"state": "bogus"}, headers=h["support"])).status_code == 422
+    assert (await client.get(f"{API}/admin/jobs/items", params={"state": "bogus"}, headers=h["content"])).status_code == 422
 
 
 async def test_cancel_settles_a_job_and_is_for_moderators(client, session, make_admin, mint_token, queue):
     h = await role_headers(make_admin, mint_token)
     assert (await client.post(f"{API}/admin/jobs/{queue['dead'].id}/cancel", headers=h["viewer"])).status_code == 403
-    r = await client.post(f"{API}/admin/jobs/{queue['dead'].id}/cancel", headers=h["support"])
+    assert (await client.post(f"{API}/admin/jobs/{queue['dead'].id}/cancel", headers=h["support"])).status_code == 403
+    r = await client.post(f"{API}/admin/jobs/{queue['dead'].id}/cancel", headers=h["content"])
     assert r.status_code == 200 and r.json()["was"] == "dead"
     await session.refresh(queue["dead"])
     assert queue["dead"].dead is False and queue["dead"].finished_at is not None
@@ -60,7 +74,7 @@ async def test_cancel_settles_a_job_and_is_for_moderators(client, session, make_
     assert again.status_code == 409
     audit = (await session.scalars(select(AdminAuditLogs).where(AdminAuditLogs.action == "job.cancel"))).all()
     assert len(audit) == 2
-    counts = (await client.get(f"{API}/admin/jobs/items", headers=h["support"])).json()["counts"]
+    counts = (await client.get(f"{API}/admin/jobs/items", headers=h["content"])).json()["counts"]
     assert counts["dead"] == 0
 
 
@@ -68,5 +82,6 @@ async def test_retry_still_puts_a_dead_job_back(client, session, make_admin, min
     h = await role_headers(make_admin, mint_token)
     monkeypatch.setattr(jobs, "_after_commit", lambda *a, **k: None)
     assert (await client.post(f"{API}/admin/jobs/{queue['dead'].id}/retry", headers=h["viewer"])).status_code == 403
-    r = await client.post(f"{API}/admin/jobs/{queue['dead'].id}/retry", headers=h["support"])
+    assert (await client.post(f"{API}/admin/jobs/{queue['dead'].id}/retry", headers=h["support"])).status_code == 403
+    r = await client.post(f"{API}/admin/jobs/{queue['dead'].id}/retry", headers=h["content"])
     assert r.status_code == 200 and r.json()["requeued"] is True

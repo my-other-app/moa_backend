@@ -79,7 +79,15 @@ def desk_files(monkeypatch):
 async def desk(session, make_admin, make_user, mint_token, outbox, pushes, desk_files):
     """An owner; a support member and a second one (both viewer-role admins:
     the team alone gives them the desk); a sales member and a second; an
-    admin in no team; an app user."""
+    admin in no team; an app user.
+
+    The reference rows (teams, topics) are inserted afresh for this test:
+    `reference.ensure` runs once a process, and a module that imports this
+    fixture without the autouse `_reference_fresh` would otherwise skip the
+    insert after an earlier file's rolled-back test set the flag, and find no
+    `admin_teams` row."""
+    reference.reset_for_tests()
+
     async def admin(name, role):
         a = await make_admin(email=f"{name}-{uuid.uuid4().hex[:6]}@example.com", role=role)
         a.full_name = name.replace("_", " ").title()
