@@ -467,7 +467,7 @@ def tab_clause(tab: str, user_id: int):
     return _not_spam()
 
 
-def filters(*, topic=None, priority=None, assignee=None, q=None, age_days=None, status=None, now=None) -> list:
+def filters(*, topic=None, priority=None, assignee=None, q=None, age_days=None, status=None, person_id=None, now=None) -> list:
     C = SupportCases
     now = now or _now()
     out = []
@@ -486,6 +486,9 @@ def filters(*, topic=None, priority=None, assignee=None, q=None, age_days=None, 
             raise _refuse(422, "assignee is an admin's id or none.", "INVALID_FILTER", {"field": "assignee"}) from None
     if age_days:
         out.append(C.created_at <= now - timedelta(days=int(age_days)))
+    if person_id:
+        # D14 (batch 12): one person's cases: they raised it, or it is linked to them.
+        out.append(or_(C.requester_user_id == int(person_id), C.links["user_id"].astext == str(int(person_id))))
     words = (q or "").strip()
     if words:
         digits = words.lstrip("#")

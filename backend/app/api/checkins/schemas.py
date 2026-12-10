@@ -92,6 +92,8 @@ class TeamVolunteer(BaseModel):
     is_approved: bool
     #: When they confirmed they will be at the door (club O5); null: not yet.
     confirmed_at: Optional[datetime] = None
+    #: Batch 12 (club F5.x "Invited 2 days ago"): when they were added to the team.
+    invited_at: Optional[datetime] = None
     # Club-wide volunteers help at every event of the club.
     scope: Literal["event", "club"]
     can_check_in: bool

@@ -366,6 +366,16 @@ async def _next_reminder(session, event: Events, now: datetime) -> Optional[dict
     return {"scheduled_at": _iso(due)} if due is not None else None
 
 
+async def _qa_waiting(session, event_id: int) -> int:
+    """Live Q&A questions still waiting for the organiser's yes (status
+    pending), on ix_live_questions_event_id."""
+    from app.api.live.models import LiveQuestions, QuestionStatus
+
+    return int(await session.scalar(
+        select(func.count()).select_from(LiveQuestions).where(LiveQuestions.event_id == event_id, LiveQuestions.status == QuestionStatus.pending)
+    ) or 0)
+
+
 async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
     from app.api.events.volunteer import service as volunteer_service
     from app.api.ticketing import places as ticket_places
@@ -406,6 +416,8 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
         # and the next reminder email waiting to go (null: none scheduled).
         "volunteers": await volunteer_service.door_volunteer_counts(session, event.id),
         "reminder": await _next_reminder(session, event, now),
+        # Batch 12 (club F1.3): live Q&A questions waiting for the organiser.
+        "qa": {"waiting": await _qa_waiting(session, event.id)},
         "generated_at": _iso(now),
     }
 

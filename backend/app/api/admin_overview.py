@@ -202,6 +202,14 @@ async def _today(session: AsyncSession) -> dict:
         session,
         select(func.count(EventRegistrationsLink.id)).where(LIVE_REG, EventRegistrationsLink.attended_on >= week),
     )
+    # D2 (batch 12): the same day last week, up to the same time of day, so
+    # "check-ins today" compares like with like.
+    check_ins_same_day = await _scalar(
+        session,
+        select(func.count(EventRegistrationsLink.id)).where(
+            LIVE_REG, EventRegistrationsLink.attended_on >= start - timedelta(days=7), EventRegistrationsLink.attended_on < now - timedelta(days=7),
+        ),
+    )
     new_users_week = await _scalar(
         session, select(func.count(Users.id)).where(Users.created_at >= week, Users.is_deleted == False)  # noqa: E712
     )
@@ -241,6 +249,7 @@ async def _today(session: AsyncSession) -> dict:
         "collected_split": collected_split,
         "new_users": int(new_users),
         "check_ins_last_week": int(check_ins_week),
+        "check_ins_same_day_last_week": int(check_ins_same_day),
         "new_users_week": int(new_users_week),
         "collected_tickets": collected_split["tickets"],
         "collected_plans": collected_split["plans"],

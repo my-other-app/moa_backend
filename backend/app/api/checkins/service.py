@@ -676,7 +676,7 @@ async def team(session, event: Events) -> dict:
         "owner": {"name": (owner.full_name if owner else None) or (event.club.name if event.club else ""), "email": owner.email if owner else None},
         "volunteers": [
             {
-                "id": v.id, "email": v.email, "name": person.full_name if person else None, "user_id": v.user_id, "is_approved": v.is_approved, "confirmed_at": v.confirmed_at, "scope": "event" if v.event_id == event.id else "club",
+                "id": v.id, "email": v.email, "name": person.full_name if person else None, "user_id": v.user_id, "is_approved": v.is_approved, "confirmed_at": v.confirmed_at, "invited_at": v.created_at, "scope": "event" if v.event_id == event.id else "club",
                 "can_check_in": v.can_check_in, "can_walkup": v.can_walkup, "can_merch": v.can_merch, "door_id": v.door_id, "check_ins": counts.get(v.user_id, 0) if v.user_id else 0,
                 "avatar": avatar(person),
             }

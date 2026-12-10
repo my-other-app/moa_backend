@@ -401,6 +401,7 @@ async def list_cases(
     q: Optional[str] = Query(None, max_length=200), age_days: Optional[int] = Query(None, ge=1, le=3650),
     status: Optional[str] = None, page: int = Query(1, ge=1, le=10000), page_size: int = Query(25, ge=1, le=200),
     fmt: ListFormat = Query("json", alias="format"),
+    user_id: Optional[int] = Query(None, ge=1, description="Batch 12 (D14): one person's cases, raised by them or linked to them"),
     sort: Optional[str] = Query(None, pattern="^(number|subject|requester|priority|status|created|updated|due)$", description="A column; unset: the tab's own order"),
     order: Optional[str] = Query(None, pattern="^(asc|desc)$"),
 ):
@@ -408,7 +409,7 @@ async def list_cases(
     SES called spam, kept out of every other tab). `format=xlsx`: every case
     the filters match, for the teams and the owners."""
     rights = await teams.rights_of(session, admin)
-    f = dict(topic=topic, priority=priority, assignee=assignee, q=q, age_days=age_days, status=status)
+    f = dict(topic=topic, priority=priority, assignee=assignee, q=q, age_days=age_days, status=status, person_id=user_id)
     if fmt == "xlsx":
         rights.require("export the cases", support=True, sales=True)
         if tab not in cases.TABS:

@@ -149,6 +149,8 @@ class EventSummary(BaseModel):
     #: Club O5: the next reminder email waiting to go ({scheduled_at}); null
     #: when none is scheduled.
     reminder: Optional[dict] = None
+    #: Batch 12 (club F1.3): {waiting}: live Q&A questions waiting for the organiser.
+    qa: Optional[dict] = None
     #: Registration requests waiting for the club (docs/APPROVALS.md).
     requests_pending: int = 0
     #: Every request's figure for the funnel; null for an event that never
