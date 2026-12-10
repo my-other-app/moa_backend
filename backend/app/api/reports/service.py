@@ -1,6 +1,7 @@
 """Reports and blocks (app/api/reports/models.py says what each one is)."""
 from __future__ import annotations
 
+import logging
 import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
@@ -18,6 +19,8 @@ from app.api.users.models import UserProfiles, Users, UserTypes
 from app.config import settings
 from app.db.listeners import INCLUDE_DELETED
 from app.response import CustomHTTPException
+
+logger = logging.getLogger(__name__)
 
 # Open reports weighing settings.REPORTS_TO_HIDE (three by default) hide a
 # comment from everyone but its author until an admin resolves them. A
@@ -722,7 +725,52 @@ async def tell_outcome(session, p: dict) -> dict:
                                         type="report_outcome_reporter", data={"target_type": p["target_type"], "rule": p["reason"], "action": p["action"]})
         told += 1
     await session.commit()
-    return {"told": told}
+    emailed = False
+    if p["action"] == "suspend_author" and author_id:
+        # Batch 21 (owner, 11 Dec): a suspended account can't open the app,
+        # so the author is also emailed which rule was broken. After the
+        # commit, once (the provider's idempotency key), never failing the job.
+        emailed = await _email_suspended(session, int(author_id), p, at)
+    return {"told": told, "emailed": emailed}
+
+
+def suspension_mail(target_type: str, reason: str, name: str | None = None) -> dict:
+    """{subject, text, html} of the email to a suspended author (batch 21)."""
+    from app.core.email import plain
+
+    brand = plain.brand()
+    thing = THINGS.get(target_type, "post")
+    rule = RULES.get(reason, RULES["other"])
+    first = (name or "").strip().split(" ")[0]
+    whose = "Your account" if target_type == "user" else f"Your {thing}"
+    paragraphs = [
+        f"Hi {first}," if first else "Hi,",
+        f"We suspended your {brand} account.",
+        f"{whose} broke our rule on {rule}. While the account is suspended you can't sign in or use the app.",
+        f"If you think this is a mistake, reply to this email or write to {settings.SUPPORT_FROM_ADDRESS}, and a person will look at it again.",
+    ]
+    footer = f"You're getting this because your {brand} account was suspended."
+    return {"subject": f"Your {brand} account was suspended", "text": plain.text(paragraphs, footer=footer), "html": plain.render(paragraphs, footer=footer)}
+
+
+async def _email_suspended(session, author_id: int, p: dict, at) -> bool:
+    from starlette.concurrency import run_in_threadpool
+
+    from app.core.email import email as email_mod
+
+    row = (await session.execute(select(Users.email, Users.full_name).where(Users.id == author_id))).first()
+    if row is None or not row[0]:
+        return False
+    mail = suspension_mail(p["target_type"], p["reason"], row[1])
+    try:
+        await run_in_threadpool(
+            email_mod.send_email, recipients=[row[0]], subject=mail["subject"], text=mail["text"], html=mail["html"],
+            reply_to=settings.SUPPORT_FROM_ADDRESS, idempotency_key=f"report-suspended:{author_id}:{at.isoformat()}",
+        )
+        return True
+    except Exception:  # noqa: BLE001 - the in-app note is written; the email is best effort
+        logger.warning("suspension email to user %s could not be sent", author_id, exc_info=True)
+        return False
 
 
 @jobs.handler(OUTCOME_JOB, max_attempts=4, timeout=60.0, priority=jobs.NORMAL)

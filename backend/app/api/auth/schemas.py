@@ -166,6 +166,9 @@ class EmailLoginCodeRequest(CustomBaseModel):
     """Batch 19: ask for a sign-in code. The answer is 204 whatever the address."""
 
     email: str = Field(..., min_length=1, max_length=254, description="The address to send the code to")
+    # Batch 21: the Cloudflare Turnstile widget's token (app/core/turnstile.py).
+    # Required once TURNSTILE_SECRET_KEY is set on the server.
+    turnstile_token: Optional[str] = Field(None, max_length=2048, description="The Turnstile widget's token")
 
 
 class EmailLoginRequest(CustomBaseModel):

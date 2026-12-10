@@ -25,6 +25,10 @@ class DoorFigures(BaseModel):
     peak_admits: int
     #: Batch 20 (club F5.2): let in by hand at the desk (no ticket scanned). Absent from reports frozen before it.
     lost_tickets: Optional[int] = None
+    #: Batch 21: guests let in again here by an organiser. Absent from reports frozen before it.
+    re_entries: Optional[int] = None
+    #: Batch 21: who admitted people here, [{id, name, admits}], most first (the owner included). Absent from older reports.
+    scanners: Optional[list[dict]] = None
 
 
 class TypeFigures(BaseModel):
@@ -74,6 +78,8 @@ class ContactFigures(BaseModel):
 
 class EventFigures(BaseModel):
     total_admitted: int
+    #: Batch 21: re-entries (an organiser's "Let in again"); absent from older reports.
+    re_entries: Optional[int] = None
     arrivals: list[ArrivalBucket]
     by_door: list[DoorFigures]
     by_type: list[TypeFigures]

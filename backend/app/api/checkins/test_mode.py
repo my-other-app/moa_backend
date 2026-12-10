@@ -23,7 +23,7 @@ from sqlalchemy import func, select
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 
 from app.api.checkins import doors as doors_mod
-from app.api.checkins.models import CheckIns, CheckInVia, DoorTestScans
+from app.api.checkins.models import CheckInVia, DoorTestScans
 
 HEADER = "X-Gate-Test-Mode"
 
@@ -33,12 +33,14 @@ def from_header(request) -> bool:
     return v in ("1", "true", "yes", "on")
 
 
-async def scan(session, event, *, code: Optional[str] = None, registration=None, door_label: Optional[str], client_ref: str, scanned_at: Optional[datetime], actor, via: CheckInVia = CheckInVia.gate) -> dict:
+async def scan(session, event, *, code: Optional[str] = None, registration=None, door_label: Optional[str], client_ref: str, scanned_at: Optional[datetime], actor, via: CheckInVia = CheckInVia.gate, again: bool = False) -> dict:
     """What a real scan would answer, recorded as a test and nothing else."""
     from app.api.checkins import service
 
     reg = registration if registration is not None else await service.lookup(session, event.id, code or "")
     door_is_open = service.door_open(event)
+    refused = None
+    let_in_again = False
     if reg is None:
         other = await service.elsewhere(session, code or "")
         if other is not None and other.event_id != event.id and other.event is not None:
@@ -49,11 +51,21 @@ async def scan(session, event, *, code: Optional[str] = None, registration=None,
     elif reg.ticket_revoked_at is not None:
         out = service._not_admitted("REVOKED", attendee=service.summary(reg), revoked_at=reg.ticket_revoked_at)
     else:
-        existing = await session.scalar(select(CheckIns).where(CheckIns.registration_id == reg.id))
+        # With who let them in loaded: _by_name reads it (a lazy load here raised MissingGreenlet).
+        existing = await service.check_in_of(session, reg.id)
         if existing is not None or reg.is_attended:
             at = existing.checked_in_at if existing is not None else reg.attended_on
             out = {**service._not_admitted("ALREADY_CHECKED_IN", attendee=service.summary(reg, at)), "checked_in_at": at,
                    "checked_in_by": {"name": service._by_name(existing) if existing is not None else "Someone", "door": (existing.door_label if existing is not None else None) or "—"}}
+            # Batch 21: already in. Only an organiser's "Let in again" would admit them.
+            allowed = actor.may_let_in_again
+            out["reentries"] = int(existing.reentry_count or 0) if existing is not None else 0
+            out["may_let_in_again"] = allowed
+            if again and allowed:
+                let_in_again = True
+                out = {**out, "outcome": "CHECKED_IN", "again": True}
+            else:
+                refused = "ALREADY_IN"
         elif event.has_fee and not reg.is_paid:
             out = service._not_admitted("UNPAID", attendee=service.summary(reg))
         else:
@@ -70,7 +82,13 @@ async def scan(session, event, *, code: Optional[str] = None, registration=None,
     ).on_conflict_do_nothing(index_elements=["event_id", "client_ref"]).returning(DoorTestScans.__table__.c.id)
     inserted = (await session.execute(stmt)).first() is not None
     await session.commit()
-    return {**out, "replayed": not inserted, "test_mode": True, "test": {"would_admit": would_admit, "door_open": door_is_open}}
+    test = {"would_admit": would_admit, "door_open": door_is_open}
+    if refused:
+        # "Would be refused: already in" (a volunteer, a gate link, door staff).
+        test["refused"] = refused
+    if let_in_again:
+        test["let_in_again"] = True
+    return {**out, "replayed": not inserted, "test_mode": True, "test": test}
 
 
 async def figures(session, event_id: int) -> tuple[int, Optional[datetime], Optional[datetime]]:

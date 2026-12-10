@@ -1,0 +1,197 @@
+# Batch 21: the owner's decisions of 11 Dec, then the rest of batch 20
+
+Branch `feat/scale-clubs-v2`, on top of batch 20. Nothing was pushed or deployed. Prod and every real `.env` were left alone.
+
+**Migration `b21_door_reentries`** (revises `b19_follower_digest`).
+
+## Part 1: owner decisions (11 Dec)
+
+| # | Decision | Where |
+|---|---|---|
+| 1 | Door re-entry: organiser override only | `app/api/checkins/` (models, service, test_mode, gate_auth, router, schemas), `app/api/analytics/` |
+| 2 | Cloudflare Turnstile before `POST /auth/email/login-code` | `app/core/turnstile.py`, `app/api/auth/router.py`, `schemas.py`, `app/config.py` |
+| 3 | N5: a suspended author is also emailed | `app/api/reports/service.py` (`tell_outcome`, `suspension_mail`) |
+| 4 | Digest: muted follows get no digest; 09:00 IST and the all-clubs one-click header stay | Already so in batch 19 (`follower_digest/service.py` filters `is_muted`/`is_hidden`). No change. |
+| 5 | Lost tickets: only by-hand desk admissions (`via = desk`) | Already so in batch 20. No change. |
+| 6 | Dashboard code sign-in | Not now. Nothing done. |
+
+### 1. Letting a guest in again
+
+The shape matches what the club redesign's console already sends and reads: `features/gate/api.ts` `letInAgain`, `features/gate/schemas.ts` `scanResultSchema`, and `lib/outcome-copy.ts`.
+
+**The rule.**
+- A guest already in, scanned again, answers `ALREADY_CHECKED_IN` as before. Nobody is admitted and nothing is written.
+- That answer now carries:
+  - `again: false`;
+  - `reentries`: re-entries so far;
+  - `may_let_in_again`: whether this caller may let them in again.
+- **Only an organiser** may let them in again, with `again: true`. The answer is then `CHECKED_IN`, with `again: true` and `reentries` (counting this one), and a re-entry is recorded.
+- **Anyone else** sending `again: true` gets **403 `ORGANISER_ONLY`**: "Only an organiser can let someone who is already in through again." Nothing is written.
+
+**Who is an organiser** (`GateActor.may_let_in_again`):
+
+| Organiser | Not an organiser |
+|---|---|
+| the club's own account | volunteers |
+| club members with the Admin or Editor role (their session acts as the club) | gate links (a door's phone) |
+| a co-hosting club | kiosks |
+| a platform admin | club members with the **Door** role |
+
+The console learns it from `GET /gate/context` → `permissions.let_in_again`.
+
+**Endpoints.** All go through `service.scan(..., again=True)`, which calls `let_in_again`.
+- **The console's button:** `POST /events/{id}/gate/check-in/{registration_id}` `{door, again: true, client_ref?}`. `client_ref` is new and optional. Without it each press is a new re-entry.
+- `POST /events/{id}/gate/scan` `{…, again: true}` works the same way.
+- `POST /events/{id}/gate/scan-batch`: each scan may carry `again: true`.
+  - The offline queue follows the same rule, though a batch can't answer 403 for one scan. So a volunteer's queued `again` answers `ALREADY_CHECKED_IN`, `again: false`, with `error` saying only an organiser can. An organiser's is recorded.
+  - A re-entry made offline keeps the device's time, as an admission does (up to 24 hours back).
+
+**Further rules:**
+- The door must be open. A closed door answers `EVENT_NOT_OPEN`.
+- Idempotent on `client_ref`: one row per `(event, client_ref)`. A retry answers `replayed: true` and counts once.
+- A replay of the **first** admission's `client_ref` is still the first admission's replay, not a re-entry.
+- Undoing the check-in (organiser only, as before) deletes its re-entries (FK cascade).
+- The phone app's automatic card print does not fire on a re-entry.
+
+**Stored.**
+- **Table `check_in_reentries`**, one row per re-entry:
+  - keys: `event_id`, `check_in_id`, `registration_id`;
+  - which door: `door_id`, `door_label`;
+  - who: `let_in_by`;
+  - how and when: `via`, `client_ref`, `let_in_at`, `created_at`.
+- **On the check-in:** `check_ins.reentry_count` and `last_reentry_at`, so the log needs no second read.
+
+**Read.**
+- **The check-in log** (`GET /events/{id}/check-ins`):
+  - each row has `again` (bool), `re_entries` and `last_again_at`. `again` is what the club redesign's `checkInRowSchema.again` reads: "Already in — let in again", on the warn tint.
+  - `facets.re_entries` and `facets.re_entered_guests`.
+- **The door figures** (`analytics.figures`: the live door page and the frozen report):
+  - `re_entries` in total, and `by_door[].re_entries`;
+  - **`by_door[].scanners`** `[{id, name, admits}]`: who admitted people at each door, the owner included, most first. Only people are listed: a gate link or a kiosk has nobody. It is one grouped read joined to users.
+  - a door where guests were only let in again is listed with 0 admits;
+  - `total_admitted` still counts people, not entries.
+  - The new fields are optional, so reports frozen earlier read as before.
+
+**Test mode (batch 14).**
+- A test scan of a guest already in answers `ALREADY_CHECKED_IN` with `test: {would_admit: false, door_open, refused: "ALREADY_IN"}`. The console shows "Would be refused: already in".
+- An organiser's test with `again: true` answers `CHECKED_IN`, `again: true` and `test: {would_admit, door_open, let_in_again: true}`. The console shows "Would be let in again".
+- A volunteer's test with `again: true` gets the same 403.
+- Nothing is written either way.
+- **A bug fixed on the way:** a test scan of a guest already admitted by a signed-in person raised `MissingGreenlet`, because the admitter was lazy-loaded. It now loads the check-in with its admitter (`service.check_in_of`).
+
+**Not changed:**
+- The volunteer app's own check-in (`events/volunteer`) and the kiosk: volunteers and kiosks are never organisers, so they answer "already in" as before.
+- The Integrations API's `ALREADY_CHECKED_IN` 409 is unchanged.
+
+### 2. Cloudflare Turnstile before `login-code`
+
+- **The body:** `POST /auth/email/login-code` `{email, turnstile_token?}`.
+- **The check:** `app/core/turnstile.py` posts the token to `https://challenges.cloudflare.com/turnstile/v0/siteverify` with `secret`, `response` and `remoteip` (the caller's IP as `app.core.net` reads it). The timeout is 5 s.
+
+| Case | Answer |
+|---|---|
+| `APP_TURNSTILE_SECRET_KEY` empty | No check. Logged once per process: "Turnstile is off". 204 as before. |
+| No token | 400 `CAPTCHA_REQUIRED` |
+| Cloudflare says no | 400 `CAPTCHA_FAILED` |
+| Cloudflare says yes | 204, as before (whatever the address) |
+| Cloudflare unreachable (timeout, 5xx, a broken body) | Let through and logged, so an outage doesn't stop every sign-in. The per-address and per-caller limits still hold. |
+
+- The 400 says only that the captcha failed, never anything about the address.
+- The captcha runs before anything else, so a refused request sends no mail.
+
+**Owner steps (not done by me):**
+1. Cloudflare dashboard → **Turnstile** → **Add widget**.
+   - Name: "MyOtherApp sign-in".
+   - Hostnames: `myotherapp.in` (add `www.myotherapp.in` and any staging host the site runs on).
+   - Mode: **Managed**.
+   - Cloudflare shows a **Site key** (public) and a **Secret key**.
+2. **Server:** put the secret in the backend's `.env` on the box as `APP_TURNSTILE_SECRET_KEY=…`, then restart the backend container.
+   - Until then the check is off.
+   - `ops/server/env/backend.env.example` now lists the variable.
+3. **Website:** put the site key in the website's env as `NEXT_PUBLIC_TURNSTILE_SITE_KEY=…` (listed in `ops/server/env/website.env.example`). It is read at build, so rebuild the site.
+   - The W11.1 sign-in screen renders the widget and sends its token as `turnstile_token`.
+   - **Order:** ship the website's widget first, then set the server secret. Once the secret is set, a site without the widget gets `CAPTCHA_REQUIRED` on every code request.
+
+### 3. N5: the suspended author's email
+
+After **Suspend author**, the job that writes the in-app notes (`reports.outcome_notice`) also emails the author. They can't sign in to read the note.
+
+```
+Subject: Your MyOtherApp account was suspended
+
+Hi Asha,
+We suspended your MyOtherApp account.
+Your comment broke our rule on harassment. While the account is suspended you can't sign in or use the app.
+If you think this is a mistake, reply to this email or write to support@myotherapp.in, and a person will look at it again.
+
+You're getting this because your MyOtherApp account was suspended.
+```
+
+- **Sending:**
+  - Reply-To: `SUPPORT_FROM_ADDRESS`.
+  - Provider idempotency key `report-suspended:{user}:{resolved_at}`, so a retried job sends once.
+  - Sent after the notes commit. A failed send is logged, and never fails or repeats the job.
+- **Scope:**
+  - The admin's note is never in it.
+  - **Remove** (no suspension) sends no email; the in-app note stays as in batch 20.
+  - "Your account broke our rule" is used when the reported thing is the account itself.
+
+## Migration `b21_door_reentries`
+
+| Change | Notes |
+|---|---|
+| `check_ins.reentry_count integer NOT NULL DEFAULT 0` | A constant default: a catalogue change only (PostgreSQL 11+), no rewrite. |
+| `check_ins.last_reentry_at timestamptz` | Nullable, no default. |
+| Table `check_in_reentries` | Unique `uq_check_in_reentries_event_ref (event_id, client_ref)`; `ix_check_in_reentries_event_at (event_id, let_in_at)`; `ix_check_in_reentries_check_in (check_in_id)`. A new table, so its indexes are built with it. |
+| 5 FKs | events, check_ins, registrations (cascade); doors, users (set null). Added NOT VALID, then validated outside the transaction. `lock_timeout` 3 s. |
+
+**Proven on a scratch DB** (`moa_b21_scratch`):
+1. Base → `b19_follower_digest`. Seeded a check-in row (FKs off for the seed).
+2. → `b21_door_reentries`:
+   - the old row read `reentry_count 0` and `last_reentry_at` null;
+   - all 5 FKs validated, and the 3 indexes there;
+   - an unknown event was refused by `fk_check_in_reentries_event`.
+3. Down to `b19`: the table and both columns were gone, and the check-in was kept.
+4. Up again.
+
+`scripts/check_migrations.py`: no new findings (the 2 it lists are from older migrations).
+
+## Cost
+- **A scan of a guest already in:** unchanged (the count is on the check-in row it already reads).
+- **A re-entry:** one insert (ON CONFLICT), one keyed update, one keyed read.
+- **The log:** one more aggregate over the event's check-ins (`ix_check_ins_event_checked_in_at`).
+- **The figures:** one grouped count on `ix_check_in_reentries_event_at`.
+- **login-code:** one HTTPS call to Cloudflare once the key is set.
+
+## Tests run (targeted, one process at a time)
+- **New: `tests/test_batch21.py` (8 tests).**
+  - Door:
+    - a volunteer gets "Already in" (`again: false`, `may_let_in_again: false`). Their `again: true` gets 403 `ORGANISER_ONLY` by scan and by hand. In the offline batch it answers "already in" with an error. Nothing is written.
+    - An organiser lets a guest in again by scan, by hand and offline:
+      - `again: true` and `reentries` 1, 2, 3; a retry counts once;
+      - the rows record who and which door;
+      - the log row has `again`/`re_entries`, with the facets;
+      - the figures count 3 re-entries and 1 admitted, and `by_door[].scanners` names the volunteer;
+      - an undo removes the re-entries.
+    - Test mode: `refused: "ALREADY_IN"` for a volunteer; `CHECKED_IN`/`again: true`/`would_admit` for an organiser's override; nothing written.
+    - Door-role members, gate links and kiosks are not organisers.
+  - Turnstile:
+    - no key: 204;
+    - with a key: `CAPTCHA_REQUIRED`, `CAPTCHA_FAILED` (no code requested), then 204 with a good token;
+    - an outage lets the request through.
+  - The suspension email's wording.
+- **Added to `tests/test_batch20.py`:** a suspension emails the author once, with the rule, without the admin's note and with the idempotency key; a removal emails nobody.
+- **Updated:** `tests/test_checkins.py`, where the gate link's `permissions` now has `let_in_again: false`.
+- **Run, one process at a time:**
+  - `test_batch21` (8 passed);
+  - `test_batch20`, `test_checkins`, `test_cov_checkins`, `test_batch13_door_devices`, `test_batch13_door_tickets`, `test_batch14_door_test_mode`, `test_door_privacy`, `test_kiosk`, `test_volunteer_checkin_codes`, `test_event_analytics`, `test_console_analytics`, `test_partner_api` (120 passed);
+  - earlier, `test_reports`, `test_batch19`, `test_jobs` with the door tests (113 passed).
+
+## Deploy notes
+- Deploy with **`migrate=true`** (`b21_door_reentries`, after `b19_follower_digest`). requirements.txt is unchanged.
+- **The door console** (club redesign, F5.2): its `letInAgain`, `again`/`reentries` and `scanners` already match. It may also read `may_let_in_again` (or `permissions.let_in_again`) to show the button.
+- **The website (W11.1):** render the Turnstile widget and send `turnstile_token`. See the owner steps for the order.
+
+## Owner questions
+1. **Editors.** I counted Admin and Editor members as organisers (both run events) and only Door members as door staff. Should Editors be refused "Let in again" too?
+2. **Turnstile outage.** When Cloudflare doesn't answer, I let the request through (the rate limits still hold). Would you rather refuse?

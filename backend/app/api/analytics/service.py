@@ -122,6 +122,24 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
     from app.api.checkins import test_mode as door_test_mode
 
     tests_n, tests_first, tests_last = await door_test_mode.figures(session, event.id)
+    # Batch 21: guests let in again by an organiser, per door (ix_check_in_reentries_event_at).
+    from app.api.checkins.models import CheckInReentries
+
+    again_rows = (await session.execute(
+        select(CheckInReentries.door_id, func.count()).where(CheckInReentries.event_id == event.id).group_by(CheckInReentries.door_id)
+    )).all()
+    again_by_door = {d: int(n) for d, n in again_rows}
+    # Batch 21 (club F5.2): who admitted people at each door (the owner
+    # included), most first. People only: a gate link or a kiosk has nobody.
+    who_rows = (await session.execute(
+        select(CheckIns.door_id, Users.id, Users.full_name, Users.email, func.count())
+        .select_from(CheckIns).join(Users, Users.id == CheckIns.checked_in_by)
+        .where(real).group_by(CheckIns.door_id, Users.id, Users.full_name, Users.email)
+        .order_by(func.count().desc(), Users.id)
+    )).all()
+    scanners_by_door: dict = {}
+    for d, uid, uname, uemail, n in who_rows:
+        scanners_by_door.setdefault(d, []).append({"id": uid, "name": uname or uemail or "Someone", "admits": int(n)})
     doors = (
         await session.execute(
             select(CheckIns.door_id, Doors.name, Doors.kind, func.min(CheckIns.door_label), func.count(), func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at),
@@ -202,9 +220,20 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
             "door_id": str(door_id) if door_id else None, "name": name or label or "No door", "kind": kind.value if kind else "door", "admits": int(n),
             "share_pct": round(int(n) / total * 1000) / 10 if total else 0.0, "last_admit_at": _iso(last_at), "peak_admits": door_peak.get(door_id, 0),
             "lost_tickets": int(lost or 0),
+            "re_entries": again_by_door.get(door_id, 0),
+            "scanners": scanners_by_door.get(door_id, []),
         }
         for door_id, name, kind, label, n, _, last_at, lost in doors
     ]
+    # Batch 21: a door where guests were only let in again still shows, with no admits.
+    shown = {d for d, *_ in doors}
+    only_again = [d for d in again_by_door if d not in shown]
+    if only_again:
+        named = {d.id: d for d in (await session.scalars(select(Doors).where(Doors.id.in_([d for d in only_again if d is not None])))).all()}
+        for d in only_again:
+            row = named.get(d)
+            by_door.append({"door_id": str(d) if d else None, "name": row.name if row else "No door", "kind": row.kind.value if row else "door", "admits": 0,
+                            "share_pct": 0.0, "last_admit_at": None, "peak_admits": 0, "lost_tickets": 0, "re_entries": again_by_door[d], "scanners": []})
     first_admit = min((r[5] for r in doors if r[5]), default=None)
     last_admit = max((r[6] for r in doors if r[6]), default=None)
 
@@ -228,6 +257,8 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
 
     return {
         "total_admitted": total,
+        # Batch 21: let in again after they were already in (not in total_admitted: they are people, not passes).
+        "re_entries": sum(again_by_door.values()),
         "arrivals": arrivals,
         "by_door": by_door,
         "by_type": by_type,

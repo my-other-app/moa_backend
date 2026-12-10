@@ -18,7 +18,7 @@ from sqlalchemy.orm import joinedload
 from app.api.checkins import after
 from app.api.checkins import doors as doors_mod
 from app.api.checkins.gate_auth import GateActor, load_event
-from app.api.checkins.models import CheckIns, CheckInVia, DoorKind, DoorMode, Doors
+from app.api.checkins.models import CheckInReentries, CheckIns, CheckInVia, DoorKind, DoorMode, Doors
 from app.api.closeout.models import DOOR_OPEN_STATUSES, EventStatus
 from app.api.events import questions
 from app.api.events.models import EventRegistrationsLink, Events
@@ -228,7 +228,7 @@ async def admit(session, event: Events, reg: EventRegistrationsLink, *, actor: G
     return await check_in_of(session, reg.id)
 
 
-async def scan(session, event: Events, *, code: Optional[str] = None, door_label: Optional[str], client_ref: Optional[str], scanned_at: Optional[datetime], actor: GateActor, via: CheckInVia = CheckInVia.gate, background=None, registration: Optional[EventRegistrationsLink] = None) -> dict:
+async def scan(session, event: Events, *, code: Optional[str] = None, door_label: Optional[str], client_ref: Optional[str], scanned_at: Optional[datetime], actor: GateActor, via: CheckInVia = CheckInVia.gate, background=None, registration: Optional[EventRegistrationsLink] = None, again: bool = False) -> dict:
     """The hot path. Idempotent on `client_ref`. Seven outcomes, all answered, none raised.
 
     Every read is an index probe: the code on this event (the ticket id's
@@ -280,6 +280,8 @@ async def scan(session, event: Events, *, code: Optional[str] = None, door_label
         await session.commit()
         existing = await check_in_of(session, reg.id)
     if existing is not None:
+        if again and not (client_ref and existing.client_ref == client_ref):
+            return await let_in_again(session, event, reg, existing, door_label=door_label, client_ref=client_ref, scanned_at=scanned_at, actor=actor, via=via)
         return _already(event, reg, existing, client_ref, actor)
     if not door_open(event):
         return _not_admitted("EVENT_NOT_OPEN", attendee=summary(reg))
@@ -319,6 +321,61 @@ def _already(event: Events, reg: EventRegistrationsLink, existing: CheckIns, cli
         "checked_in_by": {"name": _by_name(existing), "door": existing.door_label or "—"}, "other_event": None, "revoked_at": None, "capture": _capture(event, reg), "replayed": replay,
         # A second scan is a resweep: the card prints only on a first admission.
         "badge": {**badge_for_scan(event, reg, actor, admitted=False), "auto": False},
+        "again": False, "reentries": int(existing.reentry_count or 0), "may_let_in_again": actor.may_let_in_again,
+    }
+
+
+# --- letting a guest in again (batch 21, owner decision 11 Dec) -------------------
+
+
+ORGANISER_ONLY = "ORGANISER_ONLY"
+ORGANISER_ONLY_MESSAGE = "Only an organiser can let someone who is already in through again."
+
+
+async def let_in_again(session, event: Events, reg: EventRegistrationsLink, existing: CheckIns, *, door_label: Optional[str], client_ref: Optional[str], scanned_at: Optional[datetime], actor: GateActor, via: CheckInVia) -> dict:
+    """An organiser's override: the guest is already in and is let in once
+    more, recorded as a re-entry (who, when, which door) and counted on the
+    check-in. Anyone else gets "Already in", nothing written. The door must
+    be open, as for a first admission. Idempotent on `client_ref`."""
+    if not actor.may_let_in_again:
+        # The routes refuse this with 403 first; the offline batch answers it here.
+        return {**_already(event, reg, existing, client_ref, actor), "error": ORGANISER_ONLY_MESSAGE}
+    if not door_open(event):
+        return {**_not_admitted("EVENT_NOT_OPEN", attendee=summary(reg, existing.checked_in_at)), "reentries": int(existing.reentry_count or 0), "may_let_in_again": True}
+    ref = client_ref or f"again-{uuid.uuid4().hex}"
+    door = actor.door if actor.door is not None and not door_label else await doors_mod.resolve(session, event.id, door_label, _door_kind_for(via))
+    now = datetime.now(timezone.utc)
+    when = now
+    if via is CheckInVia.offline_sync and scanned_at is not None:
+        scanned_at = scanned_at if scanned_at.tzinfo is not None else scanned_at.replace(tzinfo=timezone.utc)
+        if scanned_at <= now and now - scanned_at < timedelta(hours=24):
+            when = scanned_at
+    stmt = pg_insert(CheckInReentries.__table__).values(
+        event_id=event.id, check_in_id=existing.id, registration_id=reg.id, door_id=door.id if door else None, door_label=door.name if door else None,
+        let_in_by=actor.user_id, via=via.value, client_ref=ref, let_in_at=when, created_at=now,
+    ).on_conflict_do_nothing(index_elements=["event_id", "client_ref"]).returning(CheckInReentries.__table__.c.id)
+    inserted = (await session.execute(stmt)).first() is not None
+    if inserted:
+        from sqlalchemy import update
+
+        await session.execute(
+            update(CheckIns).where(CheckIns.id == existing.id)
+            .values(reentry_count=CheckIns.reentry_count + 1, last_reentry_at=func.greatest(func.coalesce(CheckIns.last_reentry_at, when), when))
+            .execution_options(synchronize_session=False)
+        )
+        logger.info("guest %s let in again at event %s by %s", reg.id, event.id, actor.name)
+    await session.commit()
+    existing = await session.scalar(
+        select(CheckIns).options(joinedload(CheckIns.by), joinedload(CheckIns.door)).where(CheckIns.id == existing.id).execution_options(populate_existing=True)
+    )
+    from app.api.idcards.service import badge_for_scan
+
+    return {
+        "outcome": "CHECKED_IN", "attendee": summary(reg, existing.checked_in_at), "checked_in_at": existing.checked_in_at,
+        "checked_in_by": {"name": _by_name(existing), "door": existing.door_label or "—"},
+        "other_event": None, "revoked_at": None, "capture": _capture(event, reg), "replayed": not inserted,
+        "badge": {**badge_for_scan(event, reg, actor, admitted=False), "auto": False},
+        "again": True, "reentries": int(existing.reentry_count or 0), "may_let_in_again": True,
     }
 
 
@@ -354,9 +411,10 @@ async def scan_batch(session, event: Events, scans: list[dict], actor: GateActor
                 # Batch 14: a test scan from the offline queue: recorded as a test, nobody admitted.
                 from app.api.checkins import test_mode
 
-                res = await test_mode.scan(session, event, code=s["code"], door_label=s.get("door"), client_ref=ref, scanned_at=s.get("scanned_at"), actor=actor, via=CheckInVia.offline_sync)
+                res = await test_mode.scan(session, event, code=s["code"], door_label=s.get("door"), client_ref=ref, scanned_at=s.get("scanned_at"), actor=actor, via=CheckInVia.offline_sync, again=bool(s.get("again")))
             else:
-                res = await scan(session, event, code=s["code"], door_label=s.get("door"), client_ref=ref, scanned_at=s.get("scanned_at"), actor=actor, via=CheckInVia.offline_sync, background=background)
+                # Batch 21: an offline "Let in again" follows the same rule (organisers only).
+                res = await scan(session, event, code=s["code"], door_label=s.get("door"), client_ref=ref, scanned_at=s.get("scanned_at"), actor=actor, via=CheckInVia.offline_sync, background=background, again=bool(s.get("again")))
             # Recording an admission commits, which ends the savepoint with
             # the transaction; a scan that recorded nothing releases it here.
             if savepoint.is_active:
@@ -395,12 +453,13 @@ async def _after_failed_scan(session, savepoint, event_id: int, actor: GateActor
     return event
 
 
-async def check_in_by_hand(session, event: Events, registration_id, door_label: Optional[str], actor: GateActor, background=None) -> dict:
+async def check_in_by_hand(session, event: Events, registration_id, door_label: Optional[str], actor: GateActor, background=None, again: bool = False, client_ref: Optional[str] = None) -> dict:
     """Someone already on the list, with nothing to scan: the same path as a
     scan, recorded as by hand at the desk. Staff found them first (by name,
-    email, ticket or admission number), so a person has confirmed who it is."""
+    email, ticket or admission number), so a person has confirmed who it is.
+    `again` (batch 21): "Let in again" for a guest already in (organisers only)."""
     reg = await registration_of(session, event, registration_id)
-    return await scan(session, event, registration=reg, door_label=door_label or "Desk", client_ref=f"hand-{uuid.uuid4().hex}", scanned_at=None, actor=actor, via=CheckInVia.desk, background=background)
+    return await scan(session, event, registration=reg, door_label=door_label or "Desk", client_ref=client_ref or f"hand-{uuid.uuid4().hex}", scanned_at=None, actor=actor, via=CheckInVia.desk, background=background, again=again)
 
 
 async def undo(session, event: Events, registration_id, actor: GateActor) -> dict:
@@ -794,6 +853,8 @@ async def log(session, event: Events, *, q: Optional[str] = None, door_id=None, 
             "door": {"id": door.id if door else None, "name": door.name if door else (ci.door_label or "No door"), "kind": door.kind.value if door else "door"},
             "via": ci.via.value, "checked_in_at": ci.checked_in_at, "recorded_at": ci.created_at,
             "by": {"kind": "PERSON" if user else ("KIOSK" if ci.via is CheckInVia.kiosk else "NOBODY"), "id": user.id if user else None, "name": (user.full_name or user.email) if user else None},
+            # Batch 21: let in again by an organiser (check_in_reentries).
+            "again": bool(ci.reentry_count), "re_entries": int(ci.reentry_count or 0), "last_again_at": ci.last_reentry_at,
         })
     doors_f = (
         await session.execute(
@@ -803,6 +864,7 @@ async def log(session, event: Events, *, q: Optional[str] = None, door_id=None, 
     vias = (await session.execute(select(CheckIns.via, func.count()).where(CheckIns.event_id == event.id).group_by(CheckIns.via))).all()
     staff = (await session.execute(select(Users.id, Users.full_name, Users.email, func.count()).select_from(CheckIns).join(Users, Users.id == CheckIns.checked_in_by).where(CheckIns.event_id == event.id).group_by(Users.id, Users.full_name, Users.email).order_by(func.count().desc()))).all()
     first_last = (await session.execute(select(func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at), func.count()).where(CheckIns.event_id == event.id))).one()
+    again_n = (await session.execute(select(func.sum(CheckIns.reentry_count), func.count().filter(CheckIns.reentry_count > 0)).where(CheckIns.event_id == event.id))).one()
     return {
         "items": items, "total": total, "page": page, "page_size": page_size,
         "facets": {
@@ -811,5 +873,7 @@ async def log(session, event: Events, *, q: Optional[str] = None, door_id=None, 
             "methods": [{"via": v.value, "count": n} for v, n in vias],
             "staff": [{"id": uid, "name": name or email, "count": n} for uid, name, email, n in staff],
             "first_at": first_last[0], "last_at": first_last[1],
+            # Batch 21: re-entries (guests let in again), and how many guests.
+            "re_entries": int(again_n[0] or 0), "re_entered_guests": int(again_n[1] or 0),
         },
     }

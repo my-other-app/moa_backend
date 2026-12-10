@@ -96,6 +96,11 @@ class CheckIns(AbstractSQLModel, TimestampsMixin):
     client_ref = Column(String(64), nullable=True, unique=True)
     # The kiosk that made it, when one did: "this isn't me" may undo only its own.
     kiosk_device_id = Column(UUID(as_uuid=True), ForeignKey("kiosk_devices.id", ondelete="SET NULL"), nullable=True)
+    # Batch 21 (owner, 11 Dec): times an organiser let this guest in again
+    # after they were already in (check_in_reentries), kept here so the log's
+    # row says `again` with no second read.
+    reentry_count = Column(Integer, nullable=False, default=0, server_default=sa.text("0"))
+    last_reentry_at = Column(TZAwareDateTime(timezone=True), nullable=True)
 
     registration = relationship("EventRegistrationsLink")
     door = relationship("Doors")
@@ -157,4 +162,34 @@ class DoorTestScans(AbstractSQLModel):
     __table_args__ = (
         sa.UniqueConstraint("event_id", "client_ref", name="uq_door_test_scans_event_ref"),
         sa.Index("ix_door_test_scans_event_at", "event_id", "created_at"),
+    )
+
+
+class CheckInReentries(AbstractSQLModel):
+    """A guest already in, let in again by an organiser (batch 21, owner
+    decision 11 Dec). A volunteer or a gate link only ever sees "Already
+    in"; the club's owner, an admin or editor member, a co-host or a
+    platform admin may "Let in again". One row per re-entry: who, when,
+    which door. Goes with the check-in (an undone check-in takes its
+    re-entries with it). One row per event and client_ref, so a retried
+    "let in again" (the offline queue's included) is recorded once."""
+
+    __tablename__ = "check_in_reentries"
+
+    id = Column(sa.BigInteger, primary_key=True, autoincrement=True)
+    event_id = Column(Integer, ForeignKey("events.id", ondelete="CASCADE", name="fk_check_in_reentries_event"), nullable=False)
+    check_in_id = Column(UUID(as_uuid=True), ForeignKey("check_ins.id", ondelete="CASCADE", name="fk_check_in_reentries_check_in"), nullable=False)
+    registration_id = Column(UUID(as_uuid=True), ForeignKey("event_registrations_link.id", ondelete="CASCADE", name="fk_check_in_reentries_registration"), nullable=False)
+    door_id = Column(UUID(as_uuid=True), ForeignKey("doors.id", ondelete="SET NULL", name="fk_check_in_reentries_door"), nullable=True)
+    door_label = Column(String(40), nullable=True)
+    let_in_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_check_in_reentries_user"), nullable=True)
+    via = Column(String(16), nullable=False, default="gate", server_default="gate")
+    client_ref = Column(String(64), nullable=False)
+    let_in_at = Column(TZAwareDateTime(timezone=True), nullable=False)
+    created_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=sa.text("now()"))
+
+    __table_args__ = (
+        sa.UniqueConstraint("event_id", "client_ref", name="uq_check_in_reentries_event_ref"),
+        sa.Index("ix_check_in_reentries_event_at", "event_id", "let_in_at"),
+        sa.Index("ix_check_in_reentries_check_in", "check_in_id"),
     )

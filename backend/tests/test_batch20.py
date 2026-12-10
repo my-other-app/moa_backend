@@ -77,3 +77,23 @@ async def test_my_alerts_total(client, session, make_admin, mint_token):
     assert len(body["items"]) == 2 and body["total"] >= 3
     nxt = await client.get(f"{API}/admin/my-alerts", params={"limit": 2, "before": body["next_before"]}, headers=auth_header(await mint_token(admin)))
     assert "total" not in nxt.json()
+
+
+async def test_batch21_a_suspended_author_is_also_emailed_the_rule(client, session, world, monkeypatch):  # noqa: F811
+    """Batch 21 (owner, 11 Dec): a suspended account can't open the app, so the author gets an email too."""
+    from app.core.email import email as email_mod
+
+    sent: list[dict] = []
+    monkeypatch.setattr(email_mod, "send_email", lambda **kw: (sent.append(kw), {"MessageId": "m"})[1])
+    a = (await _report(client, world["h"]["fan"], "comment", world["comment"]["id"], reason="harassment")).json()
+    r = await client.post(f"{API}/admin/reports/{a['id']}/resolve", json={"action": "suspend_author", "note": "internal only"}, headers=world["admin_h"])
+    assert r.status_code == 200, r.text
+    mails = [m for m in sent if m["recipients"] == [world["people"]["writer"].email]]
+    assert len(mails) == 1
+    assert "suspended" in mails[0]["subject"] and "our rule on harassment" in mails[0]["text"] and "internal only" not in mails[0]["text"]
+    assert mails[0]["idempotency_key"].startswith("report-suspended:")
+    # A removal (no suspension) sends no email.
+    sent.clear()
+    b = (await _report(client, world["h"]["fan2"], "thread", world["thread"]["id"], reason="spam")).json()
+    await client.post(f"{API}/admin/reports/{b['id']}/resolve", json={"action": "remove_content"}, headers=world["admin_h"])
+    assert not [m for m in sent if m["recipients"] == [world["people"]["writer"].email] and "suspended" in m["subject"]]

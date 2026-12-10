@@ -43,7 +43,7 @@ The count of this view's alerts in the bell's 30-day window: same filters, `kind
 
 ## Left (not built)
 
-**Club door: `again` on the check-in row.**
+**Club door: `again` on the check-in row.** **Closed in batch 21** (owner: organiser override only; see BATCH21.md). The notes below are kept as they were.
 - A registration has one check-in (unique `registration_id`), and a second scan answers `ALREADY_CHECKED_IN` without storing anything.
 - "Let in again" needs a re-entry record: a new table, or rows in the log. That needs an owner decision (question 3).
 
@@ -116,6 +116,6 @@ The count of this view's alerts in the bell's 30-day window: same filters, `kind
 - **App:** two new notification types, `report_outcome_author` and `report_outcome_reporter`. They show as plain inbox lines, and a tap opens nothing in particular.
 
 ## Owner questions
-1. **N5 channel.** The notes are in-app only. Should the author also get an email? They may not open the app, and a suspended account can't.
-2. **Lost tickets.** I count "let in by hand at the desk" (`via = desk`) as a lost ticket. Is a phone check-in (`via = phone`) one too?
-3. **"Let in again".** Should a second admission be recorded (a re-entry log), and should the door then allow re-entry by default, or only by an organiser's override?
+1. **N5 channel.** *Answered 11 Dec: a suspended author is also emailed (batch 21).* The notes are in-app only. Should the author also get an email? They may not open the app, and a suspended account can't.
+2. **Lost tickets.** *Answered 11 Dec: by-hand desk admissions only, as built.* I count "let in by hand at the desk" (`via = desk`) as a lost ticket. Is a phone check-in (`via = phone`) one too?
+3. **"Let in again".** *Answered 11 Dec: recorded, organiser override only (batch 21).* Should a second admission be recorded (a re-entry log), and should the door then allow re-entry by default, or only by an organiser's override?

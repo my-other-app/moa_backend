@@ -119,7 +119,7 @@ async def test_a_gate_link_opens_the_console_on_one_door(client, world):
 
     ctx = await client.get(_url(world, "/gate/context"), headers={"X-Gate-Key": key})
     assert ctx.status_code == 200, ctx.text
-    assert ctx.json()["permissions"] == {"check_in": True, "walkup": False, "merch": False, "full": False}
+    assert ctx.json()["permissions"] == {"check_in": True, "walkup": False, "merch": False, "full": False, "let_in_again": False}
     assert ctx.json()["expected_door_id"] == door.json()["id"]
     assert ctx.json()["me"] == {"name": "Loading bay", "kind": "door"}
 

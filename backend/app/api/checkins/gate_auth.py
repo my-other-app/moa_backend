@@ -46,6 +46,16 @@ class GateActor:
     # What the console says it understands (X-Gate-Features): "quests" gets
     # the station and swag-desk outcomes (app/api/quests/gate.py).
     features: frozenset = frozenset()
+    # Batch 21: who may "Let in again" a guest already in. None: anyone with
+    # full access who is a person (the club, a co-host, a platform admin);
+    # gate_actor sets False for a club member with the Door role.
+    organiser: Optional[bool] = None
+
+    @property
+    def may_let_in_again(self) -> bool:
+        if self.organiser is not None:
+            return self.organiser
+        return self.full and self.kind == "user"
 
     @property
     def user_id(self) -> Optional[int]:
@@ -53,7 +63,9 @@ class GateActor:
 
     @property
     def permissions(self) -> dict:
-        return {"check_in": self.can_check_in or self.full, "walkup": self.can_walkup or self.full, "merch": self.can_merch or self.full, "full": self.full}
+        return {"check_in": self.can_check_in or self.full, "walkup": self.can_walkup or self.full, "merch": self.can_merch or self.full, "full": self.full,
+                # Batch 21: may "Let in again" a guest already in (organisers only).
+                "let_in_again": self.may_let_in_again}
 
 
 async def load_event(session, event_id: int) -> Events:
@@ -119,6 +131,11 @@ async def gate_actor(request: Request, session: SessionDep, event_id: int, user:
     from app.api.quests.gate import FEATURES_HEADER, features_of
 
     actor.features = features_of(request.headers.get(FEATURES_HEADER))
+    # Batch 21 (owner, 11 Dec): only an organiser lets a guest in again. A
+    # club member with the Door role acts as the club, but is door staff.
+    member = getattr(request.state, "club_member", None)
+    if member is not None and getattr(member, "role", None) == "door":
+        actor.organiser = False
     request.state.gate_event = event
     request.state.gate_actor_key = actor_key(actor)
     request.state.door_view = not actor.full

@@ -235,6 +235,10 @@ class AppConfig(BaseSettings):
     # Seconds the connection, and then each reply, may take before the mail is
     # tried again later.
     SMTP_TIMEOUT: float = 20.0
+    # Batch 21: Cloudflare Turnstile's secret key for the widget in front of
+    # POST /auth/email/login-code (app/core/turnstile.py). Empty: the check is
+    # off (logged once), so the route works before the widget exists.
+    TURNSTILE_SECRET_KEY: str = ""
     RESEND_API_KEY: str = ""
     # The signing secret Resend shows for the webhook (whsec_…); without it the Resend hook refuses everything.
     RESEND_WEBHOOK_SECRET: str = ""

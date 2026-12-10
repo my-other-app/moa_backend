@@ -731,7 +731,18 @@ async def email_login_code(
     POST /auth/email/login with it makes the account.
     """
     from app.api.auth import login_code
+    from app.api.security.service import client_ip
+    from app.core import turnstile
 
+    # Batch 21: the captcha first. A refusal says only that the captcha
+    # failed, never anything about the address.
+    refused = await turnstile.check(body.turnstile_token, client_ip(request))
+    if refused is not None:
+        raise CustomHTTPException(
+            400,
+            message="Please complete the check that you're not a robot, then ask for the code again." if refused == turnstile.REQUIRED else "The check that you're not a robot didn't pass. Try it again.",
+            error_code=refused,
+        )
     background.add_task(login_code.request_code, body.email)
     return Response(status_code=status.HTTP_204_NO_CONTENT, background=background)
 

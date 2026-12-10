@@ -138,16 +138,28 @@ async def gate_context(request: Request, session: SessionDep, actor: GateAuth, e
 @router.post("/gate/scan", summary="A ticket at the door. Six outcomes, all 200.")
 async def gate_scan(request: Request, session: SessionDep, actor: GateAuth, event_id: int, body: ScanBody, background_tasks: BackgroundTasks) -> ScanResult:
     """The ticket's scan code (or the registration's id). An admission number
-    is not a scan code: find the guest by it in the search instead."""
+    is not a scan code: find the guest by it in the search instead.
+
+    A guest already in answers ALREADY_CHECKED_IN (`again` false,
+    `reentries`, `may_let_in_again`). Only an organiser may send it once more
+    with `again: true` to let them in again; anyone else gets 403
+    ORGANISER_ONLY (batch 21)."""
     if not actor.permissions["check_in"]:
         raise CustomHTTPException(403, message="You may not check guests in at this door.")
     event = _event(request)
+    _organiser_for_again(body.again, actor)
     if body.test_mode or test_mode_mod.from_header(request):
-        return ScanResult(**await test_mode_mod.scan(session, event, code=body.code, door_label=body.door, client_ref=body.client_ref, scanned_at=body.scanned_at, actor=actor))
-    result = await service.scan(session, event, code=body.code, door_label=body.door, client_ref=body.client_ref, scanned_at=body.scanned_at, actor=actor, via=CheckInVia.gate, background=background_tasks)
-    if request.headers.get(APP_VERSION_HEADER) and result.get("outcome") == "CHECKED_IN":
+        return ScanResult(**await test_mode_mod.scan(session, event, code=body.code, door_label=body.door, client_ref=body.client_ref, scanned_at=body.scanned_at, actor=actor, again=body.again))
+    result = await service.scan(session, event, code=body.code, door_label=body.door, client_ref=body.client_ref, scanned_at=body.scanned_at, actor=actor, via=CheckInVia.gate, background=background_tasks, again=body.again)
+    if request.headers.get(APP_VERSION_HEADER) and result.get("outcome") == "CHECKED_IN" and not result.get("again"):
         await _app_card(session, event, body.code, body.door, actor)
     return ScanResult(**result)
+
+
+def _organiser_for_again(again: bool, actor) -> None:
+    """Batch 21 (owner, 11 Dec): only an organiser lets a guest who is already in through again."""
+    if again and not actor.may_let_in_again:
+        raise CustomHTTPException(403, message=service.ORGANISER_ONLY_MESSAGE, error_code=service.ORGANISER_ONLY)
 
 
 #: The MyOtherApp phone app sends its version on every request; the web door console does not.
@@ -224,11 +236,12 @@ async def gate_check_in(request: Request, session: SessionDep, actor: GateAuth, 
     """A dead phone, a ticket left at home, a name read off a list."""
     if not actor.permissions["check_in"]:
         raise CustomHTTPException(403, message="You may not check guests in at this door.")
+    _organiser_for_again(body.again, actor)
     if body.test_mode or test_mode_mod.from_header(request):
         event = _event(request)
         reg = await service.registration_of(session, event, registration_id)
-        return ScanResult(**await test_mode_mod.scan(session, event, registration=reg, door_label=body.door or "Desk", client_ref=f"hand-{uuid4().hex}", scanned_at=None, actor=actor, via=CheckInVia.desk))
-    return ScanResult(**await service.check_in_by_hand(session, _event(request), registration_id, body.door, actor, background=background_tasks))
+        return ScanResult(**await test_mode_mod.scan(session, event, registration=reg, door_label=body.door or "Desk", client_ref=body.client_ref or f"hand-{uuid4().hex}", scanned_at=None, actor=actor, via=CheckInVia.desk, again=body.again))
+    return ScanResult(**await service.check_in_by_hand(session, _event(request), registration_id, body.door, actor, background=background_tasks, again=body.again, client_ref=body.client_ref))
 
 
 @router.post("/gate/print-request/{registration_id}", summary="Send a guest's card to a print station", status_code=201)

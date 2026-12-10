@@ -173,6 +173,10 @@ class ScanBody(BaseModel):
     # Batch 14: the console is in test mode. The scan is answered as a real
     # one would be, admits nobody, and is left out of every figure.
     test_mode: bool = False
+    # Batch 21: "Let in again": the guest is already in and an organiser
+    # admits them once more (recorded as a re-entry). From anyone else: 403
+    # ORGANISER_ONLY (in the offline batch, that scan's answer says so).
+    again: bool = False
 
     @field_validator("scanned_at")
     @classmethod
@@ -210,6 +214,13 @@ class ScanResult(BaseModel):
     # `X-Gate-Features: quests` (feature-register/quests/CONTRACT.md §7).
     station: Optional[dict] = None
     swag: Optional[dict] = None
+    # Batch 21 (the club console's contract): `again` is true on a CHECKED_IN
+    # that an organiser's "Let in again" made, false otherwise; `reentries`
+    # is how often this guest has been let in again (a guest already in, or
+    # just let in again); `may_let_in_again` whether this caller may.
+    again: bool = False
+    reentries: Optional[int] = None
+    may_let_in_again: Optional[bool] = None
 
 
 class ScanBatchBody(BaseModel):
@@ -224,6 +235,10 @@ class ByHandBody(BaseModel):
     door: Optional[str] = Field(default=None, max_length=40)
     # Batch 14: as ScanBody.test_mode.
     test_mode: bool = False
+    # Batch 21: as ScanBody.again; `client_ref` makes a retried "Let in
+    # again" count once (one is made when it is left out).
+    again: bool = False
+    client_ref: Optional[str] = Field(default=None, min_length=8, max_length=64)
 
 
 from app.api.store.schemas import StorePick  # noqa: E402
@@ -309,6 +324,11 @@ class CheckInRow(BaseModel):
     checked_in_at: datetime
     recorded_at: datetime
     by: dict
+    # Batch 21: let in again after they were already in (an organiser's
+    # override): `again` when at least once, how often, and the latest.
+    again: bool = False
+    re_entries: int = 0
+    last_again_at: Optional[datetime] = None
 
 
 class CheckInLog(BaseModel):
