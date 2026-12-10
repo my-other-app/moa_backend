@@ -2286,9 +2286,13 @@ async def feedback_for_club(session, event: Events) -> dict:
         if r["responses"]:
             previous = {"event_id": e.id, "event_name": e.name, **r}
             break
+    from app.api.live import feedback_benchmark
+
     return {
         **survey_out(survey), "sends_at": _auto_send_at(event, survey), "results": results, "previous": previous,
         "checked_in": counts["checked_in"], "by_channel": await sends_by_channel(session, survey.id),
+        # Batch 12 (F9.5): the response rate against the platform's median, counted daily.
+        "benchmark": await feedback_benchmark.benchmark(session, event, results["responses"], counts["checked_in"]),
     }
 
 
@@ -2515,6 +2519,10 @@ async def sweep_loop(interval: int = 60) -> None:
                         u = await feedback_lock.sweep(session, now_utc())
                         if u:
                             logger.info("certificate lock lifted on %d event(s)", u)
+                        # Batch 12: the response-rate benchmark, counted again once a day.
+                        from app.api.live import feedback_benchmark
+
+                        await feedback_benchmark.refresh(session, now_utc())
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001

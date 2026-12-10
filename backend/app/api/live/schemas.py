@@ -386,6 +386,11 @@ class FeedbackOut(SurveyOut):
     checked_in: int
     #: How the sends went out: {"push": n, "whatsapp": n, "email": n, "none": n}.
     by_channel: dict
+    #: Batch 12 (Figma F9.5): {median_pct, kind: free|paid, verdict: good|average|low|null,
+    #: sample, rate_pct}. The platform's median response rate for events of the
+    #: same kind whose survey closed in the last 12 months; verdict null under
+    #: 20 events. Null before the daily count first ran.
+    benchmark: Optional[dict] = None
 
 
 class SendOut(SurveyOut):
