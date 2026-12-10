@@ -151,6 +151,10 @@ class EventSummary(BaseModel):
     reminder: Optional[dict] = None
     #: Batch 12 (club F1.3): {waiting}: live Q&A questions waiting for the organiser.
     qa: Optional[dict] = None
+    #: Batch 13 (club F1.6): a test event, kept out of the platform's figures;
+    #: `test_source` "club" | "demo" | "name_marker".
+    is_test: bool = False
+    test_source: Optional[str] = None
     #: Registration requests waiting for the club (docs/APPROVALS.md).
     requests_pending: int = 0
     #: Every request's figure for the funnel; null for an event that never

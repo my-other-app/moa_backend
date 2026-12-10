@@ -100,6 +100,13 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # Batch 10 (owner): when the lock above lifted for everyone because the
     # event's survey closed (certificates.feedback_lock). Null while it holds.
     certificate_unlocked_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    # Batch 13 (Figma F1.6): a test event, set by the club (or, for the demo
+    # and "[TEST]" events from before, by the migration b13_event_is_test).
+    # Kept out of the feedback benchmark and of every platform figure
+    # (app/api/events/test_events.py). `test_source`: "club", "demo" (a demo
+    # club's) or "name_marker" (named "[TEST] ...").
+    is_test = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    test_source = Column(String(20), nullable=True)
     # "Accept registrations paid outside MyOtherApp": the Integrations API may
     # then register someone on this paid event with a payment the club took
     # itself (app/api/partner). Recorded as external, never as our income.
@@ -278,6 +285,8 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     model_config = ConfigDict(from_attributes=True)
 
     __table_args__ = (
+        # Batch 13: the few test events, for the platform figures' anti-join.
+        sa.Index("ix_events_is_test", "id", postgresql_where=sa.text("is_test")),
         # Batch 10: the events whose certificates still wait for feedback,
         # for the minute sweep that lifts the lock when the survey closes.
         sa.Index("ix_events_cert_lock_open", "id",

@@ -55,6 +55,8 @@ ROUTES = {
     # one person, everything about them (app/api/people): read as the attendee list is
     "GET /api/v1/events/{event_id}/people/{ref}": ALLOW,
     "GET /api/v1/events/{event_id}/summary": ALLOW,
+    # batch 13: marking the event a test is the host's
+    "PUT /api/v1/events/{event_id}/test": HOST_ONLY,
     # social posting (app/api/social): a co-host plans the event's posts from its own accounts
     "GET /api/v1/clubs/social/events/{event_id}/posts": ALLOW,
     "GET /api/v1/clubs/social/events/{event_id}/drafts": ALLOW,

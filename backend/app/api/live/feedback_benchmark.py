@@ -88,6 +88,7 @@ async def compute(session, now: datetime) -> dict[str, dict]:
         .join(Events, Events.id == FeedbackSurveys.event_id)
         .where(
             Events.is_deleted == False,  # noqa: E712
+            Events.is_test == False,  # noqa: E712 - batch 13: test events are not a benchmark
             FeedbackSurveys.sent_at.isnot(None),
             FeedbackSurveys.sent_at <= latest, FeedbackSurveys.sent_at > earliest,
         )

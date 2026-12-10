@@ -1,4 +1,7 @@
-from fastapi import APIRouter
+from typing import Optional
+
+from fastapi import APIRouter, Request
+from pydantic import BaseModel
 from sqlalchemy import select
 
 from app.api.analytics import service
@@ -25,6 +28,26 @@ async def summary(session: SessionDep, user: ClubAuth, event_id: int) -> EventSu
     analytics come back from the closeout report's frozen copy."""
     event = await deliveries.event_for_club(session, user, event_id)
     return EventSummary(**await service.summary(session, event))
+
+
+class TestEventIn(BaseModel):
+    is_test: bool
+
+
+class TestEventOut(BaseModel):
+    is_test: bool
+    test_source: Optional[str] = None
+
+
+@router.put("/events/{event_id}/test", summary="Mark the event as a test, or not: a test is left out of the platform's figures")
+async def set_test(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: TestEventIn) -> TestEventOut:
+    """Batch 13 (Figma F1.6). The event works as before; the platform's
+    figures (admin overview and trends, the feedback benchmark, the front
+    page's cities) leave it out. The host only (a co-host is refused)."""
+    from app.api.events import test_events
+
+    event = await deliveries.event_for_club(session, user, event_id)
+    return TestEventOut(**await test_events.set_test(session, event, body.is_test, user=user, request=request))
 
 
 @router.get("/clubs/dashboard", summary="Where the club's events stand, what needs a decision, which doors are open")

@@ -37,6 +37,7 @@ from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.api.admin_insights import get_trends
 from app.api.clubs.models import ClubUsersLink, Clubs
+from app.api.events.test_events import REAL_EVENT, not_test, payment_not_test
 from app.api.events.models import (
     EventCategories,
     EventRatingsLink,
@@ -68,12 +69,14 @@ def reset_cache() -> None:
 # Reused predicates. Every list endpoint filters soft deletes, so every count
 # here must too -- a figure that does not will disagree with the table it links
 # to, which is the bug this whole module exists downstream of.
-LIVE_EVENT = Events.is_deleted == False  # noqa: E712
+# Batch 13: test events (app/api/events/test_events.py) are in none of them.
+LIVE_EVENT = and_(Events.is_deleted == False, REAL_EVENT)  # noqa: E712
 LIVE_CLUB = Clubs.is_deleted == False  # noqa: E712
-LIVE_REG = EventRegistrationsLink.is_deleted == False  # noqa: E712
+LIVE_REG = and_(EventRegistrationsLink.is_deleted == False, not_test(EventRegistrationsLink.event_id))  # noqa: E712
 CAPTURED = and_(
     PaymentLogs.status == PaymentStatus.captured,
     PaymentLogs.is_deleted == False,  # noqa: E712
+    payment_not_test(),
 )
 
 
@@ -333,7 +336,8 @@ async def _averages(session: AsyncSession, totals: dict) -> dict:
     rating = await _scalar(
         session,
         select(func.coalesce(func.avg(cast(EventRatingsLink.rating, Float)), 0)).where(
-            EventRatingsLink.is_deleted == False  # noqa: E712
+            EventRatingsLink.is_deleted == False,  # noqa: E712
+            not_test(EventRatingsLink.event_id),
         ),
     )
 
@@ -441,7 +445,8 @@ async def _funnel(session: AsyncSession, totals: dict, averages: dict) -> list[d
     rated = await _scalar(
         session,
         select(func.count(EventRatingsLink.id)).where(
-            EventRatingsLink.is_deleted == False  # noqa: E712
+            EventRatingsLink.is_deleted == False,  # noqa: E712
+            not_test(EventRatingsLink.event_id),
         ),
     )
     views = averages["page_views"]
@@ -484,6 +489,7 @@ async def _top_clubs(session: AsyncSession, order_by: str) -> list[dict]:
         .join(Events, Events.id == EventRegistrationsLink.event_id)
         .where(Events.club_id == Clubs.id,
                Events.is_deleted == False,  # noqa: E712
+               REAL_EVENT,
                EventRegistrationsLink.is_deleted == False)  # noqa: E712
         .correlate(Clubs).scalar_subquery()
     )
@@ -492,6 +498,7 @@ async def _top_clubs(session: AsyncSession, order_by: str) -> list[dict]:
         .join(Events, Events.id == EventRegistrationsLink.event_id)
         .where(Events.club_id == Clubs.id,
                Events.is_deleted == False,  # noqa: E712
+               REAL_EVENT,
                EventRegistrationsLink.is_deleted == False,  # noqa: E712
                EventRegistrationsLink.is_paid == True)  # noqa: E712
         .correlate(Clubs).scalar_subquery()
@@ -539,6 +546,7 @@ async def _money(session: AsyncSession, days: int) -> dict:
             PaymentLogs.status == PaymentStatus.refunded,
             PaymentLogs.is_deleted == False,  # noqa: E712
             PaymentLogs.created_at >= since,
+            payment_not_test(),
         ),
     )
     failed = await _scalar(
@@ -547,6 +555,7 @@ async def _money(session: AsyncSession, days: int) -> dict:
             PaymentLogs.status == PaymentStatus.failed,
             PaymentLogs.is_deleted == False,  # noqa: E712
             PaymentLogs.created_at >= since,
+            payment_not_test(),
         ),
     )
     captured = await captured_between(start=since)

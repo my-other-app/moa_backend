@@ -11,12 +11,13 @@ of the hard-coded strings the existing /admin/analytics endpoint formats.
 
 from datetime import date, datetime, timedelta, timezone
 
-from sqlalchemy import Date, cast, func, select
+from sqlalchemy import Date, and_, cast, func, select
 from sqlalchemy.ext.asyncio import AsyncSession
 
 from app.core.utils.time_buckets import utc_date
 from app.api.clubs.models import Clubs
 from app.api.events.models import EventRegistrationsLink, Events
+from app.api.events.test_events import REAL_EVENT, not_test, payment_not_test
 from app.api.payments.models import PaymentLogs, PaymentStatus
 from app.api.users.models import Users
 
@@ -56,8 +57,9 @@ async def get_trends(session: AsyncSession, days: int = 30) -> dict:
     start_of_day = start.replace(hour=0, minute=0, second=0, microsecond=0)
     previous_start = start_of_day - timedelta(days=days)
 
-    live = EventRegistrationsLink.is_deleted == False
-    live_events = Events.is_deleted == False
+    # Batch 13: test events (app/api/events/test_events.py) are in no series.
+    live = and_(EventRegistrationsLink.is_deleted == False, not_test(EventRegistrationsLink.event_id))
+    live_events = and_(Events.is_deleted == False, REAL_EVENT)
     # Revenue is money actually taken, read from the payment log -- the same
     # source as the payments page and the headline figure. It used to sum
     # `paid_amount` on registrations, which counts what a ticket was priced at
@@ -65,6 +67,7 @@ async def get_trends(session: AsyncSession, days: int = 30) -> dict:
     captured = (
         PaymentLogs.status == PaymentStatus.captured,
         PaymentLogs.is_deleted == False,
+        payment_not_test(),
     )
 
     users = await _daily_counts(session, Users.created_at, start_of_day)

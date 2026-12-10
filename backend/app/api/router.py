@@ -394,6 +394,7 @@ async def get_admin_dashboard_analytics(
     from app.api.clubs.models import Clubs
     from app.api.events.models import Events
     from app.api.payments.models import PaymentLogs, PaymentStatus
+    from app.api.events.test_events import payment_not_test
     from datetime import datetime, timedelta, timezone
 
     now = datetime.now(timezone.utc)
@@ -443,13 +444,13 @@ async def get_admin_dashboard_analytics(
 
     # 3. Events & Delta
     events_hosted_result = await session.execute(
-        select(func.count(Events.id)).where(Events.is_deleted == False)
+        select(func.count(Events.id)).where(Events.is_deleted == False, Events.is_test == False)  # batch 13: tests left out
     )
     events_hosted = events_hosted_result.scalar() or 0
 
     new_events_30_result = await session.execute(
         select(func.count(Events.id)).where(
-            Events.is_deleted == False, Events.created_at >= thirty_days_ago
+            Events.is_deleted == False, Events.is_test == False, Events.created_at >= thirty_days_ago
         )
     )
     new_events_30 = new_events_30_result.scalar() or 0
@@ -465,6 +466,7 @@ async def get_admin_dashboard_analytics(
         filters = [
             PaymentLogs.status == PaymentStatus.captured,
             PaymentLogs.is_deleted == False,
+            payment_not_test(),
         ]
         if start is not None:
             filters.append(PaymentLogs.created_at >= start)
@@ -479,6 +481,7 @@ async def get_admin_dashboard_analytics(
         select(func.coalesce(func.sum(PaymentLogs.amount), 0)).where(
             PaymentLogs.status == PaymentStatus.refunded,
             PaymentLogs.is_deleted == False,
+            payment_not_test(),
         )
     )
     platform_revenue = await _captured_between() - float(refunded_total or 0)

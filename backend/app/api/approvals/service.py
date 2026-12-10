@@ -2076,6 +2076,8 @@ async def expected_from_holds(session, event_ids: list, *, now: Optional[datetim
 async def platform_figures(session, *, now: Optional[datetime] = None) -> dict:
     """For the admin overview: requests received, waiting now, and the
     average hours to a decision over the last 30 days. One statement."""
+    from app.api.events.test_events import not_test
+
     now = now or _now()
     since = now - timedelta(days=30)
     recent = and_(R.decided_at.isnot(None), R.decided_at >= since)
@@ -2083,7 +2085,7 @@ async def platform_figures(session, *, now: Optional[datetime] = None) -> dict:
         select(
             func.count(), func.count().filter(R.status == PENDING),
             func.sum(func.extract("epoch", R.decided_at - R.submitted_at)).filter(recent), func.count().filter(recent),
-        ).select_from(R)
+        ).select_from(R).where(not_test(R.event_id))  # batch 13: test events' requests left out
     )).one()
     return {
         "received": int(total or 0), "waiting": int(waiting or 0),

@@ -418,6 +418,8 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
         "reminder": await _next_reminder(session, event, now),
         # Batch 12 (club F1.3): live Q&A questions waiting for the organiser.
         "qa": {"waiting": await _qa_waiting(session, event.id)},
+        # Batch 13 (club F1.6): a test event (app/api/events/test_events.py).
+        "is_test": bool(event.is_test), "test_source": event.test_source,
         "generated_at": _iso(now),
     }
 
@@ -609,13 +611,16 @@ async def platform_doors(session, now: Optional[datetime] = None) -> dict:
     """The same picture for the whole platform, for the admin overview."""
     now = _now(now)
     scope = Events.is_deleted == False  # noqa: E712
-    counts = await _status_counts(session, scope)
+    # Batch 13: the counts leave test events out; the lists below (doors open,
+    # retention due, attention) still show them, being work to do.
+    counted = and_(scope, Events.is_test == False)  # noqa: E712
+    counts = await _status_counts(session, counted)
     due, failed = await _retention(session, scope, now)
     live = await _live(session, scope, now, 12)
     clubs_live = len({e["club"] for e in live if e["club"]})
     return {
         "stats": {
-            "events": counts, "on_file": await _on_file(session, scope), "retention_due": len(due),
+            "events": counts, "on_file": await _on_file(session, counted), "retention_due": len(due),
             "next_retention_at": next((_iso(j.run_at) for j, _ in due if j.run_at > now), None), "doors_open": sum(1 for e in live if e["door_open"]),
         },
         "attention": await _attention(session, scope, now, failed=failed),

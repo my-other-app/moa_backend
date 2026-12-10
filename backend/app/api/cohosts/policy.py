@@ -29,6 +29,8 @@ _HOST_ONLY_WRITES = _rx(
     r"^/api/v1/events/delete/\d+$",
     # A copy is a new event of the host club.
     r"^/api/v1/events/\d+/duplicate$",
+    # Marking the event a test (batch 13): it leaves the platform's figures.
+    r"^/api/v1/events/\d+/test$",
     # Scrubbing every attendee's data now, which cannot be taken back.
     r"^/api/v1/events/\d+/closeout/retention/run$",
     # Who else co-hosts: inviting, cancelling an invite, removing a co-host.

@@ -76,6 +76,7 @@ async def count_cities(session) -> int:
         .join(Clubs, Clubs.id == Events.club_id)
         .where(
             Events.is_deleted == False,  # noqa: E712
+            Events.is_test == False,  # noqa: E712 - batch 13: test events held nowhere
             Events.lifecycle.in_(bindparam(None, list(_HELD), expanding=True, literal_execute=True)),
             Clubs.listed == True,  # noqa: E712
             func.coalesce(Events.is_online, False) == False,  # noqa: E712
