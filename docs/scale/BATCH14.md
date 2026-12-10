@@ -8,6 +8,7 @@ Branch `feat/scale-clubs-v2`, from 517f17de (head `b13_commission_ix`). Scope: t
 |---|------|--------|
 | 1 | Ticket transfer: once, by email, with a club switch and cutoff; `transfer`, `checked_in` and `checked_in_at` on the ticket payload | d27b78a1 |
 | 2 | Door test mode replaces batch 13's "before the doors open" rule | 39a230f6 |
+| 3 | The owner's decisions (10 Dec); survey and missing-answers links versioned; the demo reset classifies every table | e1e89f88 |
 
 ### 1. Ticket transfer (`app/api/ticket_transfer`)
 **Flow**
@@ -25,7 +26,7 @@ Branch `feat/scale-clubs-v2`, from 517f17de (head `b13_commission_ix`). Scope: t
    - `transferred_at` is set and `holder_version` goes up by 1;
    - WhatsApp consent, bounce flags, `badge_printed_at` and `missing_form` are reset.
 
-   The old code is INVALID at the door. The old file/PDF/poster links (keyed by ticket code) and the old cancel link (signed with `holder_version`) stop working.
+   The old code is INVALID at the door. The old file/PDF/poster links (keyed by ticket code) stop working. So do the links signed with the registration's id, because they now sign `holder_version` once a ticket has moved: the cancel link, the feedback survey link and the missing-answers personal link. Links of tickets that never moved are signed exactly as before, so every link already sent keeps working.
 
    The old holder is recorded in three places:
    - on the transfer row: `from_*`, `from_ticket_id`, and `from_answers` when the new holder answered afresh;
@@ -61,7 +62,7 @@ Other refusals on start:
 - The sender can cancel a pending transfer. A cancelled or expired link answers 409 `TRANSFER_CANCELLED` or `TRANSFER_EXPIRED`.
 - The rules are checked again on accept. This means turning transfers off, or passing the cutoff, also blocks a pending transfer from being accepted.
 
-**Paid tickets:** no money moves, and the ticket stays paid. The new holder owns the ticket, so they get "Cancel my ticket" and its paid self-cancel refund. Razorpay sends that refund back to the card that paid (see risks).
+**Paid tickets:** no money moves, and the ticket stays paid. A transferred paid ticket can **never be self-cancelled** (owner, 10 Dec), through either route: the app's `/tickets/cancel/mine/{code}` or the emailed cancel link. Both answer 409 `transferred_paid`, with the message "This paid ticket was transferred, so it can't be cancelled here. The organiser can cancel it for you" and `errors.organiser_email`. The ticket page's `cancel_refusal` says `transferred_paid`. The club's own cancel and refund paths are unchanged. A transferred free ticket can still be given back by its new holder.
 
 **Idempotent:** a start repeated to the same address, or with the same `client_ref`, returns the same transfer (200 with `created: false`; a new one is 201). An accept repeated after success returns `replayed: true`, with the ticket code only for the new holder. A cancel with nothing pending returns `cancelled: false`.
 
@@ -119,23 +120,31 @@ Other refusals on start:
 - `POST .../gate/scan`, `.../gate/scan-batch` and `.../gate/check-in/{id}` gain `test_mode`, the `X-Gate-Test-Mode` header, and `test_mode`/`test` in the result.
 - The analytics figures' `test_scans` changes source, and the live summary gains `test_scans`.
 - The ticket cancel token gains a versioned form, `{rid}.v{n}.{sig}`. It is used only once a ticket has moved; every token already sent keeps working while `holder_version` is 0.
+- The survey link (`/feedback/{event}/{reg}?k=`) and the missing-answers link (`/answers/{event}/{ref}?k=`) keep their shape, and the WhatsApp template suffix is unchanged. Only what `k` signs changes, and only for a moved ticket (`feedback:{reg}:v{n}`, `answers:{event}:{ref}:v{n}`).
+- Self-cancel gains the refusal `transferred_paid` (409).
 
 ## Notes and risks
-- **The refund goes to the original payer.** "Self-cancel refunds belong to the new holder" means the new holder may cancel. Razorpay always refunds the card or account that paid, which is the old holder's. The owner should decide whether a transferred paid ticket should still allow paid self-cancel.
-- **Other links signed with the registration id** are not versioned:
-  - the feedback survey link (`feedback:{reg_id}`);
-  - the missing-answers personal link.
-
-  An old holder who kept one of these could still submit survey feedback or missing answers onto the moved registration. Ticket and file links, the cancel link, posters (by ticket code) and the door are all closed off.
+- **Owner decisions (10 Dec), as built:**
+  - A transferred paid ticket is never self-cancelled; the club cancels it.
+  - Speaker and staff tickets stay refused (`role`).
+  - The cutoff is final: the rules are checked again on accept, so a transfer started just before the cutoff expires at it.
 - **Rows that stay with the registration:** guest posters, quest progress, networking and live-room rows keyed by the registration stay with it, so they move to the new holder. Before an event there is normally nothing in them.
-- **`role` refusal:** I added it because speaker and staff tickets are personal. The owner can drop it.
 - **The guest's earlier session:** a session the old holder got from registering as a guest no longer reaches the ticket, because it is matched by `user_id`.
-- **Rules are rechecked on accept,** including the cutoff and the club switch. A transfer started just before the cutoff expires at the cutoff.
 - **Expiry is lazy:** a pending transfer past its time stays `pending` in the table until something reads it. The club list shows it as `expired`.
 - **Test mode is opt-in by the client:** until the consoles send it, test scans are real admissions. The club can undo one with the existing "Take a check-in back".
-- **Two failures on the branch that are not from this batch:**
-  - `tests/test_demo_seed.py` (20 unclassified tables, none of them this batch's);
-  - `tests/test_media_cdn.py` (`GameHeroes.art`).
+
+### The 5 failures in `test_demo_seed.py` and `test_media_cdn.py`
+I ran both suites on the batch 13 head (517f17de) and on the branch's base on master (d74236f0):
+
+| Suite | At 517f17de | At d74236f0 (master) | Cause | Now |
+|---|---|---|---|---|
+| `test_demo_seed.py` (3) | fails: 18 tables unclassified | not checked (the run hung on a lock and was stopped) | **this branch**: none of the 20 unclassified tables exists on master; batch 14 added 2 of them | **fixed** in e1e89f88: 23 passed |
+| `test_media_cdn.py` (2) | fails | **fails the same way** | **master**: `GameHeroes.art` (games add-on) is `public=True` under `events/games/heroes/`, a folder missing from `PUBLIC_FOLDERS` | not fixed: it is not from this branch, and the folder list has to match the media Worker's |
+
+The demo reset fix in `scripts/demo/reset.py`:
+- `admin_alert_state` and `admin_trusted_devices` are kept for the admins, like their sessions.
+- Every other new table is wiped: `admin_alert_reads`, `admin_password_resets`, the club balance and payout tables, `club_teams`, `data_exports`, `event_alerts`, `event_faqs`, `gate_devices`, `guideline_agreements`, the platform WhatsApp inbox, `push_stats`, `saved_events`, `door_test_scans` and `ticket_transfers`.
+- `club_balance_entries` and `club_payout_items` have append-only triggers, which refused the TRUNCATE. They are now lifted for the reset's transaction, as the ledger's already were.
 
 ## Tests run (targeted, one process at a time)
 - The new suites: `tests/test_batch14_door_test_mode.py` and `tests/test_batch14_ticket_transfer.py`. The transfer suite covers:
@@ -146,9 +155,15 @@ Other refusals on start:
 - `tests/test_batch13_door_devices.py`, with its test-scan test rewritten for the new rule.
 - Door and analytics: `test_checkins.py`, `test_event_analytics.py`, `test_console_analytics.py`, `test_cov_checkins.py`, `test_door_privacy.py`, `test_attendance_integrity.py`, `test_admission.py`.
 - Tickets and co-hosts: `test_cohost_routes.py`, `test_batch10_ticket_cancel.py`, `test_ticket_self_cancel.py`, `test_identity_and_tickets.py`, `test_ticket_label_on_tickets.py`.
-- Every suite that touches `cancel_ticket_url`, club alerts or job handlers: 1307 passed. The only failures were the 5 pre-existing ones in `test_demo_seed.py` and `test_media_cdn.py`.
+- Every suite that touches `cancel_ticket_url`, club alerts or job handlers: 1307 passed. The only failures were the 5 in `test_demo_seed.py` and `test_media_cdn.py` (see above).
+- After the owner's decisions:
+  - the transfer suite, now with a transferred paid ticket refused on both routes and the survey and missing-answers links following the holder (7 tests);
+  - `test_demo_seed.py` (23 passed);
+  - `test_batch10_ticket_cancel.py`, `test_ticket_self_cancel.py`, `test_old_links.py`;
+  - `test_live*.py`, `test_missing_answers*.py`.
+
+  All green.
 
 ## Open questions (owner)
-1. **Paid self-cancel after a transfer:** keep it, given that the refund goes to the original payer's card? Or turn paid self-cancel off for transferred tickets?
-2. **`role` refusal:** keep refusing transfers of speaker and staff tickets?
-3. **Accept after the cutoff:** refused for now. Should a transfer started before the cutoff be allowed to finish after it?
+- None from this batch: the owner decided all three on 10 Dec.
+- `test_media_cdn.py` fails on master too. It needs `events/games/heroes/` added to `PUBLIC_FOLDERS` and to the media Worker's list together, or `GameHeroes.art` made private. That is an infra call, outside this branch.
