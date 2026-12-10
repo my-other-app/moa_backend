@@ -21,6 +21,7 @@ from app.api.events.models import Events
 from app.api.users.models import Users
 from app.core.auth.dependencies import AdminAuth, ClubAuth
 from app.core.auth.permissions import ManageAdminsAuth, MoneyAuth
+from app.core.utils.db_fields import IST
 from app.db.core import SessionDep
 from app.response import CustomHTTPException
 
@@ -87,6 +88,49 @@ async def payouts_summary(session: SessionDep, user: AdminAuth) -> dict:
         "hold_days": service.hold_days(),
         # Batch 8: the plans that carry a commission (null while none does).
         "commission": await _commission_plans(session),
+        # Batch 13 (admin D18/G19); definitions in docs/scale/BATCH13.md.
+        **await _platform_fees_and_disputes(session),
+    }
+
+
+#: A dispute Razorpay has not settled yet (ix_payment_disputes_open's statuses).
+DISPUTE_OPEN = ("open", "under_review", "action_required")
+
+
+async def _platform_fees_and_disputes(session, now: Optional[datetime] = None) -> dict:
+    """"Platform fees" this month (India): commission kept on ticket sales
+    (club_balance commission lines, net of any reversal, test events left out)
+    plus plan revenue (subscription charges not failed, less refunds).
+    "Disputed money held back": the open disputes' amounts; every recorded
+    dispute is on a platform-gateway payment (only the platform's Razorpay
+    sends the webhook)."""
+    from app.api.admin_ops.models import PaymentDisputes
+    from app.api.club_balance.models import COMMISSION
+    from app.api.events.test_events import not_test
+    from app.api.subscriptions.models import SubscriptionCharges as C
+
+    now = now or datetime.now(timezone.utc)
+    local = now.astimezone(IST)
+    start = local.replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    commission = -int(await session.scalar(
+        select(func.coalesce(func.sum(E.amount_paise), 0))
+        .where(E.kind == COMMISSION, E.occurred_at >= start, not_test(E.event_id))
+    ) or 0)
+    plans = int(await session.scalar(
+        select(func.coalesce(func.sum(C.amount_paise - C.refunded_paise), 0))
+        .where(C.status != "failed", C.charged_at >= start)
+    ) or 0)
+    held, count, deducted = (await session.execute(
+        select(func.coalesce(func.sum(PaymentDisputes.amount_paise), 0), func.count(),
+               func.coalesce(func.sum(PaymentDisputes.amount_deducted_paise), 0))
+        .where(PaymentDisputes.status.in_(DISPUTE_OPEN))
+    )).one()
+    fees = commission + plans
+    return {
+        "platform_fees": {"month_start": start.isoformat(), "paise": fees, "rupees": round(fees / 100, 2),
+                          "commission_paise": commission, "plans_paise": plans},
+        "disputes_held": {"paise": int(held), "rupees": round(int(held) / 100, 2), "count": int(count),
+                          "deducted_paise": int(deducted)},
     }
 
 
