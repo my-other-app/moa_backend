@@ -432,6 +432,7 @@ ROUTES = {
     "POST /api/v1/events/{event_id}/admission/number-all": ALLOW,
     # emails
     "GET /api/v1/events/{event_id}/messages": ALLOW,
+    "GET /api/v1/events/{event_id}/messages/after": ALLOW,
     "POST /api/v1/events/{event_id}/messages": ALLOW,
     "GET /api/v1/events/{event_id}/messages/{message_id}": ALLOW,
     # events

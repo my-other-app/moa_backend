@@ -28,12 +28,14 @@ async def test_decide_by_is_set_shown_kept_and_cleared_and_the_card_lines_go_out
     session.add(cat)
     await session.commit()
     h = auth_header(await mint_token(owner))
+    starts = (datetime.now(timezone.utc) + timedelta(days=20)).replace(microsecond=0)
     form = {
-        "name": "B15 Review Night", "event_datetime": (datetime.now(timezone.utc) + timedelta(days=20)).isoformat(), "duration": "2",
+        "name": "B15 Review Night", "event_datetime": starts.isoformat(), "duration": "2",
         "has_fee": "false", "status": "published", "category_id": str(cat.id), "location_name": "Thuruthu Coworks",
         "requires_approval": "true", "additional_details": json.dumps(QUESTIONS),
     }
-    decide = datetime(2027, 1, 25, 12, 0, tzinfo=timezone.utc)
+    # Batch 17: on or before the start (a later one is a 422).
+    decide = starts - timedelta(days=5)
     made = await client.post("/api/v1/events/create", data={**form, "decide_by": decide.isoformat()}, headers=h)
     assert made.status_code in (200, 201), made.text
     event_id, slug = made.json()["id"], made.json()["slug"]

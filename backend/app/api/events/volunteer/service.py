@@ -223,6 +223,7 @@ async def list_volunteers(
             "email": volunteer.email,
             "is_approved": volunteer.is_approved,
             "confirmed_at": volunteer.confirmed_at,
+            "invited_at": volunteer.created_at,
             "user_id": volunteer.user_id,
             "full_name": profile.full_name if profile else None,
             "profile_pic": _photo_link(profile.profile_pic) if profile else None,

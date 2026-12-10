@@ -8,10 +8,11 @@ from fastapi import APIRouter, Body, File, Query, Request, Response, UploadFile
 from fastapi.responses import JSONResponse
 
 from app.api.deliveries import service as deliveries
-from app.api.emails import library_overview, old_links, review, service
+from app.api.emails import figures, library_overview, old_links, review, service
 from app.api.emails.models import EmailStage
 from app.api.emails.schemas import (
     LibraryOverview,
+    AfterEventOut,
     AudienceCount,
     AudienceRequest,
     EmailContext,
@@ -259,12 +260,32 @@ async def list_messages(
     event = await deliveries.event_for_club(session, user, event_id)
     data = await service.list_messages(session, event, page=page, page_size=page_size, order=order, kind=kind)
     outcomes = await service.outcome_counts(session, [m.id for m in data["items"]])
+    meta = await figures.message_meta(session, data["items"])
     items = []
     for m in data["items"]:
         out = service.message_out(m)
         out["delivered_count"], out["bounced_count"] = outcomes.get(m.id, (0, 0))
+        out["stage"], out["trigger_mode"] = meta.get(m.id, (None, None))
         items.append(out)
-    return MessagePage(items=items, total=data["total"], page=data["page"], page_size=data["page_size"])
+    return MessagePage(
+        items=items, total=data["total"], page=data["page"], page_size=data["page_size"],
+        summary=await figures.event_summary(session, event),
+        # The month of the club signed in: a co-host sees its own, never the host's.
+        this_month=await figures.club_month(session, _viewer_club_id(user, event)),
+    )
+
+
+def _viewer_club_id(user, event) -> Optional[int]:
+    from app.api.cohosts.access import _club_of
+
+    club = _club_of(user)
+    return club.id if club is not None else event.club_id
+
+
+@messages_router.get("/after", summary="After the event: drafts, feedback replies, the recommend score, unsubscribes")
+async def after_event(session: SessionDep, user: ClubAuth, event_id: int) -> AfterEventOut:
+    event = await deliveries.event_for_club(session, user, event_id)
+    return AfterEventOut(**await figures.after_event(session, event))
 
 
 @messages_router.post("", summary="Email the guests something now")
@@ -290,7 +311,9 @@ async def get_message(
     event = await deliveries.event_for_club(session, user, event_id)
     msg = await service.message_of(session, event, message_id)
     data = await service.message_deliveries(session, msg, problem=problem, search=search, page=page, page_size=page_size)
-    return MessageDetail(message=service.message_out(msg), **data)
+    out = service.message_out(msg)
+    out["stage"], out["trigger_mode"] = (await figures.message_meta(session, [msg])).get(msg.id, (None, None))
+    return MessageDetail(message=out, **data)
 
 
 # --- the club's library --------------------------------------------------------------

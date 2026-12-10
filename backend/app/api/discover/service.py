@@ -73,6 +73,7 @@ from app.api.clubs.events_list import registration_open
 from app.api.clubs.models import ClubInterestsLink, Clubs, ClubSocials, ClubTeamMembers
 from app.api.discover import cache, cells, cursor as cursors, geo, places, stats as site_stats, upcoming
 from app.api.events.documents import EVENT_TIMEZONE
+from app.api.events.online import online_platform
 from app.api.events.models import EventCategories, EventInterestsLink, Events, ends_at_sql, span_sql
 from app.api.interests import topics as topic_refs
 from app.api.interests.models import InterestCategory, Interests
@@ -1650,6 +1651,8 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         starts_at=_aware(e.event_datetime).isoformat(), ends_at=_ends_at(e).isoformat(),
         duration_hours=float(e.duration) if e.duration is not None else None, timezone=EVENT_TIMEZONE,
         is_online=bool(e.is_online), location_name=e.location_name,
+        # Batch 17: "Google Meet", "Zoom", "Microsoft Teams", "YouTube" or null; never the link.
+        online_platform=online_platform(e),
         location_link=venue[0], lat=venue[1], lng=venue[2],
         # The breadcrumb's city (app/core/cities.py; batch 5): typed by the club, else from the venue.
         city=cities.of_event(e),

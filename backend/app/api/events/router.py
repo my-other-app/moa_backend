@@ -367,6 +367,17 @@ async def get_event(
     data.update(await register_card.fields(
         session, data.get("id"), getattr(row, "decide_by", None) if row is not None else None, data.get("additional_details"),
     ))
+    # Batch 17: the online card's platform, from the joining link's host. The
+    # link itself only to the club's own team (the edit form) and admins:
+    # ticket holders get it from GET /events/tickets/{ticket_id}/join.
+    from app.api.events import online
+
+    data["online_platform"] = online.online_platform(row)
+    if data["viewer_role"] is None and not (user is not None and is_admin_user(user)):
+        data["url"] = None
+        if data.get("is_online"):
+            # An online event's map field may hold the meeting itself.
+            data["location_link"] = None
     # The city for the breadcrumb (app/core/cities.py; batch 5).
     from app.core import cities
 
@@ -968,6 +979,13 @@ async def get_ticket(
     # own public id: where an old /certificates/{ticket id} address sends
     # its holder (the site reads this, signed in as them).
     data["certificate_url"] = public_url_of(result) if availability(result).available else None
+    # Batch 17: an online event's join link for its holder (app/api/events/online.py);
+    # null for anyone else and for an event that is not online.
+    data["online_join"] = None
+    if user is not None and result.user_id == user.id:
+        from app.api.events import online
+
+        data["online_join"] = jsonable_encoder(online.join_state(result, result.event))
     # The event's state, as its page says it, so the ticket can say
     # "Cancelled" without asking the event page as well. The event is loaded
     # with the ticket; only a cancelled one costs a query, for the reason.
@@ -979,6 +997,39 @@ async def get_ticket(
 
             data["event"]["cancellation"] = await public_cancellation(session, result.event.id)
     return data
+
+
+@router.get("/tickets/{ticket_id}/join", summary="An online event's join link, for the ticket's holder (signed in, or the emailed link's `s`)")
+@limiter.limit("30/minute")
+async def get_join_link(
+    request: Request,
+    ticket_id: str,
+    session: SessionDep = SessionDep,
+    user: OptionalAuth = None,
+    s: str = Query("", max_length=80),
+) -> dict:
+    """Batch 17 (app/api/events/online.py). The holder signed in, or anyone
+    with the signature of the ticket's emailed link; 404 otherwise, as for a
+    ticket that does not exist. The link is in `join_url` from 15 minutes
+    before the start until the end; `status` says why not otherwise. An
+    event that is not online answers {"online": false}."""
+    from sqlalchemy import select as sa_select
+    from sqlalchemy.orm import joinedload
+
+    from app.api.events import online
+    from app.api.events.models import EventRegistrationsLink
+    from app.core.mail import links
+
+    code = (ticket_id or "").strip()[:60]
+    reg = await session.scalar(
+        sa_select(EventRegistrationsLink).options(joinedload(EventRegistrationsLink.event))
+        .where(EventRegistrationsLink.ticket_id == code).execution_options(include_deleted=True).limit(1)
+    )
+    signed = bool(s) and links.file_token_ok("ticket", code, s)
+    if reg is None or not (signed or (user is not None and reg.user_id == user.id)):
+        raise CustomHTTPException(404, message="Ticket not found", error_code="TICKET_NOT_FOUND")
+    state = online.join_state(reg, reg.event)
+    return {"online": False} if state is None else {"online": True, **jsonable_encoder(state)}
 
 
 @router.get("/tickets/{ticket_id}/image", summary="Get ticket as an image")

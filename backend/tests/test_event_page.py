@@ -31,6 +31,8 @@ EVENT_KEYS = {
     "high_demand",
     # Batch 15: the "Needs approval" card's lines (app/api/events/register_card.py).
     "decide_by", "team_max", "questions_count",
+    # Batch 17: the online card.
+    "online_platform",
     # Why it was called off, when it was (app/api/club_ops): null otherwise.
     "cancellation",
     # The club confirms each registration (app/api/approvals).

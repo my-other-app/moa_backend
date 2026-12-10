@@ -18,6 +18,8 @@ class ListVolunteersResponse(CustomBaseModel):
     is_approved: bool
     # When they confirmed they will be at the door (club O5); null: not yet.
     confirmed_at: datetime | None = None
+    # Batch 17: when they were added (the row's created_at), as /team's `invited_at`.
+    invited_at: datetime | None = None
     user_id: int | None = None
     profile_pic: str | None = None
     full_name: str | None = None

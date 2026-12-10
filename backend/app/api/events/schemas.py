@@ -895,6 +895,8 @@ class EventDetailResponse(CustomBaseModel):
     decide_by: datetime | None = Field(None)
     team_max: int | None = Field(None)
     questions_count: int = Field(0)
+    #: Batch 17: the online card's platform (app/api/events/online.py); null when not online or unknown.
+    online_platform: str | None = Field(None)
     #: Guests may give a free ticket back by their emails' link (app/api/ticket_cancel).
     allow_self_cancel: bool = Field(True)
     #: Registration asks "I agree to the guidelines" (event_guidelines) and keeps the agreement.
@@ -1072,6 +1074,10 @@ class TicketDetailsResponse(CustomBaseModel):
     #: Batch 14 (website Q27): used at the door, and when.
     checked_in: bool = False
     checked_in_at: datetime | None = None
+    #: Batch 17, the holder only, on an online event (app/api/events/online.py):
+    #: {platform, opens_at, ends_at, status, join_url}; join_url only while
+    #: status is "open" (15 minutes before the start to the end). Null otherwise.
+    online_join: dict | None = None
 
 
 # ─── Networking Discovery ─────────────────────────────────────────────

@@ -63,6 +63,30 @@ async def _republish_site(session, event_id: int) -> None:
     await sites.republish_for_event(session, event_id)
 
 
+def _ist(value: datetime) -> datetime:
+    """A naive time read as IST, as every TZAwareDateTime column stores it."""
+    from app.core.utils.db_fields import IST
+
+    return value.replace(tzinfo=IST) if value.tzinfo is None else value
+
+
+def check_decide_by(decide_by: Optional[datetime], starts: Optional[datetime], *, was: Optional[datetime] = None) -> None:
+    """Batch 17: 422 for a "decide by" date later than the event's start
+    (at the start is allowed). A date already saved (`was`) and sent again
+    unchanged passes, so an old form re-sent after the start moved earlier
+    still saves; a new date must be on or before the start."""
+    if decide_by is None or starts is None:
+        return
+    if was is not None and _ist(decide_by) == _ist(was):
+        return
+    if _ist(decide_by) > _ist(starts):
+        raise CustomHTTPException(
+            422, message="The “decide by” date can't be after the event starts. Pick a time on or before the start.",
+            error_code="DECIDE_BY_AFTER_START",
+            errors={"decide_by": "Must be on or before the event's start."},
+        )
+
+
 def check_duration(duration: Optional[float], *, was: Optional[float] = None) -> None:
     """422 for an event that would run longer than MAX_EVENT_HOURS. One saved
     before the limit (`was`, its length now) keeps that length through an
@@ -166,6 +190,7 @@ async def create_event(
     **kwargs,
 ):
     check_duration(duration)
+    check_decide_by(kwargs.get("decide_by"), event_datetime)
     if has_fee:
         ensure_paid_events_allowed()
     await validate_relations(
@@ -397,6 +422,8 @@ async def update_event(
         db_event, user_id, as_admin, message="Not authorized to update this event"
     )
     check_duration(event.duration, was=db_event.duration)
+    if "decide_by" not in (getattr(event, "clear_fields", None) or set()):
+        check_decide_by(getattr(event, "decide_by", None), event.event_datetime, was=db_event.decide_by)
     if (db_event.lifecycle or EventStatus.published) is EventStatus.cancelled:
         raise CustomHTTPException(409, message="This event was cancelled, so it can't be changed.", error_code="EVENT_CANCELLED")
     if (db_event.lifecycle or EventStatus.published) in LOCKED_STATUSES:

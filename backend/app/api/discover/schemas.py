@@ -297,6 +297,9 @@ class PageEvent(BaseModel):
     duration_hours: Optional[float] = None
     timezone: str
     is_online: bool
+    #: Batch 17: "Google Meet", "Zoom", "Microsoft Teams" or "YouTube", from
+    #: the joining link's host (app/api/events/online.py); null otherwise.
+    online_platform: Optional[str] = None
     location_name: Optional[str] = None
     location_link: Optional[str] = None
     lat: Optional[float] = None

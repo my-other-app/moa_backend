@@ -48,6 +48,12 @@ class MessageOut(Wire):
     #: bounced (or complained). On the message list; null elsewhere.
     delivered_count: Optional[int] = None
     bounced_count: Optional[int] = None
+    #: Batch 17 (F4.1): the stage of the template it was sent from (INVITE,
+    #: POST_EVENT, CUSTOM, REQUEST_RECEIVED...) and that template's trigger
+    #: mode (MANUAL, ON_TICKETS, BEFORE_START, AFTER_END). Null for a message
+    #: typed in the composer, or whose template is gone.
+    stage: Optional[str] = None
+    trigger_mode: Optional[str] = None
 
 
 class JourneyStageOut(Wire):
@@ -141,11 +147,83 @@ class MessageDeliveryOut(Wire):
     sent_at: Optional[datetime] = None
 
 
+class ReadsByChannel(Wire):
+    app: dict
+    whatsapp: dict
+    email: dict
+
+
+class MessageFigures(Wire):
+    """Batch 17 (F4.1); the rules are in app/api/emails/figures.py."""
+
+    messages: int
+    sends: int
+    guests: int
+    delivered_pct: int
+    #: Read of reached over the app's pushes and WhatsApp; null when neither was used.
+    read_pct: Optional[int] = None
+    failed: int
+    reads: ReadsByChannel
+
+
+class MonthFigures(MessageFigures):
+    month: str
+    starts_at: datetime
+    ends_at: datetime
+
+
 class MessagePage(Wire):
     items: list[MessageOut]
     total: int
     page: int
     page_size: int
+    #: Batch 17: the event's totals over every message (not only this page).
+    summary: Optional[MessageFigures] = None
+    #: Batch 17: the club's, over the current India calendar month (F4.1 "This month").
+    this_month: Optional[MonthFigures] = None
+
+
+class AfterEventDraft(Wire):
+    template_id: UUID
+    name: str
+    subject: str
+    enabled: bool
+    trigger_mode: str
+    due_at: Optional[datetime] = None
+    updated_at: Optional[datetime] = None
+
+
+class RecommendScore(Wire):
+    score: int
+    would_recommend_pct: int
+    passives_pct: int
+    detractors_pct: int
+    answers: int
+
+
+class ThankYouSent(Wire):
+    message_id: UUID
+    sent_at: datetime
+    recipients: int
+
+
+class UnsubscribedBy(Wire):
+    whatsapp: int
+    email_complaints: int
+
+
+class AfterEventOut(Wire):
+    """Batch 17 (F4.4): GET /events/{id}/messages/after."""
+
+    thank_you: Optional[ThankYouSent] = None
+    checked_in: int
+    drafts: list[AfterEventDraft]
+    drafts_total: int
+    replies: int
+    recommend: Optional[RecommendScore] = None
+    unsubscribed: int
+    unsubscribed_since: Optional[datetime] = None
+    unsubscribed_by: UnsubscribedBy
 
 
 class MessageDetail(Wire):
