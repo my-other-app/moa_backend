@@ -546,7 +546,7 @@ def guest_values(event: Events, reg: EventRegistrationsLink) -> dict:
     # "Can't come? Give your ticket back": the guest's own signed link (app/api/ticket_cancel).
     from app.api.ticket_cancel.service import url_for as cancel_url_for
 
-    v["cancel_ticket_url"] = cancel_url_for(reg.id) if getattr(reg, "id", None) else ""
+    v["cancel_ticket_url"] = cancel_url_for(reg.id, int(getattr(reg, "holder_version", 0) or 0)) if getattr(reg, "id", None) else ""
     # Their "I'm attending" poster page, signed (app/api/guest_posters); the page says when posters are off.
     from app.api.guest_posters.service import poster_page_url
 

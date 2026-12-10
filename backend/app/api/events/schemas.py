@@ -1047,6 +1047,13 @@ class TicketDetailsResponse(CustomBaseModel):
     can_cancel: bool | None = None
     cancel_deadline: datetime | None = None
     cancel_refusal: str | None = None
+    #: Batch 14, the holder only: {can_transfer, refusal, enabled, cutoff_at,
+    #: pending {id, status, to_email, to_email_masked, to_name, created_at,
+    #: expires_at} | null, transferred_at, received_by_transfer}.
+    transfer: dict | None = None
+    #: Batch 14 (website Q27): used at the door, and when.
+    checked_in: bool = False
+    checked_in_at: datetime | None = None
 
 
 # ─── Networking Discovery ─────────────────────────────────────────────

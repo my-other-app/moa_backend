@@ -946,6 +946,17 @@ async def get_ticket(
         from app.api.ticket_cancel import service as ticket_cancel
 
         data.update(jsonable_encoder(await ticket_cancel.owner_flags(session, result, result.event)))
+    # Batch 14: the holder's "Transfer my ticket" (app/api/ticket_transfer):
+    # whether it can be transferred now, the cutoff, and the pending transfer.
+    # Null for anyone else.
+    data["transfer"] = None
+    if user is not None and result.user_id == user.id and result.event is not None:
+        from app.api.ticket_transfer import service as ticket_transfer
+
+        data["transfer"] = jsonable_encoder(await ticket_transfer.state(session, result, result.event))
+    # Batch 14 (website Q27): whether the ticket was used at the door, and when.
+    data["checked_in"] = bool(result.is_attended)
+    data["checked_in_at"] = jsonable_encoder(result.attended_on)
     # The certificate's public page, once issued and not revoked, by its
     # own public id: where an old /certificates/{ticket id} address sends
     # its holder (the site reads this, signed in as them).

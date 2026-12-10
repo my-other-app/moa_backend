@@ -34,6 +34,7 @@ KINDS: dict[str, str] = {
     "mailbox_expired": "A lapsed mailbox's 30 days are over: its mail can be exported or deleted",
     "cohost_invite": "Another club invited this club to co-host its event (owners and admins only; app/api/cohosts)",
     "ticket_cancelled": "A guest gave a free ticket back by the link in their email (app/api/ticket_cancel)",
+    "ticket_transferred": "A guest's ticket moved to someone else, who accepted it (batch 14, app/api/ticket_transfer)",
     "cohost_update": "A co-host accepted, declined or left one of the club's events, or the host removed this club as a co-host (owners and admins only)",
     "social_disconnected": "A connected social account needs reconnecting: its posts wait (app/api/social)",
     "social_expiring": "A connected social account's access ends within seven days (LinkedIn every 60 days)",

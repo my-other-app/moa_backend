@@ -48,6 +48,8 @@ from app.api.ticketing import models as _ticketing_models  # noqa: F401
 from app.api.approvals import models as _approval_models  # noqa: F401
 # Tickets the guests gave back by their emails' link (app/api/ticket_cancel).
 from app.api.ticket_cancel import models as _ticket_cancel_models  # noqa: F401
+# Tickets handed to someone else by their holders (batch 14, app/api/ticket_transfer).
+from app.api.ticket_transfer import models as _ticket_transfer_models  # noqa: F401
 # Events a person saved for later (app/api/saved_events).
 from app.api.saved_events import models as _saved_events_models  # noqa: F401
 # An event's questions and answers (batch 5, app/api/event_faq).

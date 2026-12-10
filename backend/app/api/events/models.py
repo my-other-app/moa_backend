@@ -89,6 +89,11 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # is refunded in full less the gateway's fee through the club's own
     # Razorpay (app/api/ticket_cancel). Off unless the club turns it on.
     paid_self_cancel = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    # Ticket transfer (batch 14, app/api/ticket_transfer): a holder may hand
+    # their ticket to someone else once, by email, until `transfer_cutoff_hours`
+    # before the start. On unless the club turns it off.
+    allow_transfer = Column(Boolean, nullable=False, default=True, server_default=sa.true())
+    transfer_cutoff_hours = Column(Integer, nullable=False, default=24, server_default="24")
     # Registration asks "I agree" to event_guidelines (batch 4); each
     # agreement is kept with its time (app/api/guidelines).
     guidelines_agreement = Column(Boolean, nullable=False, default=False, server_default=sa.false())
@@ -540,6 +545,12 @@ class EventRegistrationsLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin)
     # Set when the organiser revokes the ticket: the door refuses it by name
     # from the next scan, and nothing is sent for it until it is reinstated.
     ticket_revoked_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    # Batch 14 (app/api/ticket_transfer): when the ticket moved to its holder
+    # from someone else (once only), and how many times the holder changed --
+    # a link signed for the registration's id carries it, so the old holder's
+    # links stop working.
+    transferred_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    holder_version = Column(Integer, nullable=False, default=0, server_default="0")
     # A certificate is issued by the organiser and can be taken back. Null
     # issued_at with is_attended keeps the certificate attended guests
     # always had, so turning issuing on removes nothing.

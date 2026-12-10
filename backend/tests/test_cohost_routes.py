@@ -451,6 +451,9 @@ ROUTES = {
     # The tickets guests gave back by their emails' link (app/api/ticket_cancel).
     "GET /api/v1/events/registration/{event_id}/cancellations": ALLOW,
     "PUT /api/v1/events/registration/{event_id}/cancellations/settings": HOST_ONLY,
+    # Batch 14: ticket transfer, the club's list and setting (no money moves).
+    "GET /api/v1/events/registration/{event_id}/transfers": ALLOW,
+    "PUT /api/v1/events/registration/{event_id}/transfers/settings": ALLOW,
     "GET /api/v1/events/registration/{event_id}/guideline-agreements": ALLOW,
     # Batch 4 (6): a signed-in person saving an event for later -- theirs, not a club's.
     "PUT /api/v1/events/{event_id}/save": PUBLIC,

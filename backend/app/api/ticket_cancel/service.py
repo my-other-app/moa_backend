@@ -73,25 +73,45 @@ def _now() -> datetime:
     return datetime.now(timezone.utc)
 
 
-def token_for(registration_id) -> str:
+def token_for(registration_id, version: int = 0) -> str:
+    """The cancel link's token. A ticket that changed holders (batch 14,
+    app/api/ticket_transfer) signs its holder_version too, so the old
+    holder's link stops working; a never-moved ticket's token is as before."""
     rid = uuid.UUID(str(registration_id)).hex
+    if version:
+        return f"{rid}.v{int(version)}.{links.sign(f'{PURPOSE}:{rid}:v{int(version)}')}"
     return f"{rid}.{links.sign(f'{PURPOSE}:{rid}')}"
 
 
-def url_for(registration_id) -> str:
-    return public_urls.site_url(f"/tickets/cancel?t={token_for(registration_id)}")
+def url_for(registration_id, version: int = 0) -> str:
+    return public_urls.site_url(f"/tickets/cancel?t={token_for(registration_id, version)}")
+
+
+def parse_token(token: Optional[str]) -> tuple[Optional[uuid.UUID], int]:
+    """(the registration a well-signed token names, the holder version it
+    was signed for); (None, 0) for anything else."""
+    parts = (token or "").split(".")
+    version = 0
+    if len(parts) == 3 and parts[1][:1] == "v" and parts[1][1:].isdigit():
+        version = int(parts[1][1:])
+        rid, sig = parts[0], parts[2]
+    elif len(parts) == 2:
+        rid, sig = parts
+    else:
+        return None, 0
+    if len(rid) != 32 or not sig:
+        return None, 0
+    try:
+        parsed = uuid.UUID(hex=rid)
+    except ValueError:
+        return None, 0
+    message = f"{PURPOSE}:{parsed.hex}:v{version}" if version else f"{PURPOSE}:{parsed.hex}"
+    return (parsed, version) if links.verify(message, sig) else (None, 0)
 
 
 def registration_id_of(token: Optional[str]) -> Optional[uuid.UUID]:
     """The registration a well-signed token names; None for anything else."""
-    rid, _, sig = (token or "").partition(".")
-    if len(rid) != 32 or not sig:
-        return None
-    try:
-        parsed = uuid.UUID(hex=rid)
-    except ValueError:
-        return None
-    return parsed if links.verify(f"{PURPOSE}:{parsed.hex}", sig) else None
+    return parse_token(token)[0]
 
 
 def mask_code(code: Optional[str]) -> Optional[str]:
@@ -106,7 +126,16 @@ def mask_code(code: Optional[str]) -> Optional[str]:
 
 
 async def _load(session, token: str, *, lock: bool = False):
-    return await _load_id(session, registration_id_of(token), lock=lock)
+    rid, version = parse_token(token)
+    return _current(await _load_id(session, rid, lock=lock), version)
+
+
+def _current(found: tuple, version: Optional[int]) -> tuple:
+    """Nothing for a link signed for an earlier holder of the ticket (batch 14)."""
+    reg, event = found
+    if reg is not None and version is not None and int(getattr(reg, "holder_version", 0) or 0) != int(version):
+        return None, None
+    return reg, event
 
 
 async def _load_id(session, rid, *, lock: bool = False):
@@ -306,15 +335,16 @@ async def _preview(session, reg, event) -> dict:
 
 async def cancel(session, token: str, reason_text: Optional[str]) -> dict:
     """Give the ticket back, or 409 with why not (the reason code as error_code)."""
-    return await cancel_registration(session, registration_id_of(token), reason_text)
+    rid, version = parse_token(token)
+    return await cancel_registration(session, rid, reason_text, version=version)
 
 
-async def cancel_registration(session, rid, reason_text: Optional[str]) -> dict:
+async def cancel_registration(session, rid, reason_text: Optional[str], *, version: Optional[int] = None) -> dict:
     """The link's cancel and the signed-in owner's, one path (batch 10)."""
     from app.api.club_alerts import service as club_alerts
     from app.api.events.registration import service as registrations
 
-    reg, event = await _load_id(session, rid, lock=True)
+    reg, event = _current(await _load_id(session, rid, lock=True), version)
     reason = await refusal(session, reg, event)
     if reason is not None:
         raise CustomHTTPException(
