@@ -2,7 +2,7 @@ import hashlib
 import json
 import logging
 import uuid
-from datetime import datetime
+from datetime import date, datetime
 from functools import lru_cache
 
 from fastapi.encoders import jsonable_encoder
@@ -348,6 +348,14 @@ class AdminPaymentResponse(CustomBaseModel):
     #: How a refunded one was given back: auto, admin, club, self_cancel or
     #: razorpay (its dashboard); null when not refunded or not known.
     refund_method: str | None = Field(None)
+    #: Batch 16 (admin M2; app/api/payments/admin_rows.py): what it bought
+    #: ("Flutter Forward Kochi · ticket"), the host club the money is for
+    #: ({id, name}), its kind (ticket, store or ticket_and_store), and where a
+    #: refund goes back to ("UPI · ••21"; null when Razorpay named nothing).
+    for_label: str | None = Field(None)
+    club: dict | None = Field(None)
+    kind: str | None = Field(None)
+    refund_to: str | None = Field(None)
 
 
 class AdminPaymentSums(CustomBaseModel):
@@ -375,6 +383,7 @@ async def list_payments_admin(
     sort: str | None = Query(None, pattern="^(date|amount|status)$", description="date (default, newest first), amount or status"),
     order: str | None = Query(None, pattern="^(asc|desc)$"),
     source: str | None = Query(None, pattern="^(ticket|store)$", description="ticket or store: what the payment bought"),
+    since: date | None = Query(None, description="Batch 16: payments made on or after this India day (YYYY-MM-DD)"),
 ) -> AdminPaymentsPage:
     """
     Every payment. There was no list endpoint at all, so the refund route
@@ -391,7 +400,11 @@ async def list_payments_admin(
         sort=sort,
         order=order,
         source=source,
+        since=since,
     )
+    from app.api.payments import admin_rows
+
+    more = await admin_rows.extras(session, rows)
     items = [
         AdminPaymentResponse(
             id=row.id,
@@ -423,6 +436,7 @@ async def list_payments_admin(
             ticket_amount=float(row.amount or 0) if row.ticket_amount is None else float(row.ticket_amount),
             merch_amount=float(row.merch_amount or 0),
             refund_method=row.refund_method,
+            **more[row.id],
         )
         for row in rows
     ]

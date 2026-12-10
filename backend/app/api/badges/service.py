@@ -3,6 +3,7 @@ Badge awarding and retrieval logic.
 """
 import logging
 from datetime import datetime, timezone
+from typing import Optional
 from sqlalchemy import select, func, exists, delete
 from sqlalchemy.ext.asyncio import AsyncSession
 from sqlalchemy.orm import joinedload
@@ -56,10 +57,12 @@ async def _get_user_metrics(session: AsyncSession, user_id: int) -> dict:
     }
 
 
-async def check_and_award_user_badges(session: AsyncSession, user_id: int) -> list[str]:
+async def check_and_award_user_badges(session: AsyncSession, user_id: int, event_id: Optional[int] = None) -> list[str]:
     """
     Check all user-type badge definitions and award any newly earned badges.
-    Returns list of newly awarded badge slugs.
+    Returns list of newly awarded badge slugs. `event_id` (batch 16): the
+    event whose registration, check-in, rating or placing set this check off,
+    kept on each new award.
     """
     metrics = await _get_user_metrics(session, user_id)
 
@@ -87,6 +90,7 @@ async def check_and_award_user_badges(session: AsyncSession, user_id: int) -> li
                 user_id=user_id,
                 badge_id=badge_def.id,
                 awarded_at=datetime.now(timezone.utc),
+                event_id=event_id,
             ))
             newly_awarded.append(badge_def.slug)
             logger.info(f"Awarded badge '{badge_def.slug}' to user {user_id}")
@@ -143,7 +147,7 @@ async def _get_club_metrics(session: AsyncSession, club_id: int, wanted: dict | 
 CLUB_METRICS = ("events_hosted", "follower_count", "avg_rating", "total_attendees", "is_verified")
 
 
-async def check_and_award_club_badges(session: AsyncSession, club_id: int) -> list[str]:
+async def check_and_award_club_badges(session: AsyncSession, club_id: int, event_id: Optional[int] = None) -> list[str]:
     """
     Check all club-type badge definitions and award any newly earned badges.
     Returns list of newly awarded badge slugs.
@@ -179,6 +183,7 @@ async def check_and_award_club_badges(session: AsyncSession, club_id: int) -> li
                 club_id=club_id,
                 badge_id=badge_def.id,
                 awarded_at=datetime.now(timezone.utc),
+                event_id=event_id,
             ))
             newly_awarded.append(badge_def.slug)
             logger.info(f"Awarded badge '{badge_def.slug}' to club {club_id}")
@@ -389,15 +394,17 @@ async def get_badge_recipients(session: AsyncSession, badge_id: int, *, limit: i
     recipients = []
     if badge.badge_type == BadgeType.user:
         result = await session.execute(
-            select(UserBadges, Users)
+            # Batch 16: the event that earned it, by its primary key (a page of rows).
+            select(UserBadges, Users, Events.name)
             .join(Users, UserBadges.user_id == Users.id)
+            .outerjoin(Events, Events.id == UserBadges.event_id)
             .where(UserBadges.badge_id == badge_id)
             # Each recipient's picture, loaded for the whole list at once.
             .options(*picture_options())
             .order_by(UserBadges.awarded_at.desc(), UserBadges.id.desc())
             .offset(offset).limit(limit)
         )
-        for ub, user in result.all():
+        for ub, user, event_name in result.all():
             recipients.append({
                 "id": ub.id,
                 "entity_id": user.id,
@@ -407,16 +414,18 @@ async def get_badge_recipients(session: AsyncSession, badge_id: int, *, limit: i
                 "avatar": avatar(user),
                 "reason": ub.reason,
                 "awarded_by": ub.awarded_by,
+                "event_name": event_name,
             })
     else:
         result = await session.execute(
-            select(ClubBadges, Clubs)
+            select(ClubBadges, Clubs, Events.name)
             .join(Clubs, ClubBadges.club_id == Clubs.id)
+            .outerjoin(Events, Events.id == ClubBadges.event_id)
             .where(ClubBadges.badge_id == badge_id)
             .order_by(ClubBadges.awarded_at.desc(), ClubBadges.id.desc())
             .offset(offset).limit(limit)
         )
-        for cb, club in result.all():
+        for cb, club, event_name in result.all():
             recipients.append({
                 "id": cb.id,
                 "entity_id": club.id,
@@ -426,6 +435,7 @@ async def get_badge_recipients(session: AsyncSession, badge_id: int, *, limit: i
                 "avatar": club.logo,
                 "reason": cb.reason,
                 "awarded_by": cb.awarded_by,
+                "event_name": event_name,
             })
 
     return recipients

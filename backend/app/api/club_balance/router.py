@@ -9,7 +9,7 @@ from typing import Literal, Optional
 
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
-from sqlalchemy import func, select
+from sqlalchemy import func, select, text
 
 from app.api.admin_ops.models import ClubPayouts
 from app.api.audit import service as audit
@@ -90,7 +90,34 @@ async def payouts_summary(session: SessionDep, user: AdminAuth) -> dict:
         "commission": await _commission_plans(session),
         # Batch 13 (admin D18/G19); definitions in docs/scale/BATCH13.md.
         **await _platform_fees_and_disputes(session),
+        # Batch 16 (admin M4 tiles): payouts marked sent this India month (the
+        # count behind paid_out_this_month), Razorpay's fees this month in
+        # rupees, and how often the run makes payouts (once a day, RUN_HOUR IST).
+        "payouts_this_month": int(figures.get("paid_out_this_month_payouts") or 0),
+        "fees_this_month": await _fees_this_month(session),
+        "run_cadence": "daily",
     }
+
+
+async def _fees_this_month(session, now: Optional[datetime] = None) -> float:
+    """Razorpay's fees (GST included) on the platform's sales this India
+    month, in rupees: the ledger's fee lines (an estimate until the real fee
+    is read), by when the sale was paid, and their corrections, by when
+    Razorpay's real fee was read (each line's occurred_at); test events
+    left out, as the platform fees are. One range read on
+    ix_club_balance_entries_fee (b16_admin_ix)."""
+    from app.api.club_balance.models import FEE, FEE_ADJUST
+    from app.api.events.test_events import not_test
+
+    now = now or datetime.now(timezone.utc)
+    start = now.astimezone(IST).replace(day=1, hour=0, minute=0, second=0, microsecond=0)
+    total = -int(await session.scalar(
+        select(func.coalesce(func.sum(E.amount_paise), 0))
+        # Written out, not bound, so a cached generic plan still matches the
+        # partial index's predicate.
+        .where(text(f"club_balance_entries.kind IN ('{FEE}', '{FEE_ADJUST}')"), E.occurred_at >= start, not_test(E.event_id))
+    ) or 0)
+    return round(total / 100, 2)
 
 
 #: A dispute Razorpay has not settled yet (ix_payment_disputes_open's statuses).

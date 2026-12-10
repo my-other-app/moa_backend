@@ -467,12 +467,17 @@ def tab_clause(tab: str, user_id: int):
     return _not_spam()
 
 
-def filters(*, topic=None, priority=None, assignee=None, q=None, age_days=None, status=None, person_id=None, now=None) -> list:
+def filters(*, topic=None, priority=None, assignee=None, q=None, age_days=None, status=None, person_id=None, channel=None, now=None) -> list:
     C = SupportCases
     now = now or _now()
     out = []
     if topic:
         out.append(C.topic == topic)
+    if channel:
+        # Batch 16 (admin N1): where the case came in.
+        if channel not in CHANNELS:
+            raise _refuse(422, f"channel is one of {', '.join(CHANNELS)}.", "INVALID_FILTER", {"field": "channel"})
+        out.append(C.channel == channel)
     if priority:
         out.append(C.priority == priority)
     if status:
@@ -509,9 +514,12 @@ async def counts(session, user_id: int) -> dict:
             func.count().filter(tab_clause("open", user_id)),
             func.count().filter(tab_clause("waiting", user_id)),
             func.count().filter(tab_clause("resolved", user_id)),
+            # Batch 16 (admin N1, "3 past their reply time"): past a reply or
+            # resolution due time, as each row's `overdue`; spam left out.
+            func.count().filter(and_(overdue_clause(_now()), _not_spam())),
         ).select_from(C)
     )).one()
-    return dict(zip(("mine", "unassigned", "open", "waiting", "resolved"), (int(v) for v in row)))
+    return dict(zip(("mine", "unassigned", "open", "waiting", "resolved", "overdue"), (int(v) for v in row)))
 
 
 def requester_out(case: SupportCases) -> dict:

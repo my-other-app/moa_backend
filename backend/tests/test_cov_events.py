@@ -97,17 +97,19 @@ async def test_a_rating_checks_the_raters_and_the_clubs_badges(client, rated, mo
 
     seen = []
 
-    async def users(session, user_id):
-        seen.append(("user", user_id))
+    async def users(session, user_id, event_id=None):
+        seen.append(("user", user_id, event_id))
 
-    async def clubs(session, club_id):
-        seen.append(("club", club_id))
+    async def clubs(session, club_id, event_id=None):
+        seen.append(("club", club_id, event_id))
 
     monkeypatch.setattr(badges, "check_and_award_user_badges", users)
     monkeypatch.setattr(badges, "check_and_award_club_badges", clubs)
     r = await client.post(f"{API}/rate/{rated['held'].id}", json={"rating": 4}, headers=rated["h"][0])
     assert r.status_code == 200
-    assert [k for k, _ in seen] == ["user", "club"] and seen[1][1] == rated["club"].id
+    assert [k for k, *_ in seen] == ["user", "club"] and seen[1][1] == rated["club"].id
+    # Batch 16: the rated event is kept on any award it earns.
+    assert seen[0][2] == seen[1][2] == rated["held"].id
 
 
 # ─── The app's event list ─────────────────────────────────────────────────

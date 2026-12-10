@@ -377,6 +377,18 @@ async def list_all_users_admin(
 
     limit = pagination.limit - 1
     page = paginated_response(rows, request=request, schema=AdminUserListResponse, total=total)
+    # Batch 16: each row's events attended, one grouped count for the page's
+    # ids on ix_registrations_user (the person page's rule).
+    if page.items:
+        from app.api.events.models import EventRegistrationsLink as R
+
+        ids = [item.id for item in page.items]
+        attended = dict((await session.execute(
+            select(R.user_id, func.count()).where(R.user_id.in_(ids), R.is_deleted == False, R.is_attended == True)  # noqa: E712
+            .group_by(R.user_id)
+        )).all())
+        for item in page.items:
+            item.events_attended = int(attended.get(item.id, 0))
     # The next page starts after this one's last row, not at an offset.
     if len(rows) > limit:
         params = {k: v for k, v in request.query_params.items() if k != "offset"}

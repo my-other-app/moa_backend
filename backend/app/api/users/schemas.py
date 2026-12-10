@@ -133,6 +133,10 @@ class AdminUserListResponse(UserDetailResponse):
 
     is_active: bool = Field(True)
     admin_role: str | None = Field(None)
+    #: Batch 16 (admin B1/U1): events they were checked in at, by the rule of
+    #: the person page's stats (registrations not removed, is_attended).
+    #: Filled by GET /user/admin/list for the page's rows; null elsewhere.
+    events_attended: int | None = Field(None)
 
     @model_validator(mode="after")
     def _only_admins_have_a_role(self) -> "AdminUserListResponse":

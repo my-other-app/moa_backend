@@ -302,7 +302,10 @@ async def payouts_overview(
         sums["payouts"] += t["payouts"]
     page = rows[offset:offset + limit]
     return {
-        "items": [{"club": _club_out(c), **_figures(t)} for c, t in page],
+        # Batch 16 (admin M4): `notify` is how the club hears of a payout
+        # recorded for it: null, since recording one sends nothing yet. The
+        # Record dialog shows "They're told by email" only for "email".
+        "items": [{"club": _club_out(c), **_figures(t), "notify": None} for c, t in page],
         "total": len(rows),
         "totals": {k: v for k, v in _figures(sums).items() if k != "last_payout_on"},
         "owing_clubs": sum(1 for _, t in rows if t["outstanding"] > 0),

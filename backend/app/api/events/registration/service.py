@@ -696,7 +696,7 @@ async def register_event(
     # Check for new user badges after registration
     try:
         from app.api.badges.service import check_and_award_user_badges
-        await check_and_award_user_badges(session, user_id=data.user_id)
+        await check_and_award_user_badges(session, user_id=data.user_id, event_id=data.event_id)
     except Exception as e:
         logging.getLogger(__name__).error(f"Badge check failed after registration: {e}")
 
@@ -1528,7 +1528,7 @@ async def set_winner(
         try:
             from app.api.badges.service import check_and_award_user_badges
 
-            await check_and_award_user_badges(session, user_id=registration.user_id)
+            await check_and_award_user_badges(session, user_id=registration.user_id, event_id=registration.event_id)
         except Exception as e:
             import logging
 

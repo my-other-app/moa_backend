@@ -847,9 +847,11 @@ async def list_payments(
     sort: str | None = None,
     order: str | None = None,
     source: str | None = None,
+    since=None,
 ):
     """
-    Every payment, for an admin. `source`: "ticket" for payments that paid
+    Every payment, for an admin. `since` (batch 16): an India day; payments
+    made on or after its start (ix_payment_logs_created). `source`: "ticket" for payments that paid
     for a ticket, "store" for those that bought merch (one that did both is
     in each); with it the page's sums (ticket, store) are of the rows found. `sort`: date (the default, newest first),
     amount (largest first) or status; `order` turns it round. `gateway`: "platform" for those paid into
@@ -878,6 +880,10 @@ async def list_payments(
     ).where(PaymentLogs.is_deleted == False)
 
     filters = []
+    if since is not None:
+        from app.core.utils.db_fields import IST
+
+        filters.append(PaymentLogs.created_at >= datetime.combine(since, datetime.min.time(), IST))
     if status:
         filters.append(PaymentLogs.status == status)
     if source == "ticket":

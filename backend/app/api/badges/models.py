@@ -56,6 +56,11 @@ class UserBadges(AbstractSQLModel, TimestampsMixin):
     #: badge was earned on its own.
     reason = Column(String(300), nullable=True)
     awarded_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_user_badges_awarded_by"), nullable=True)
+    #: Batch 16 (admin B1): the event whose registration, check-in, rating or
+    #: placing earned it. Null when given by hand, and for awards from before.
+    #: No foreign key (an event's hard delete would then walk every award
+    #: for it with no index): an award of an event gone reads its name as null.
+    event_id = Column(Integer, nullable=True)
 
     user = relationship("Users", foreign_keys=[user_id])
     badge = relationship("BadgeDefinitions")
@@ -76,6 +81,8 @@ class ClubBadges(AbstractSQLModel, TimestampsMixin):
     awarded_at = Column(DateTime(timezone=True), default=lambda: datetime.now(timezone.utc))
     reason = Column(String(300), nullable=True)
     awarded_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_club_badges_awarded_by"), nullable=True)
+    #: Batch 16 (admin B1): the event whose check-in or rating earned it; null otherwise.
+    event_id = Column(Integer, nullable=True)
 
     club = relationship("Clubs")
     badge = relationship("BadgeDefinitions")

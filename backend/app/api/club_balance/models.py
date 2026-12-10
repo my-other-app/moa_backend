@@ -81,6 +81,8 @@ class ClubBalanceEntries(AbstractSQLModel):
         Index("ix_club_balance_entries_club", "club_id", "id"),
         Index("ix_club_balance_entries_event", "event_id", postgresql_where=text("event_id IS NOT NULL")),
         Index("ix_club_balance_entries_commission", "occurred_at", postgresql_where=text("kind = 'commission'")),
+        # Batch 16: the payouts summary's "fees this month" (b16_admin_ix).
+        Index("ix_club_balance_entries_fee", "occurred_at", postgresql_where=text("kind IN ('fee', 'fee_adjust')")),
         Index("ix_club_balance_entries_payout", "payout_id", postgresql_where=text("payout_id IS NOT NULL")),
         # An estimated fee found again when Razorpay's is read.
         Index("ix_club_balance_entries_payment", "razorpay_payment_id", postgresql_where=text("razorpay_payment_id IS NOT NULL")),

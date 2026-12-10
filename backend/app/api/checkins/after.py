@@ -152,9 +152,9 @@ async def _badges(session, a: Admitted) -> None:
     from app.api.badges.service import check_and_award_club_badges, check_and_award_user_badges
 
     try:
-        await check_and_award_user_badges(session, user_id=a.user_id)
+        await check_and_award_user_badges(session, user_id=a.user_id, event_id=a.event_id)
         if a.club_id:
-            await check_and_award_club_badges(session, club_id=a.club_id)
+            await check_and_award_club_badges(session, club_id=a.club_id, event_id=a.event_id)
     except Exception:  # noqa: BLE001
         await session.rollback()
         logger.exception("badge check failed after check-in for user %s", a.user_id)

@@ -404,12 +404,14 @@ async def list_cases(
     user_id: Optional[int] = Query(None, ge=1, description="Batch 12 (D14): one person's cases, raised by them or linked to them"),
     sort: Optional[str] = Query(None, pattern="^(number|subject|requester|priority|status|created|updated|due)$", description="A column; unset: the tab's own order"),
     order: Optional[str] = Query(None, pattern="^(asc|desc)$"),
+    channel: Optional[str] = Query(None, pattern="^(app|web|dashboard|email|manual)$", description="Batch 16: where the case came in"),
 ):
     """`tab`: mine, unassigned, open, waiting, resolved, all, or spam (mail
     SES called spam, kept out of every other tab). `format=xlsx`: every case
-    the filters match, for the teams and the owners."""
+    the filters match, for the teams and the owners. `counts.overdue`
+    (batch 16): cases past a reply or resolution due time, spam left out."""
     rights = await teams.rights_of(session, admin)
-    f = dict(topic=topic, priority=priority, assignee=assignee, q=q, age_days=age_days, status=status, person_id=user_id)
+    f = dict(topic=topic, priority=priority, assignee=assignee, q=q, age_days=age_days, status=status, person_id=user_id, channel=channel)
     if fmt == "xlsx":
         rights.require("export the cases", support=True, sales=True)
         if tab not in cases.TABS:

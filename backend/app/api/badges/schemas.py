@@ -12,6 +12,8 @@ class BadgeDefinitionResponse(BaseModel):
     badge_type: str
     trigger_metric: str
     threshold: float
+    #: Batch 16 (admin B1): when the badge was made.
+    created_at: Optional[datetime] = None
 
     class Config:
         from_attributes = True
@@ -80,6 +82,9 @@ class BadgeRecipientResponse(BaseModel):
     #: Given by hand (batch 4 D, D27): why, and the admin's id. Null when earned on its own.
     reason: Optional[str] = None
     awarded_by: Optional[int] = None
+    #: Batch 16 (admin B1): the event that earned it (its registration,
+    #: check-in, rating or placing); null when given by hand or from before.
+    event_name: Optional[str] = None
 
     class Config:
         from_attributes = True

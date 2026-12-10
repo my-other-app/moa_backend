@@ -127,6 +127,8 @@ class PaymentLogs(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
         sa.Index("ix_payment_logs_merch", "created_at", postgresql_where=sa.text("merch_amount > 0")),
         # The club balance's sync walks payments changed since it last looked (batch 7).
         sa.Index("ix_payment_logs_updated", "updated_at", "id"),
+        # Batch 16: the admin list's `since` (count and sums) and its newest-first order (b16_admin_ix).
+        sa.Index("ix_payment_logs_created", "created_at", "id", postgresql_where=sa.text("NOT is_deleted")),
     )
 
 

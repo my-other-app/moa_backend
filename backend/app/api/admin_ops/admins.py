@@ -162,6 +162,10 @@ async def list_admins(session: SessionDep, user: AdminAuth) -> dict:
         "owners": sum(1 for a in admins if role_of(a) is AdminRoles.owner and a.is_active),
         "without_two_factor": sum(1 for a in admins if not a.totp_enabled),
         "can_manage": role_of(user) is AdminRoles.owner,
+        # Batch 16 (admin S1): how many admins, and how many hold each role
+        # (every role named, 0 when none), from the rows above: no more reads.
+        "total": len(items),
+        "by_role": {r.value: sum(1 for i in items if i["role"] == r.value) for r in AdminRoles},
     }
 
 
