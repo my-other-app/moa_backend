@@ -59,6 +59,7 @@ PUBLIC_FOLDERS = (
     "avatars/",           # the stock avatars people pick from
     "events/{id}/merch/",  # store and merch photos, shown on the event's store
     "events/live/",       # a live room's logo, background and poll-option pictures (app/api/live/looks.py)
+    "events/games/heroes/",  # Hero Cards art (app/api/games/models.py)
 )
 
 #: What a picture's file name may end in. Never SVG: a picture served from
