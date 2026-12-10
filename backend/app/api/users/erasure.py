@@ -251,6 +251,12 @@ async def anonymise(session, person_ids: list[int]) -> dict:
         counts["quiz_players"] = await _set(
             session, lp, lp.c.registration_id.in_(reg_ids), dict(name=DELETED_NAME), differs=[_not(lp.c.name, DELETED_NAME)],
         )
+        # The address each ticket or certificate mail went to.
+        d, da = _t("deliveries"), _t("delivery_attempts")
+        counts["delivery_addresses"] = await _set(
+            session, da, da.c.delivery_id.in_(select(d.c.id).where(d.c.registration_id.in_(reg_ids))),
+            dict(address=None), differs=[da.c.address.isnot(None)],
+        )
         cs = _t("competition_seekers")
         counts["teammate_asks"] = (await session.execute(delete(cs).where(cs.c.registration_id.in_(reg_ids)))).rowcount or 0
 
