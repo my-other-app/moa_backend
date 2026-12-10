@@ -321,6 +321,8 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
                  postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live', 'closed', 'archived')")),
         # sort=newest and event alerts (batch 6): what can be shown, the latest published first.
         sa.Index("ix_events_shown_published", "published_at", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live')")),
+        # The home page's stats.online_upcoming (batch 19): online events that can be shown, by start.
+        sa.Index("ix_events_shown_online", "event_datetime", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live') AND is_online")),
         # sort=popular: what can be shown, the most popular first (discover.popularity).
         sa.Index("ix_events_shown_popular", sa.text("popularity DESC"), "event_datetime", "id", postgresql_where=sa.text("NOT is_deleted AND status IN ('published', 'live')")),
         # The rows whose map link may still give a point, least recently tried first (geo.missing).

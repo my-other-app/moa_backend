@@ -478,7 +478,8 @@ async def test_home_from_a_place(client, session, world):
     # Cities are places on the map, not venue names: Koramangala's hub is in
     # Bengaluru and the palace grounds in Mysuru; "Lab 1", "Lab 2", "Lab 3" and
     # "Town Hall" have no point and are no city (they were four of six before).
-    assert home["stats"] == {"upcoming_events": 5, "clubs": 2, "cities": 2}
+    # Batch 19: one upcoming public online event (Remote Rust Workshop).
+    assert home["stats"] == {"upcoming_events": 5, "clubs": 2, "cities": 2, "online_upcoming": 1}
 
 
 async def test_home_without_a_place(client, world):

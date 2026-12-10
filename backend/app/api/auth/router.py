@@ -20,6 +20,8 @@ from app.api.auth.schemas import (
     AuthTokenData,
     AuthUser,
     EmailCodeSent,
+    EmailLoginCodeRequest,
+    EmailLoginRequest,
     EmailVerified,
     EmailVerifyRequest,
     PasswordForgotRequest,
@@ -710,6 +712,66 @@ async def reset_password(
     await security.place_later(session, security.client_ip(request))
     _set_auth_cookies(request, response, token.access_token, token.refresh_token)
     return token
+
+
+@router.post("/email/login-code", status_code=204, summary="Email a sign-in code (no password)")
+# Per caller address; per address, once a minute and ten a day (login_code.py).
+@limiter.limit("5/minute;30/hour", key_func=_caller_address)
+async def email_login_code(
+    request: Request,
+    body: EmailLoginCodeRequest,
+    background: BackgroundTasks,
+) -> Response:
+    """
+    Batch 19. Always 204, at once, whatever the address: it never says
+    whether there is an account. After the response a six-digit code goes to
+    the address, good for ten minutes and five wrong tries; a new one
+    replaces any before it; at most one a minute and ten a day per address
+    (past that nothing goes). An address with no account gets a code too:
+    POST /auth/email/login with it makes the account.
+    """
+    from app.api.auth import login_code
+
+    background.add_task(login_code.request_code, body.email)
+    return Response(status_code=status.HTTP_204_NO_CONTENT, background=background)
+
+
+@router.post("/email/login", summary="Sign in (or sign up) with the code from the email")
+@limiter.limit("10/minute;60/hour", key_func=_caller_address)
+async def email_login(
+    request: Request,
+    response: Response,
+    body: EmailLoginRequest,
+    session: SessionDep,
+) -> Token:
+    """
+    Batch 19. The address and the code: the same tokens (and cookies) as
+    `/auth/token`. An address with no app account gets one (no password,
+    the address verified); guests booked under the address are folded in,
+    as after Google sign-in. A wrong code -- or an address with no live code
+    -- is a 400 CODE_INVALID with `errors.attempts_left`; the fifth wrong try
+    kills the code (CODE_LOCKED); an old, used or replaced one is
+    CODE_EXPIRED. Two-factor accounts also need `totp_code` (TOTP_REQUIRED /
+    TOTP_INVALID, 401). Suspended: 403 ACCOUNT_SUSPENDED.
+    """
+    from app.api.auth import login_code
+    from app.api.security import service as security
+
+    address = login_code.normalise(body.email)
+    await _refuse_if_locked(session, request, identifier=address, method=login_code.METHOD)
+    try:
+        await login_code.check(session, email=address, code=body.code)
+    except CustomHTTPException as exc:
+        if exc.error_code in ("CODE_INVALID", "CODE_LOCKED"):
+            await security.record(session, request=request, identifier=address, user=None, method=login_code.METHOD, result="wrong_code")
+            await session.commit()
+        raise
+    user, created = await login_code.account_for(session, email=address, full_name=body.full_name, request=request)
+    await session.commit()
+    await session.refresh(user)
+    return await _account_signed_in(
+        session, request, response, user, identifier=address, method=login_code.METHOD, totp_code=body.totp_code,
+    )
 
 
 @router.post("/change-password", summary="Change user password")

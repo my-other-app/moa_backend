@@ -137,24 +137,21 @@ async def club_world(client, session, make_club, make_event, make_user, make_reg
     return {"club": club, "event": event, "a": a, "b": b, "h": auth_header(await mint_token(owner))}
 
 
-def _link(mail: dict) -> str:
-    return mail["headers"]["List-Unsubscribe"].strip("<>")
-
-
-async def test_an_announcement_carries_one_click_unsubscribe_and_later_ones_skip_that_person(client, session, club_world, outbox, background):  # noqa: F811
+async def test_the_unsubscribe_link_works_and_announcements_to_registrants_stay_transactional(client, session, club_world, outbox, background):  # noqa: F811
+    """Batch 19 fix: an announcement to an event's registrants is logistics:
+    no link, and it still reaches someone who unsubscribed from the club."""
     w = club_world
     body = {"subject": "Hall B tonight", "body": "Hello {{first_name}}, see you there.", "audience": {"who": "ALL", "roles": []}, "clientRef": str(uuid.uuid4())}
     r = await client.post(f"{API}/events/{w['event'].id}/messages", json=body, headers=w["h"])
     assert r.status_code == 200, r.text
     await _settle()
     assert len(outbox["sent"]) == 2
-    mail = next(m for m in outbox["sent"] if m["recipients"] == [w["a"].email])
-    link = _link(mail)
-    assert mail["headers"]["List-Unsubscribe-Post"] == "List-Unsubscribe=One-Click"
-    assert "Unsubscribe" in mail["html"] and link.replace("&", "&amp;") in mail["html"] and link in mail["text"]
-    # No address in the link.
-    assert w["a"].email not in link and "@" not in link
+    assert all(not (m.get("headers") or {}).get("List-Unsubscribe") for m in outbox["sent"])
+    assert all("Unsubscribe" not in m["html"] for m in outbox["sent"])
 
+    # The link a follower email carries (the digest's, batch 19).
+    link = optouts.url(w["club"].id, w["a"].email, event_id=w["event"].id)
+    assert w["a"].email not in link and "@" not in link
     u = urlparse(link)
     path = f"{u.path}?{u.query}"
     # Opening the page changes nothing (a link scanner).
@@ -169,25 +166,14 @@ async def test_an_announcement_carries_one_click_unsubscribe_and_later_ones_skip
     assert len(rows) == 1 and rows[0].source == "one_click" and rows[0].event_id == w["event"].id
     assert rows[0].email_hash == optouts.email_hash(w["a"].email.upper())
 
-    # The next announcement skips them; the other guest still gets it.
+    # The next announcement still reaches them: it is about the event they hold a ticket for.
     outbox["sent"].clear()
     body["clientRef"] = str(uuid.uuid4())
     r = await client.post(f"{API}/events/{w['event'].id}/messages", json=body, headers=w["h"])
     await _settle()
-    assert [m["recipients"] for m in outbox["sent"]] == [[w["b"].email]]
-    skipped = await session.scalar(select(MessageDeliveries.error).where(
-        MessageDeliveries.message_id == uuid.UUID(r.json()["id"]), MessageDeliveries.registration_id == w["a"].id))
-    assert skipped == optouts.SKIP_REASON
-
-    # A journey email is transactional: it still goes to them, with no link.
-    outbox["sent"].clear()
-    journey = (await client.get(f"{API}/events/{w['event'].id}/emails", headers=w["h"])).json()
-    pre = next(s for s in journey["journey"] if s["stage"] == "PRE_EVENT")["template"]
-    sent = await client.post(f"{API}/events/{w['event'].id}/emails/{pre['id']}/send", json={}, headers=w["h"])
-    assert sent.status_code == 200, sent.text
-    await _settle()
     assert sorted(m["recipients"][0] for m in outbox["sent"]) == sorted([w["a"].email, w["b"].email])
-    assert all(not (m.get("headers") or {}).get("List-Unsubscribe") for m in outbox["sent"])
+    assert not await session.scalar(select(MessageDeliveries.error).where(
+        MessageDeliveries.message_id == uuid.UUID(r.json()["id"]), MessageDeliveries.registration_id == w["a"].id))
 
     # Undo, from the page.
     undone = await client.post(f"{u.path}/undo?{u.query}")

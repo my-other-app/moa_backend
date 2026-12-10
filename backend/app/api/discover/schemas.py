@@ -148,6 +148,8 @@ class Stats(BaseModel):
     # Places events were held, a venue within 25 km of another counted as the
     # same city (stats.py); events with no point on the map are not counted.
     cities: int
+    #: Batch 19: upcoming public online events (the home page's "Online" chip).
+    online_upcoming: Optional[int] = None
 
 
 class Home(BaseModel):

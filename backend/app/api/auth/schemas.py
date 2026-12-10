@@ -1,5 +1,5 @@
 from datetime import datetime
-from typing import Literal
+from typing import Literal, Optional
 
 from pydantic import field_validator, BaseModel, Field
 from app.core.response.base_model import CustomBaseModel
@@ -160,6 +160,24 @@ class EmailVerified(CustomBaseModel):
 
 class PasswordForgotRequest(CustomBaseModel):
     email: str = Field(..., min_length=1, max_length=254, description="The account's email address")
+
+
+class EmailLoginCodeRequest(CustomBaseModel):
+    """Batch 19: ask for a sign-in code. The answer is 204 whatever the address."""
+
+    email: str = Field(..., min_length=1, max_length=254, description="The address to send the code to")
+
+
+class EmailLoginRequest(CustomBaseModel):
+    """Batch 19: sign in (or sign up) with the code from the email."""
+
+    email: str = Field(..., min_length=1, max_length=254)
+    code: str = Field(..., min_length=1, max_length=20, description="The six-digit code from the email")
+    #: Optional: the new account's name, when the address has no account yet
+    #: (else the part of the address before the @).
+    full_name: Optional[str] = Field(None, max_length=100)
+    #: An account with two-factor on needs its authenticator code, as on /auth/token.
+    totp_code: Optional[str] = Field(None, max_length=20)
 
 
 class PasswordForgotResponse(CustomBaseModel):

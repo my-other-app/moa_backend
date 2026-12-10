@@ -152,7 +152,11 @@ async def create_user(
     password: str | None = None,
     provider: str = "email",
     user_type: UserTypes = UserTypes.app_user,
+    *,
+    passwordless: bool = False,
 ):
+    """`passwordless`: an email account made by a sign-in code (batch 19,
+    app/api/auth/login_code.py); it has no password until it sets one."""
     # Guests may share an address or a phone; every other kind may not.
     if user_type != UserTypes.guest:
         # An address taken in another case ("Ravi@x" against "ravi@x") is
@@ -183,7 +187,7 @@ async def create_user(
     if getattr(provider, "value", provider) in ADDRESS_CHECKING_PROVIDERS:
         # Google and Apple checked the address before handing it over.
         user_obj.email_verified_at = datetime.now(timezone.utc)
-    if user_type != UserTypes.guest and provider == "email":
+    if user_type != UserTypes.guest and provider == "email" and not (passwordless and not password):
         if not password:
             raise CustomHTTPException(400, "Password is required")
         user_obj.password = await get_password_hash_async(user_obj.password)

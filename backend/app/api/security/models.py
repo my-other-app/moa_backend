@@ -22,8 +22,8 @@ class SignInAttempts(AbstractSQLModel, TimestampsMixin):
     identifier = Column(String(120), nullable=True, index=True)
     ip_address = Column(String(45), nullable=True, index=True)
     user_agent = Column(String(255), nullable=True)
-    method = Column(String(20), nullable=False)  # password | google | apple
-    result = Column(String(30), nullable=False)  # signed_in | wrong_password | totp_required | totp_invalid | blocked
+    method = Column(String(20), nullable=False)  # password | google | apple | email_code | password_reset
+    result = Column(String(30), nullable=False)  # signed_in | wrong_password | wrong_code | totp_required | totp_invalid | blocked
     session_id = Column(UUID(as_uuid=True), nullable=True)
     place = Column(String(120), nullable=True)
 

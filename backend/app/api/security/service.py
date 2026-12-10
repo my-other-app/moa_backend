@@ -36,7 +36,7 @@ LOCK_WINDOW = timedelta(minutes=15)
 # addresses never trips the per-address lock.
 ACCOUNT_MAX_FAILED = 20
 ACCOUNT_WINDOW = timedelta(hours=1)
-FAILED_RESULTS = ("wrong_password", "totp_invalid")
+FAILED_RESULTS = ("wrong_password", "totp_invalid", "wrong_code")
 NEW_DEVICE_MEMORY = timedelta(days=90)
 PLACE_TTL = timedelta(days=30)
 

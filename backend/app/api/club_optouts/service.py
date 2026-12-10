@@ -1,14 +1,16 @@
-"""Unsubscribing from a club's marketing-style emails (batch 18, owner decision 10 Dec).
+"""Unsubscribing from a club's marketing emails (batch 18; batch 19 fix, owner decision 11 Dec).
 
-Which emails: MARKETING_MESSAGE_KINDS. Today that is a message an event's
-team typed in the composer and sent (an announcement, `Messages.kind =
-BROADCAST`). Every other email is transactional and carries no link and
-is always sent: the ticket (invite), the journey emails (the day before,
-the reminder, the online reminder, the thank-you), the registration review
-emails, receipts, and a designed CUSTOM email sent to an event's
-registrants. The owner's rule: a custom event email is marketing when it
-goes to followers rather than registrants, and no email goes to followers
-today. Change the set to move a kind.
+Which emails: who an email goes to decides it, not what kind of message it is.
+- To an event's registrants or guests (or its review queue): logistics
+  ("Room changed to B2"), always delivered, no link, no opt-out check. That
+  covers every event message: a typed announcement (BROADCAST), a designed
+  CUSTOM email, the ticket, the journey emails (the day before, the reminder,
+  the online reminder, the thank-you), the registration review emails,
+  receipts and test sends.
+- To a club's followers (people who follow the club and are not registrants
+  of the event): marketing. Today that is the daily follower digest
+  (app/api/clubs/digest.py). It carries the club's link and is held to the
+  opt-outs. A follower send added later calls `is_marketing(audience=FOLLOWERS)`.
 
 Such an email carries:
 - a footer line with the link (the page asks first, so a link scanner
@@ -21,9 +23,9 @@ The link is signed (app.core.mail.links) over the club, the address's hash,
 the event and the message, so it can't be pointed at another person or club.
 The address itself is never in the link or the table: only its hash.
 
-Respected at every later send of those kinds: the send's worker checks the
-person's row (one read on uq_club_email_optouts_person) before writing, and
-the delivery is skipped with "unsubscribed from this club's updates".
+Respected at every later marketing send: the sender checks the person's row
+(one read on uq_club_email_optouts_person) before writing, and the club is
+left out ("unsubscribed from this club's updates").
 """
 from __future__ import annotations
 
@@ -38,16 +40,23 @@ from app.api.club_optouts.models import ClubEmailOptOuts
 from app.config import settings
 from app.core.mail import links
 
-#: Messages.kind values that are marketing-style (see the module's notes).
-MARKETING_MESSAGE_KINDS = frozenset({"BROADCAST"})
+#: Who a club email goes to (see the module's notes).
+REGISTRANTS = "registrants"
+FOLLOWERS = "followers"
+#: Audiences whose emails are marketing.
+MARKETING_AUDIENCES = frozenset({FOLLOWERS})
+#: Messages.kind values that are marketing whatever the audience: none. Batch
+#: 18 had BROADCAST here; an announcement to registrants is logistics (batch 19).
+MARKETING_MESSAGE_KINDS: frozenset = frozenset()
 #: Why a delivery was skipped.
 SKIP_REASON = "unsubscribed from this club's updates"
 SOURCES = ("link", "one_click")
 
 
-def is_marketing(message_kind) -> bool:
-    """Whether a message of this kind (a MessageKind or its value) carries the link and is held to the opt-outs."""
-    return getattr(message_kind, "value", message_kind) in MARKETING_MESSAGE_KINDS
+def is_marketing(message_kind=None, *, audience: str = REGISTRANTS) -> bool:
+    """Whether an email to this audience (and of this Messages.kind, when it
+    is one) carries the link and is held to the opt-outs."""
+    return audience in MARKETING_AUDIENCES or getattr(message_kind, "value", message_kind) in MARKETING_MESSAGE_KINDS
 
 
 def email_hash(address: Optional[str]) -> str:

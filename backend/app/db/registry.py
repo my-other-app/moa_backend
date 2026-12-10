@@ -58,6 +58,8 @@ from app.api.event_faq import models as _event_faq_models  # noqa: F401
 from app.api.event_alerts import models as _event_alerts_models  # noqa: F401
 # Unsubscribes from clubs' marketing-style emails (batch 18, app/api/club_optouts).
 from app.api.club_optouts import models as _club_optouts_models  # noqa: F401
+# The daily follower digest's record (batch 19, app/api/follower_digest).
+from app.api.follower_digest import models as _follower_digest_models  # noqa: F401
 # Agreements to events' guidelines (app/api/guidelines).
 from app.api.guidelines import models as _guidelines_models  # noqa: F401
 # "Download my data" requests (app/api/data_exports).

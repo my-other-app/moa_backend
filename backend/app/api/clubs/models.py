@@ -228,6 +228,9 @@ class ClubUsersLink(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
             "ix_club_users_followers", "club_id", sa.text("created_at DESC"), sa.text("id DESC"),
             postgresql_where=sa.text("is_following AND NOT is_deleted"),
         ),
+        # A club's followers a page at a time by person (the daily follower
+        # digest's planner, batch 19, app/api/follower_digest).
+        sa.Index("ix_club_users_link_following", "club_id", "user_id", postgresql_where=sa.text("is_following AND NOT is_deleted")),
     )
 
 

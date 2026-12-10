@@ -1904,13 +1904,25 @@ async def _for_viewer(session, shared_threads: list[dict], viewer_id: Optional[i
 # ─── Home ────────────────────────────────────────────────────────────────
 
 
-async def stats(session, upcoming: int, now: Optional[datetime] = None) -> dict:
+async def online_upcoming(session, now: datetime, since: datetime) -> int:
+    """Batch 19: upcoming public online events, the home page's "Online" chip.
+    A range count on ix_events_shown_online."""
+    return int(await session.scalar(
+        select(func.count()).select_from(Events).join(Clubs, Clubs.id == Events.club_id)
+        .where(*_visible_where(now, since), Events.is_online == True)  # noqa: E712
+    ) or 0)
+
+
+async def stats(session, upcoming: int, now: Optional[datetime] = None, *, online: Optional[int] = None) -> dict:
     now = now or now_utc()
     clubs = await session.scalar(select(func.count(Clubs.id)).where(*_club_visible()))
     # Every place an event was ever held: a distinct count over all of them,
     # kept in a small table and counted again in the background (stats.py).
     cities = await site_stats.cities(session, now)
-    return dict(upcoming_events=upcoming, clubs=int(clubs or 0), cities=cities)
+    out = dict(upcoming_events=upcoming, clubs=int(clubs or 0), cities=cities)
+    if online is not None:
+        out["online_upcoming"] = online
+    return out
 
 
 async def _home_shared(session, now: datetime, since: datetime) -> dict:
@@ -1939,7 +1951,7 @@ async def _home_shared(session, now: datetime, since: datetime) -> dict:
         categories=await categories(session, now, only_upcoming=True, since=since, counts=counts),
         clubs=await club_cards(session, top_clubs, now, since=since),
         threads=await threads._shape(session, posts, by_id, None),
-        stats=await stats(session, sum(counts.values()), now),
+        stats=await stats(session, sum(counts.values()), now, online=await online_upcoming(session, now, since)),
     )
 
 

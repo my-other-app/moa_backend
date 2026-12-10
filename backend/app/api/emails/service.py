@@ -940,8 +940,9 @@ class _MessageRun:
     kind: Optional[str] = None
     terms: Optional[quota.Terms] = None
     quota_terms: dict = field(default_factory=dict)
-    #: Batch 18: a marketing-style email (app/api/club_optouts): it carries the
-    #: unsubscribe link and skips people who unsubscribed from the club.
+    #: A marketing email (app/api/club_optouts): it carries the unsubscribe
+    #: link and skips people who unsubscribed from the club. Since batch 19 no
+    #: event message is (they go to registrants); kept for a follower send.
     marketing: bool = False
     #: Batch 18: an online event's reminder (app/api/events/online_reminder.py):
     #: each guest's ticket is checked again as it goes.
@@ -997,7 +998,8 @@ async def _message_run(db: pipeline.Db, message_id) -> Optional[_MessageRun]:
             subject=msg.subject or "", design=EmailDesign.model_validate(msg.design or {}),
             attachments=EmailAttachments.model_validate(msg.attachments or {}), brand=await brand_primary(s, event), logo_url=logo_url_of(event),
             kind=quota_kind(msg, template) if event.club_id is not None else None,
-            marketing=event.club_id is not None and optouts.is_marketing(msg.kind),
+            # An event's messages go to its registrants or review queue: logistics (batch 19).
+            marketing=event.club_id is not None and optouts.is_marketing(msg.kind, audience=optouts.REGISTRANTS),
             online_reminder=template is not None and template.stage is EmailStage.REMINDER and bool(getattr(event, "is_online", False)),
         )
 
@@ -1526,6 +1528,19 @@ async def online_reminders(session, now: Optional[datetime] = None) -> int:
         return 0
 
 
+async def follower_digests(session, now: Optional[datetime] = None) -> Optional[dict]:
+    """Batch 19: the day's follower digest planned, once a day from 09:00 in
+    India (app/api/follower_digest). A failure is logged, never the sweep's."""
+    from app.api.follower_digest import service as digest
+
+    try:
+        return await digest.plan_if_due(session, now)
+    except Exception:  # noqa: BLE001
+        logger.exception("the follower digest could not be planned")
+        await session.rollback()
+        return None
+
+
 async def resume(session, now: Optional[datetime] = None) -> dict:
     """Everything left half-done by a process that stopped: deliveries and
     messages. (The after-commit mails that must go are jobs now, and a job
@@ -1564,6 +1579,9 @@ async def sweep_loop(interval: int = 60) -> None:
                         o = await online_reminders(session)
                         if o:
                             logger.info("email sweep queued %d online reminder(s)", o)
+                        d = await follower_digests(session)
+                        if d:
+                            logger.info("email sweep planned the follower digest for %s", d["day"])
                         w = await whatsapp_reminders(session)
                         if w:
                             logger.info("email sweep queued %d WhatsApp reminder(s)", w)

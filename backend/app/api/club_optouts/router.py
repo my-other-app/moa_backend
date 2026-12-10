@@ -6,6 +6,12 @@
   POSTs here too, with the body "List-Unsubscribe=One-Click".
 - POST /unsubscribe/club/undo?…: the page's Undo, with the same signature.
 
+Batch 19, the follower digest's one-click link (List-Unsubscribe), which
+covers every club the digest listed:
+- GET  /unsubscribe/digest?d&h&t: the page; changes nothing.
+- POST the same: unsubscribes from each of those clubs.
+- POST /unsubscribe/digest/undo?…: subscribes again to each.
+
 A bad or altered link gets a page saying so, never an error.
 """
 import html
@@ -16,6 +22,8 @@ from fastapi.responses import HTMLResponse
 from sqlalchemy import select
 
 from app.api.club_optouts import service
+# Imported here so its jobs are registered wherever the app is (the API and the worker).
+from app.api.follower_digest import service as digest
 from app.api.clubs.models import Clubs
 from app.api.events.models import Events
 from app.core.rate_limit import limiter
@@ -97,3 +105,62 @@ async def undo(
         return _page(*BAD)
     await service.resubscribe(session, c, h)
     return _page("You're subscribed again", f"You'll get {name}'s announcements and updates by email again.")
+
+
+# ─── The follower digest's link (batch 19) ──────────────────────────────
+
+
+def _names(clubs: list[dict]) -> str:
+    names = [c.get("name") or "a club" for c in clubs]
+    return names[0] if len(names) == 1 else ", ".join(names[:-1]) + " and " + names[-1]
+
+
+async def _digest_clubs(session, d: int, h: str, t: str) -> list[dict]:
+    if not digest.digest_token_ok(d, h, t):
+        return []
+    return await digest.clubs_of(session, d)
+
+
+@router.get("/digest", summary="The follower digest's unsubscribe page", response_class=HTMLResponse, include_in_schema=False)
+@limiter.limit("60/minute")
+async def digest_page(request: Request, session: SessionDep, d: int = Query(...), h: str = Query(..., max_length=64),
+                      t: str = Query(..., max_length=64)) -> HTMLResponse:
+    clubs = await _digest_clubs(session, d, h, t)
+    if not clubs:
+        return _page(*BAD)
+    names = _names(clubs)
+    return _page(
+        f"Stop emails from {names}?",
+        f"You won't get updates from {names} by email any more. Your tickets, reminders and receipts still come.",
+        form=f"{request.url.path}?{_query(request)}", button="Unsubscribe",
+    )
+
+
+@router.post("/digest", summary="Unsubscribe from every club in a follower digest (one-click too)", response_class=HTMLResponse, include_in_schema=False)
+@limiter.limit("60/minute")
+async def digest_unsubscribe(request: Request, session: SessionDep, d: int = Query(...), h: str = Query(..., max_length=64),
+                             t: str = Query(..., max_length=64)) -> HTMLResponse:
+    clubs = await _digest_clubs(session, d, h, t)
+    if not clubs:
+        return _page(*BAD)
+    one_click = "List-Unsubscribe=One-Click" in (await request.body()).decode("utf-8", "replace")
+    for c in clubs:
+        await service.unsubscribe(session, int(c["club_id"]), h, source="one_click" if one_click else "link")
+    names = _names(clubs)
+    return _page(
+        "You're unsubscribed",
+        f"{names} won't send you updates by email any more. Your tickets, reminders and receipts still come.",
+        form=f"{request.url.path}/undo?{_query(request)}", button="Undo", note="Unsubscribed by mistake? Undo it here.",
+    )
+
+
+@router.post("/digest/undo", summary="Undo a follower digest unsubscribe", response_class=HTMLResponse, include_in_schema=False)
+@limiter.limit("30/minute")
+async def digest_undo(request: Request, session: SessionDep, d: int = Query(...), h: str = Query(..., max_length=64),
+                      t: str = Query(..., max_length=64)) -> HTMLResponse:
+    clubs = await _digest_clubs(session, d, h, t)
+    if not clubs:
+        return _page(*BAD)
+    for c in clubs:
+        await service.resubscribe(session, int(c["club_id"]), h)
+    return _page("You're subscribed again", f"You'll get updates from {_names(clubs)} by email again.")
