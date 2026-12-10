@@ -53,6 +53,8 @@ AUTH_RETENTION = 773_130
 SEARCH_SYNC = 773_140
 #: The kept documents' daily expiry (app/api/events/doc_cache_sweep.py).
 DOC_CACHE_SWEEP = 773_151
+#: The certificate samples' daily expiry (batch 13, same module).
+SAMPLE_CACHE_SWEEP = 773_153
 #: Clubs' own WhatsApp numbers: quality checks and retention (app/api/club_whatsapp/sweep.py).
 CLUB_WHATSAPP_SWEEP = 773_160
 #: Clubs' mailboxes: plan lapses, retention, old addresses (app/api/club_mailbox/sweep.py).

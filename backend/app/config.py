@@ -667,6 +667,10 @@ class AppConfig(BaseSettings):
     # An admin alert when more than this percentage of what the sweep finds
     # under docs/ is not a kept document (and so is left alone).
     DOC_CACHE_SKIP_ALERT_PERCENT: float = 5.0
+    # Batch 13: the certificate editor's samples under samples/ older than
+    # this many days are deleted once a day (doc_cache_sweep.run_samples_if_due);
+    # the editor draws one again when asked. 0: never.
+    SAMPLE_CACHE_DAYS: int = 30
 
     # The public site's own server (app/core/site.py). It reads the API from
     # a few of Vercel's shared addresses; a request carrying

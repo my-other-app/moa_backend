@@ -52,6 +52,10 @@ logger = logging.getLogger(__name__)
 
 SWEEP_LOCK = lock_keys.DOC_CACHE_SWEEP
 JOB = "doc-cache-sweep"
+#: Batch 13: the certificate editor's samples (certificates/sample.py), the
+#: same way under samples/ at APP_SAMPLE_CACHE_DAYS, on a lock of their own.
+SAMPLE_LOCK = lock_keys.SAMPLE_CACHE_SWEEP
+SAMPLE_JOB = "sample-cache-sweep"
 EVERY = timedelta(days=1)
 #: After a process starts, and then how often it looks whether a day has passed.
 FIRST_LOOK_SECONDS = 600
@@ -72,6 +76,23 @@ KEPT = re.compile(
     r"/\d{1,9}-[0-9a-f]{24}"
     r"\.(?:" + "|".join(map(re.escape, EXTENSIONS)) + r")$"
 )
+
+
+#: A kept sample's key, after the samples/ prefix: exactly what certificates/sample.py's _keys writes.
+SAMPLE_KEPT = re.compile(r"^certificate/\d{1,12}/\d{1,9}-[0-9a-f]{24}\.(?:png|json)$")
+
+
+def sample_root() -> str:
+    """`{APP_S3_BASE_PATH}/samples/`."""
+    return prefix("samples")
+
+
+def sample_kind_of(key: str, base: Optional[str] = None) -> Optional[str]:
+    """"certificate" when `key` is a kept sample's key, else None."""
+    base = base if base is not None else sample_root()
+    if not key.startswith(base):
+        return None
+    return "certificate" if SAMPLE_KEPT.match(key[len(base):]) else None
 
 
 def root() -> str:
@@ -117,11 +138,15 @@ async def _delete(client, keys: list[str]) -> tuple[int, list]:
     return len(keys) - len(errors), errors
 
 
-async def sweep(*, days: int, max_delete: int, now: Optional[datetime] = None, client=None, pause: Optional[float] = None) -> dict:
-    """Delete the kept documents last written more than `days` ago, at most `max_delete`."""
+async def sweep(*, days: int, max_delete: int, now: Optional[datetime] = None, client=None, pause: Optional[float] = None,
+                base: Optional[str] = None, matcher=None) -> dict:
+    """Delete the kept documents last written more than `days` ago, at most
+    `max_delete`. `base` and `matcher` (batch 13): another cache's prefix and
+    key shape (the samples'); docs/ and kind_of by default."""
     now = now or datetime.now(timezone.utc)
     cutoff = now - timedelta(days=days)
-    base = root()
+    base = base or root()
+    matcher = matcher or kind_of
     client = client or objects.client()
     pause = PAUSE_SECONDS if pause is None else pause
     done = {
@@ -153,7 +178,7 @@ async def sweep(*, days: int, max_delete: int, now: Optional[datetime] = None, c
             if not key.startswith(base):
                 done["outside"] += 1  # never asked for; never touched
                 continue
-            if kind_of(key, base) is None:
+            if matcher(key, base) is None:
                 done["unknown"] += 1
                 if len(done["unknown_samples"]) < SAMPLES:
                     done["unknown_samples"].append(key)
@@ -181,10 +206,10 @@ def worth_an_alert(done: dict) -> bool:
     return done.get("listed", 0) >= ALERT_MIN_OBJECTS and done.get("unknown_percent", 0) > float(settings.DOC_CACHE_SKIP_ALERT_PERCENT)
 
 
-async def _record(session, **values) -> None:
+async def _record(session, name: str = JOB, **values) -> None:
     from app.api.models import ScheduledRuns
 
-    stmt = pg_insert(ScheduledRuns.__table__).values(name=JOB, **values)
+    stmt = pg_insert(ScheduledRuns.__table__).values(name=name, **values)
     await session.execute(stmt.on_conflict_do_update(index_elements=["name"], set_=values))
     await session.commit()
 
@@ -226,6 +251,31 @@ async def run_if_due(session, now: Optional[datetime] = None, *, client=None, pa
     return done
 
 
+async def run_samples_if_due(session, now: Optional[datetime] = None, *, client=None, pause: Optional[float] = None) -> Optional[dict]:
+    """Batch 13: the certificate samples last written more than
+    APP_SAMPLE_CACHE_DAYS ago (30; 0 turns it off), once a day, one process.
+    A sample is drawn again the next time the editor asks for it."""
+    from app.api.models import ScheduledRuns
+
+    days = int(settings.SAMPLE_CACHE_DAYS or 0)
+    if days <= 0:
+        return None
+    now = now or datetime.now(timezone.utc)
+    async with singleton(session, SAMPLE_LOCK) as mine:
+        if not mine:
+            return None
+        last = await session.scalar(select(ScheduledRuns.started_at).where(ScheduledRuns.name == SAMPLE_JOB))
+        if last is not None and now - _aware(last) < EVERY:
+            return None
+        await _record(session, SAMPLE_JOB, started_at=now, finished_at=None)
+        done = await sweep(days=days, max_delete=max(0, int(settings.DOC_CACHE_MAX_DELETE_PER_RUN)), now=now, client=client, pause=pause,
+                           base=sample_root(), matcher=sample_kind_of)
+        await _record(session, SAMPLE_JOB, finished_at=datetime.now(timezone.utc), result=done)
+    logger.info("sample cache sweep: %d deleted (%d bytes) of %d samples over %d days old; %d newer, %d other keys left alone, %d errors",
+                done["deleted"], done["deleted_bytes"], done["documents"], days, done["newer"], done["unknown"], done["errors"])
+    return done
+
+
 async def sweep_loop() -> None:
     """For the life of the process; the work on one process a day."""
     from app.api.deliveries import service as deliveries
@@ -240,4 +290,12 @@ async def sweep_loop() -> None:
             raise
         except Exception:  # noqa: BLE001
             logger.exception("doc cache sweep failed")
+        try:
+            if int(settings.SAMPLE_CACHE_DAYS or 0) > 0:
+                async with deliveries.session_scope() as session:
+                    await run_samples_if_due(session)
+        except asyncio.CancelledError:
+            raise
+        except Exception:  # noqa: BLE001
+            logger.exception("sample cache sweep failed")
         await asyncio.sleep(LOOK_EVERY_SECONDS)

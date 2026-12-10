@@ -153,6 +153,7 @@ def watch(monkeypatch, engine, target: tuple[str, str], key, seen: list, stub: A
 
 def _doc_cache_on(monkeypatch):
     monkeypatch.setattr(settings, "DOC_CACHE_DAYS", 90)
+    monkeypatch.setattr(settings, "SAMPLE_CACHE_DAYS", 0)  # batch 13's samples pass has its own test
 
 
 def _account_sweep_tick(monkeypatch):
