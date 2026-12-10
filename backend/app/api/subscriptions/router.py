@@ -511,7 +511,33 @@ async def sync_plan(
 
 @admin_router.get("/subscriptions/totals", summary="MRR and subscription counts (admin)")
 async def subscription_totals(session: SessionDep, user: AdminAuth) -> SubscriptionTotals:
-    return await service.mrr_totals(session)
+    from app.api.admin_console import trials
+
+    out = await service.mrr_totals(session)
+    out["needs_attention"] = int(out["past_due"]) + await trials.without_card(session, 7)
+    return out
+
+
+async def _attempts(session, subscription_ids: list[int]) -> dict:
+    """Batch 20 group B (M3): {subscription id: (failed since the last good
+    charge, the latest failure)} for a page, one grouped read on the
+    charges' subscription index."""
+    from app.api.subscriptions.models import ChargeStatus, SubscriptionCharges as C
+
+    if not subscription_ids:
+        return {}
+    from sqlalchemy.orm import aliased
+
+    G = aliased(C)
+    failed = C.status == ChargeStatus.failed.value
+    good = (select(func.max(G.charged_at)).where(G.subscription_id == C.subscription_id, G.status != ChargeStatus.failed.value)
+            .correlate(C).scalar_subquery())
+    rows = await session.execute(
+        select(C.subscription_id, func.count(), func.max(C.charged_at))
+        .where(C.subscription_id.in_(subscription_ids), failed, (good.is_(None)) | (C.charged_at > good))
+        .group_by(C.subscription_id)
+    )
+    return {sid: (int(n), at) for sid, n, at in rows.all()}
 
 
 # ---------------------------------------------------------------------------
@@ -588,7 +614,7 @@ async def list_subscriptions(
     session: SessionDep,
     pagination: PaginationParams,
     user: AdminAuth,
-    status: Optional[SubscriptionStatus] = Query(None),
+    status: Optional[str] = Query(None, max_length=80, description="One status, or several comma-separated (active,past_due,trial)"),
     plan_id: Optional[int] = Query(None),
     search: Optional[str] = Query(None, description="Club name"),
     complimentary: Optional[bool] = Query(None, description="Only complimentary plans (true) or none of them (false)"),
@@ -599,8 +625,20 @@ async def list_subscriptions(
     criteria = [ClubSubscriptions.is_deleted == False]
     if club_id is not None:
         criteria.append(ClubSubscriptions.club_id == club_id)
-    if status is not None:
-        criteria.append(ClubSubscriptions.status == status)
+    if status:
+        wanted = []
+        for raw in status.split(","):
+            raw = raw.strip()
+            if not raw:
+                continue
+            # "trialing" is what the admin redesign sends for `trial`.
+            raw = "trial" if raw == "trialing" else raw
+            try:
+                wanted.append(SubscriptionStatus(raw))
+            except ValueError:
+                raise CustomHTTPException(422, message=f"Unknown status “{raw}”.", error_code="INVALID_STATUS") from None
+        if wanted:
+            criteria.append(ClubSubscriptions.status.in_(wanted))
     if plan_id is not None:
         criteria.append(ClubSubscriptions.plan_id == plan_id)
     if complimentary is not None:
@@ -644,7 +682,13 @@ async def list_subscriptions(
         .all()
     )
 
-    items = [subscription_dict(row, admin=True, granter=row.granter) for row in rows]
+    tries = await _attempts(session, [row.id for row in rows])
+    items = []
+    for row in rows:
+        item = subscription_dict(row, admin=True, granter=row.granter)
+        n, at = tries.get(row.id, (0, None))
+        item.update(failed_attempts=n, last_attempt_at=at)
+        items.append(item)
     return paginated_response(items, request, schema=AdminSubscriptionOut, total=total)
 
 

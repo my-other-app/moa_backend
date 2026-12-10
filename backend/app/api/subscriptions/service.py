@@ -1158,7 +1158,13 @@ async def mrr_totals(session, now: datetime | None = None) -> dict:
         1 for row in rows if _status(row.status) in ENTITLED_STATUSES and not row.complimentary
     )
 
+    ist = timezone(timedelta(hours=5, minutes=30))
+    local = now.astimezone(ist)
+    month_start = datetime(local.year, local.month, 1, tzinfo=ist)
+    past_due = [row for row in rows if _status(row.status) == SubscriptionStatus.past_due and not row.complimentary]
     return {
+        "new_this_month": sum(1 for row in payers if row.activated_at is not None and row.activated_at >= month_start),
+        "past_due_paise": sum(int(row.mrr_paise or 0) for row in past_due),
         "mrr_paise": mrr,
         # Annual run rate, the number a board asks for. Derived here so the
         # dashboard cannot multiply it by the wrong factor.

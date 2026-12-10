@@ -444,7 +444,7 @@ async def club_removed(session, target_type: str, target_id, by_user_id) -> int:
 
 
 async def list_reports(session, *, status: str | None, target_type: str | None, offset: int, limit: int,
-                       reason: str | None = None, author_id: int | None = None) -> dict:
+                       reason: str | None = None, author_id: int | None = None, q: str | None = None) -> dict:
     """`reason`: one reason (ix_content_reports_reason_queue). `author_id`:
     every report on things one person wrote (their earlier reports, D11;
     ix_content_reports_author)."""
@@ -457,6 +457,8 @@ async def list_reports(session, *, status: str | None, target_type: str | None, 
         criteria.append(ContentReports.reason == reason)
     if author_id is not None:
         criteria.append(ContentReports.target_author_id == author_id)
+    if q and q.strip():
+        criteria.append(await _matching(session, q))
     total = await session.scalar(select(func.count(ContentReports.id)).where(*criteria))
     rows = list(
         (
@@ -466,6 +468,34 @@ async def list_reports(session, *, status: str | None, target_type: str | None, 
         ).all()
     )
     return {"items": await items(session, rows), "total": int(total or 0)}
+
+
+async def _matching(session, q: str):
+    """Batch 20 group B (N5 search): every word (3+ letters) in the name of
+    the person reported, who reported, or the club (ix_users_search_trgm,
+    ix_clubs_search_trgm), or in the reporter's note; or the reported thing's
+    id exactly. People and clubs are found first as id sets, so the reports
+    are filtered by keyed ids, not a join."""
+    from app.api.admin_console.search import _like, _words
+    from app.api.search import text as stext
+
+    raw = " ".join(q.split())[:100]
+    words = _words(await stext.normalise(session, raw))
+    exact = ContentReports.target_id == raw
+    if not words:
+        return exact
+    conds = []
+    for w in words:
+        like = _like(w)
+        people = select(Users.id).where(Users.search_text.like(like, escape="\\"), Users.is_deleted == False)  # noqa: E712
+        clubs = select(Clubs.id).where(Clubs.search_text.like(like, escape="\\"))
+        conds.append(ContentReports.target_author_id.in_(people) | ContentReports.reporter_id.in_(people)
+                     | ContentReports.club_id.in_(clubs) | ContentReports.note.ilike(like, escape="\\"))
+        conds[-1] = conds[-1] | (ContentReports.target_type.in_(("user", "profile")) & ContentReports.target_id.in_(
+            select(func.cast(Users.id, ContentReports.target_id.type)).where(Users.search_text.like(like, escape="\\"))))
+    from sqlalchemy import and_, or_
+
+    return or_(exact, and_(*conds))
 
 
 async def items(session, rows: list[ContentReports]) -> list[dict]:

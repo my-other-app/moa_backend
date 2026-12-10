@@ -60,11 +60,12 @@ async def list_reports(
     target_type: Optional[TargetType] = Query(None),
     reason: Optional[Reason] = Query(None, description="Only this reason"),
     author_id: Optional[int] = Query(None, description="Only reports on this person's things (their earlier reports)"),
+    q: Optional[str] = Query(None, max_length=100, description="Words of the reported person's, reporter's or club's name, or the note; or a target id"),
     offset: int = Query(0, ge=0),
     limit: int = Query(20, ge=1, le=100),
 ) -> AdminReportsPage:
     return AdminReportsPage(**await service.list_reports(session, status=status, target_type=target_type, offset=offset, limit=limit,
-                                                         reason=reason, author_id=author_id))
+                                                         reason=reason, author_id=author_id, q=q))
 
 
 @admin_router.post("/{report_id}/hold", summary="Hide the reported thread or comment while we check (admin)")

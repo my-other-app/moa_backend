@@ -175,3 +175,138 @@ async def test_gateways_count_failures_name_who_disabled_and_sort_problems_first
     monkeypatch.setattr(gw.crypto, "decrypt", lambda v: "secret")
     assert await gw._recheck(session, rows["broken"]) == "ok"
     assert rows["broken"].failing_count == 0 and rows["broken"].failing_since is None
+
+
+# ─── M3 subscriptions, N4 WhatsApp, N5 search, GM1 games ─────────────────
+
+
+async def test_subscriptions_take_several_statuses_and_count_failed_attempts(client, session, make_admin, make_club, mint_token):
+    from datetime import datetime, timezone
+
+    from app.api.subscriptions.models import ClubSubscriptions, Plans, SubscriptionCharges, SubscriptionStatus
+    from app.api.users.models import AdminRoles
+    from tests.conftest import auth_header
+
+    h = auth_header(await mint_token(await make_admin(email="m3@example.com", role=AdminRoles.owner)))
+    plan = Plans(key="b20b-growth", name="Growth", price_monthly_paise=69900)
+    session.add(plan)
+    await session.flush()
+    _, a = await make_club(name="M3 Active", email="m3a@example.com")
+    _, b = await make_club(name="M3 Late", email="m3b@example.com")
+    b.location_name = "Kakkanad"
+    now = datetime.now(timezone.utc)
+    sa_ = ClubSubscriptions(club_id=a.id, plan_id=plan.id, status=SubscriptionStatus.active, mrr_paise=69900, activated_at=now)
+    sb = ClubSubscriptions(club_id=b.id, plan_id=plan.id, status=SubscriptionStatus.past_due, mrr_paise=69900,
+                           activated_at=now - timedelta(days=90))
+    session.add_all([sa_, sb])
+    await session.flush()
+    for i, (status, days) in enumerate((("captured", 40), ("failed", 3), ("failed", 1))):
+        session.add(SubscriptionCharges(subscription_id=sb.id, club_id=b.id, plan_id=plan.id, amount_paise=69900,
+                                        razorpay_payment_id=f"pay_m3_{i}", status=status, charged_at=now - timedelta(days=days)))
+    await session.commit()
+
+    r = await client.get("/api/v1/admin/subscriptions", params={"status": "active,past_due,trialing", "sort": "renews", "order": "asc"}, headers=h)
+    assert r.status_code == 200, r.text
+    rows = {i["club"]["id"]: i for i in r.json()["items"]}
+    assert set(rows) >= {a.id, b.id}
+    assert rows[b.id]["failed_attempts"] == 2 and rows[b.id]["last_attempt_at"] and rows[b.id]["club"]["city"] == "Kakkanad"
+    assert rows[a.id]["failed_attempts"] == 0
+    assert (await client.get("/api/v1/admin/subscriptions", params={"status": "bogus"}, headers=h)).status_code == 422
+    t = (await client.get("/api/v1/admin/subscriptions/totals", headers=h)).json()
+    assert t["new_this_month"] >= 1 and t["past_due_paise"] >= 69900 and t["needs_attention"] >= 1
+    trials = (await client.get("/api/v1/admin/subscriptions/trials-ending", headers=h)).json()
+    assert all("has_card" in i for i in trials["items"])
+
+
+async def test_whatsapp_chats_name_the_account_the_case_and_count_stops(client, session, make_admin, make_user, mint_token):
+    from datetime import datetime, timezone
+
+    from app.api.platform_whatsapp.models import PlatformWaConversations
+    from app.api.support.models import SupportCases
+    from app.api.users.models import AdminRoles
+    from tests.conftest import auth_header
+
+    h = auth_header(await mint_token(await make_admin(email="n4@example.com", role=AdminRoles.owner)))
+    person = await make_user(email="fathima-n4@example.com")
+    person.phone = "+919712345118"
+    from app.api.support import reference
+
+    reference.reset_for_tests()
+    await reference.ensure(session)
+    case = SupportCases(subject="QR", status="open", priority="normal", topic="tickets", channel="email",
+                        requester_kind="guest", requester_email="f@example.org", requester_name="Fathima", tags=[], flags=[])
+    session.add(case)
+    await session.flush()
+    now = datetime.now(timezone.utc)
+    session.add_all([
+        PlatformWaConversations(wa_id="919712345118", profile_name="Fathima N.", last_message_at=now, support_case_id=case.id),
+        PlatformWaConversations(wa_id="919800033344", profile_name="Ajay M.", last_message_at=now, opted_out_at=now),
+    ])
+    await session.commit()
+    body = (await client.get("/api/v1/admin/whatsapp/inbox", headers=h)).json()
+    rows = {i["wa_id"]: i for i in body["items"]}
+    assert rows["919712345118"]["user_id"] == person.id and rows["919712345118"]["support_case_number"] == case.number
+    assert rows["919800033344"]["user_id"] is None and rows["919800033344"]["support_case_number"] is None
+    assert body["opted_out_conversations"] == 1
+    assert (await client.get("/api/v1/admin/whatsapp/inbox/unread", headers=h)).json()["opted_out_conversations"] == 1
+
+
+async def test_reports_are_searched_by_name_or_note(client, session, make_admin, make_user, mint_token):
+    from app.api.reports.models import ContentReports
+    from app.api.search import text as stext
+    from app.api.users.models import AdminRoles, Users
+    from tests.conftest import auth_header
+    from sqlalchemy import update
+
+    h = auth_header(await mint_token(await make_admin(email="n5q@example.com", role=AdminRoles.owner)))
+    author = await make_user(email="arjun-n5@example.com")
+    reporter = await make_user(email="meera-n5@example.com")
+    await session.flush()
+    for u, name in ((author, "Arjun Krishnan"), (reporter, "Meera Thomas")):
+        await session.execute(update(Users).where(Users.id == u.id).values(full_name=name, search_text=await stext.normalise(session, name)))
+    session.add_all([
+        ContentReports(reporter_id=reporter.id, target_type="user", target_id=str(author.id), reason="spam", note="keeps posting links",
+                       target_author_id=author.id),
+        ContentReports(reporter_id=author.id, target_type="user", target_id=str(reporter.id), reason="harassment", note="rude replies",
+                       target_author_id=reporter.id),
+    ])
+    await session.commit()
+
+    def ids(r):
+        assert r.status_code == 200, r.text
+        return sorted(i["target_id"] for i in r.json()["items"])
+
+    assert ids(await client.get("/api/v1/admin/reports", params={"q": "links"}, headers=h)) == [str(author.id)]
+    # A name matches the reports on them and by them.
+    assert ids(await client.get("/api/v1/admin/reports", params={"q": "krishnan"}, headers=h)) == sorted([str(author.id), str(reporter.id)])
+    assert ids(await client.get("/api/v1/admin/reports", params={"q": "krishnan links"}, headers=h)) == [str(author.id)]
+    assert ids(await client.get("/api/v1/admin/reports", params={"q": "rude"}, headers=h)) == [str(reporter.id)]
+    assert ids(await client.get("/api/v1/admin/reports", params={"q": str(reporter.id)}, headers=h)) == [str(reporter.id)]
+    assert ids(await client.get("/api/v1/admin/reports", params={"q": "nobody-here"}, headers=h)) == []
+
+
+async def test_games_overview_sorts_by_players_and_has_the_kpis(client, session, make_admin, make_club, make_event, make_registration, make_user, mint_token):
+    from app.api.games.models import GamePlayers, GameSettings
+    from app.api.users.models import AdminRoles
+    from tests.conftest import auth_header
+
+    admin = await make_admin(email="gm1@example.com", role=AdminRoles.owner)
+    h = auth_header(await mint_token(admin))
+    owner, club = await make_club(name="GM1 Club", email="gm1-club@example.com")
+    quiet = await make_event(club=club, created_by=owner, name="Quiet", event_datetime=NOW - timedelta(days=2))
+    busy = await make_event(club=club, created_by=owner, name="Busy", event_datetime=NOW - timedelta(days=5))
+    session.add_all([GameSettings(event_id=quiet.id, cards_on=True, hunt_on=False), GameSettings(event_id=busy.id, cards_on=True, hunt_on=True)])
+    for i in range(2):
+        reg = await make_registration(event=busy, user=await make_user(email=f"gm1-p{i}@example.com"))
+        session.add(GamePlayers(event_id=busy.id, registration_id=reg.id, player_no=i + 1))
+    await session.commit()
+    r = await client.get("/api/v1/admin/games/overview", params={"sort": "players", "limit": 1}, headers=h)
+    assert r.status_code == 200, r.text
+    body = r.json()
+    assert [row["event_id"] for row in body["rows"]] == [busy.id] and body["next_cursor"]
+    nxt = (await client.get("/api/v1/admin/games/overview", params={"sort": "players", "limit": 1, "after": body["next_cursor"]}, headers=h)).json()
+    assert [row["event_id"] for row in nxt["rows"]] == [quiet.id]
+    t = body["totals"]
+    assert t["clubs"] == 1 and t["clubs_both"] == 1 and t["events_in_range"] >= 2 and t["checkins"] == 0
+    assert t["cards"]["prizes_claimed"] is None and t["hunt"]["started"] == 0 and t["hunt"]["avg_minutes"] is None
+    assert t["hunt"]["connected_now"] == 0

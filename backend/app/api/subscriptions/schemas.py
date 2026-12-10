@@ -178,6 +178,8 @@ class PlanOut(CustomBaseModel):
 class PlanClubMin(CustomBaseModel):
     id: int
     name: str
+    #: Batch 20 group B (admin M3): the club's place, on the admin's rows only.
+    city: str | None = None
 
 
 class PlanBrief(CustomBaseModel):
@@ -254,6 +256,10 @@ class AdminSubscriptionOut(SubscriptionOut):
     trial_started_at: datetime | None = None
     #: The admin who granted the running Enterprise trial.
     enterprise_trial_by: PlanUserMin | None = None
+    #: Batch 20 group B (M3 Needs attention): failed charges since the last
+    #: one that went through, and when the latest failed. 0 / null: none.
+    failed_attempts: int = 0
+    last_attempt_at: datetime | None = None
 
 
 class ClubPlanOut(CustomBaseModel):
@@ -289,6 +295,13 @@ class SubscriptionTotals(CustomBaseModel):
     free_trials: int = 0
     #: Enterprise trials an admin granted, running.
     enterprise_trials: int = 0
+    #: Batch 20 group B (M3): paying subscriptions activated this month
+    #: (India); what the past-due ones are worth a month; and Needs
+    #: attention's count: past due, plus trials ending within 7 days with no
+    #: card on file.
+    new_this_month: int = 0
+    past_due_paise: int = 0
+    needs_attention: int = 0
 
 
 class RevenueCounts(CustomBaseModel):
@@ -832,7 +845,8 @@ def subscription_dict(row, club=None, *, admin: bool = False, granter=None) -> d
     ent_plan = _loaded(row, "enterprise_trial_plan")
     out = {
         "id": row.id,
-        "club": {"id": club.id, "name": club.name} if club else None,
+        "club": ({"id": club.id, "name": club.name, **({"city": getattr(club, "location_name", None)} if admin else {})}
+                 if club else None),
         "plan": plan_to_dict(row.plan) if row.plan else None,
         "cycle": getattr(row.cycle, "value", row.cycle),
         "status": getattr(row.status, "value", row.status),

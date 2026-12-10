@@ -124,7 +124,7 @@ async def test_an_inbound_message_is_kept_and_labelled_with_the_event(client, se
 
     r = await client.post(f"{INBOX}/{conv.id}/read", headers=world.h)
     assert r.status_code == 200 and r.json()["unread_conversations"] == 0
-    assert (await client.get(f"{INBOX}/unread", headers=world.h)).json() == {"unread_conversations": 0, "unread_messages": 0}
+    assert (await client.get(f"{INBOX}/unread", headers=world.h)).json() == {"unread_conversations": 0, "unread_messages": 0, "opted_out_conversations": 0}
 
 
 async def test_media_keeps_its_metadata_and_a_repeat_is_kept_once(client, session, world, meta):

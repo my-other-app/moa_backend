@@ -38,6 +38,7 @@ async def overview(
     q: Optional[str] = Query(None, max_length=100, description="Words in the event's or its club's name (3+ letters each)"),
     limit: Optional[int] = Query(None, ge=1, le=100, description="A page of rows (batch 6); left out with no `after` or `q`, every row as before"),
     after: Optional[str] = Query(None, max_length=300, description="next_cursor of the page before"),
+    sort: Optional[str] = Query(None, pattern="^(players|date)$", description="players: most players first (batch 20); default newest event first"),
 ) -> dict:
     """GM1. `totals` always cover the whole range (and `q`), in SQL; `rows`
     are one keyset page, newest event first, when `limit`, `after` or `q` is
@@ -63,20 +64,30 @@ async def overview(
         | Events.club_id.in_(select(Clubs.id).where(Clubs.search_text.like(_like(w), escape="\\"), Clubs.is_deleted == False))  # noqa: E712
         for w in words
     ]
-    paged = limit is not None or after is not None or bool(words)
+    paged = limit is not None or after is not None or bool(words) or sort == "players"
     page_conds = list(conds)
+    by_players = sort == "players"
+    # Batch 20 group B (GM1 sort=players): one grouped count of the range's
+    # players per event (the players' event index), joined and keyset-paged.
+    in_range_ids = select(GameSettings.event_id).join(Events, Events.id == GameSettings.event_id).where(*conds)
+    pc = (select(GamePlayers.event_id.label("event_id"), func.count().label("n"))
+          .where(GamePlayers.event_id.in_(in_range_ids)).group_by(GamePlayers.event_id).subquery())
+    n_players = func.coalesce(pc.c.n, 0)
+    kind = "games-overview-players" if by_players else "games-overview"
     if after is not None:
-        start = cursors.decode(after, "games-overview", ["dt", "int"])
+        start = cursors.decode(after, kind, ["int", "int"] if by_players else ["dt", "int"])
         if start is None:
             raise CustomHTTPException(422, message="Invalid request", errors={"after": "This cursor is not one this list gave out."})
-        page_conds.append(cursors.after([(Events.event_datetime, True), (Events.id, True)], start))
+        first = n_players if by_players else Events.event_datetime
+        page_conds.append(cursors.after([(first, True), (Events.id, True)], start))
     size = limit or 50
     q_rows = (
-        select(GameSettings, Events.name, Events.slug, Events.event_datetime, Events.club_id, Clubs.name)
+        select(GameSettings, Events.name, Events.slug, Events.event_datetime, Events.club_id, Clubs.name, n_players.label("np"))
         .join(Events, Events.id == GameSettings.event_id)
         .outerjoin(Clubs, Clubs.id == Events.club_id)
+        .outerjoin(pc, pc.c.event_id == GameSettings.event_id)
         .where(*page_conds)
-        .order_by(Events.event_datetime.desc(), Events.id.desc())
+        .order_by(*((n_players.desc(), Events.id.desc()) if by_players else (Events.event_datetime.desc(), Events.id.desc())))
     )
     if paged:
         q_rows = q_rows.limit(size + 1)
@@ -101,7 +112,7 @@ async def overview(
     decks = await per_event(GameCardScores, GameCardScores.completed_at.isnot(None))
     hunts = await per_event(GameHuntScores, GameHuntScores.completed_at.isnot(None))
     rows = []
-    for s, name, slug, at, club_id, club_name in base:
+    for s, name, slug, at, club_id, club_name, _np in base:
         e = s.event_id
         rows.append(
             {
@@ -149,8 +160,10 @@ async def overview(
         "players": await total(GamePlayers),
         "connected_now": await total(GamePlayers, GamePlayers.last_seen_at > now - CONNECTED_WITHIN),
     }
+    await _more_totals(session, totals, conds, in_range, total, date_from, date_to, now)
     last = base[-1] if base else None
-    next_cursor = cursors.encode("games-overview", [last[3], last[0].event_id]) if more and last else None
+    next_cursor = (cursors.encode(kind, [int(last[6]), last[0].event_id] if by_players else [last[3], last[0].event_id])
+                   if more and last else None)
     # Clubs with each feature, per plan: the plans a platform admin ticked them on.
     plan_rows = (
         await session.execute(
@@ -182,3 +195,42 @@ async def overview(
             "game_hunt": sum(p["clubs"] for p in plans if p["game_hunt"]),
         },
     }
+
+
+async def _more_totals(session, totals: dict, conds: list, in_range, total, date_from, date_to, now) -> None:
+    """Batch 20 group B (GM1 KPIs), each one count over the range:
+
+    - `events_in_range`: every event in the dates, games or not (ix_events by date);
+    - `clubs` / `clubs_both`: clubs with a game on in the range, and those that
+      used both games there (on one event or across several);
+    - `checkins`: check-ins at the range's game events (the players' share);
+    - cards `prizes_claimed`: null -- prizes are handed over by the organiser
+      off the board export, and nothing records a claim;
+    - hunt `started` (people with a hunt score: they found one point or more),
+      `avg_minutes` (first claim to the last point, over completed hunts) and
+      `connected_now` (players seen in five minutes at hunt events).
+    """
+    from app.api.checkins.models import CheckIns
+
+    ev = [Events.is_deleted == False]  # noqa: E712
+    if date_from is not None:
+        ev.append(Events.event_datetime >= date_from)
+    if date_to is not None:
+        ev.append(Events.event_datetime <= date_to)
+    totals["events_in_range"] = int(await session.scalar(select(func.count(Events.id)).where(*ev)) or 0)
+    per_club = (select(Events.club_id, func.bool_or(GameSettings.cards_on).label("c"), func.bool_or(GameSettings.hunt_on).label("h"))
+                .join(Events, Events.id == GameSettings.event_id).where(*conds).group_by(Events.club_id).subquery())
+    clubs, both = (await session.execute(select(func.count(), func.count().filter(per_club.c.c & per_club.c.h)))).one()
+    totals["clubs"], totals["clubs_both"] = int(clubs or 0), int(both or 0)
+    totals["checkins"] = int(await session.scalar(select(func.count()).select_from(CheckIns).where(CheckIns.event_id.in_(in_range))) or 0)
+    totals["cards"]["prizes_claimed"] = None
+    hunt_range = select(GameSettings.event_id).join(Events, Events.id == GameSettings.event_id).where(*conds, GameSettings.hunt_on == True)  # noqa: E712
+    started, avg_s = (await session.execute(
+        select(func.count(), func.avg(func.extract("epoch", GameHuntScores.completed_at - GameHuntScores.created_at))
+               .filter(GameHuntScores.completed_at.isnot(None)))
+        .where(GameHuntScores.event_id.in_(hunt_range))
+    )).one()
+    totals["hunt"]["started"] = int(started or 0)
+    totals["hunt"]["avg_minutes"] = round(float(avg_s) / 60) if avg_s is not None else None
+    totals["hunt"]["connected_now"] = int(await session.scalar(select(func.count()).select_from(GamePlayers).where(
+        GamePlayers.event_id.in_(hunt_range), GamePlayers.last_seen_at > now - CONNECTED_WITHIN)) or 0)

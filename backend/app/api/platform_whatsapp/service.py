@@ -329,8 +329,55 @@ def _label(event_id, club_id, kind: str, events: dict, clubs: dict) -> dict:
             "kind": kind, "kind_label": KIND_LABELS.get(kind, kind.title())}
 
 
-def conversation_out(conv: PlatformWaConversations, events: dict, clubs: dict, now: Optional[datetime] = None) -> dict:
+def _phone_forms(wa_id: str) -> list[str]:
+    """How a WhatsApp number may be stored on an account: 919712345118,
+    +919712345118, and for an Indian number the ten digits alone."""
+    forms = [wa_id, f"+{wa_id}"]
+    if wa_id.startswith("91") and len(wa_id) == 12:
+        forms += [wa_id[2:], f"+91 {wa_id[2:]}"]
+    return forms
+
+
+async def people_of(session, convs) -> dict:
+    """Batch 20 group B (admin N4 "Open their page"): {conversation id:
+    user id} for a page, matched on the account's phone (uq_users_phone_user_type)
+    or its profile's WhatsApp number (unique): two keyed reads."""
+    from app.api.users.models import UserProfiles, Users, UserTypes
+
+    by_form: dict[str, int] = {}
+    for c in convs:
+        if c.wa_id:
+            for f in _phone_forms(c.wa_id):
+                by_form[f] = c.id
+    if not by_form:
+        return {}
+    found: dict[int, int] = {}
+    rows = await session.execute(select(Users.phone, Users.id).where(
+        Users.phone.in_(list(by_form)), Users.user_type != UserTypes.guest, Users.is_deleted == False))  # noqa: E712
+    for phone, uid in rows.all():
+        found.setdefault(by_form[phone], uid)
+    rows = await session.execute(select(UserProfiles.whatsapp, UserProfiles.user_id).where(
+        UserProfiles.whatsapp.in_(list(by_form)), UserProfiles.is_deleted == False))  # noqa: E712
+    for phone, uid in rows.all():
+        found.setdefault(by_form[phone], uid)
+    return found
+
+
+async def case_numbers(session, convs) -> dict:
+    """{support case id: its number} for the page's linked cases: one keyed read."""
+    from app.api.support.models import SupportCases
+
+    ids = {c.support_case_id for c in convs if c.support_case_id}
+    if not ids:
+        return {}
+    return dict((await session.execute(select(SupportCases.id, SupportCases.number).where(SupportCases.id.in_(ids)))).all())
+
+
+def conversation_out(conv: PlatformWaConversations, events: dict, clubs: dict, now: Optional[datetime] = None,
+                     people: Optional[dict] = None, cases: Optional[dict] = None) -> dict:
     return {
+        "user_id": (people or {}).get(conv.id),
+        "support_case_number": (cases or {}).get(conv.support_case_id) if conv.support_case_id else None,
         "id": conv.id,
         "wa_id": conv.wa_id,
         "phone": f"+{conv.wa_id}" if conv.wa_id else None,
@@ -379,8 +426,9 @@ async def list_conversations(session, *, club_id: Optional[int] = None, event_id
     events, clubs = await _names(session, {r.about_event_id for r in rows if r.about_event_id},
                                  {r.about_club_id for r in rows if r.about_club_id})
     now = _now()
-    return {"items": [conversation_out(r, events, clubs, now) for r in rows], "total": total, "page": page, "page_size": page_size,
-            **await unread_totals(session)}
+    people, cases = await people_of(session, rows), await case_numbers(session, rows)
+    return {"items": [conversation_out(r, events, clubs, now, people, cases) for r in rows], "total": total, "page": page,
+            "page_size": page_size, **await unread_totals(session)}
 
 
 async def unread_totals(session) -> dict:
@@ -388,7 +436,10 @@ async def unread_totals(session) -> dict:
     row = (await session.execute(
         select(func.count().filter(C.unread_count > 0), func.coalesce(func.sum(C.unread_count), 0))
     )).one()
-    return {"unread_conversations": int(row[0] or 0), "unread_messages": int(row[1] or 0)}
+    # Batch 20 group B (N4 "Wrote STOP" chip): on ix_platform_wa_conversations_opted_out.
+    stopped = await session.scalar(select(func.count()).select_from(C).where(C.opted_out_at.isnot(None)))
+    return {"unread_conversations": int(row[0] or 0), "unread_messages": int(row[1] or 0),
+            "opted_out_conversations": int(stopped or 0)}
 
 
 async def get_conversation(session, conversation_id: int) -> PlatformWaConversations:

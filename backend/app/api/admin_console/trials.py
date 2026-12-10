@@ -75,6 +75,25 @@ async def _count(session, days: int) -> int:
         _window(now, days), end.isnot(None), end <= now + timedelta(days=days))) or 0)
 
 
+def _has_card():
+    """A card (a Razorpay mandate) on file: the subscription was authenticated
+    at Razorpay. A checkout trial always has one; the free trial never needs
+    one, so it has one only if the club also subscribed."""
+    from app.api.subscriptions.models import ClubSubscriptions as S
+
+    return sa.and_(S.razorpay_subscription_id.isnot(None), S.authenticated_at.isnot(None))
+
+
+async def without_card(session, days: int = 7) -> int:
+    """Batch 20 group B (M3 Needs attention): trials ending within `days` with no card on file."""
+    from app.api.subscriptions.models import ClubSubscriptions as S
+
+    now = _now()
+    _kind, end = _kind_and_end(now)
+    return int(await session.scalar(select(sa.func.count()).select_from(S).where(
+        _window(now, days), end.isnot(None), end <= now + timedelta(days=days), sa.not_(_has_card()))) or 0)
+
+
 async def count(session, days: int = 7) -> int:
     return await hot_reads.kept(("admin-trials-ending", days), COUNT_SECONDS, lambda: _count(session, days))
 
@@ -88,7 +107,7 @@ async def ending(session, *, days: int = 7, before: Optional[str] = None, limit:
     kind, end = _kind_and_end(now)
     plan_id = sa.case((kind == "enterprise", S.enterprise_trial_plan_id), (kind == "free", S.trial_plan_id), else_=S.plan_id)
     inner = (select(S.id.label("sid"), S.club_id, kind.label("kind"), end.label("ends_at"), plan_id.label("plan_id"),
-                    S.plan_id.label("underlying_plan_id"), S.status)
+                    S.plan_id.label("underlying_plan_id"), S.status, _has_card().label("has_card"))
              .where(_window(now, days)).subquery())
     q = (select(inner, Clubs.name.label("club_name"), Clubs.slug.label("club_slug"), Plans.name.label("plan_name"), Plans.key.label("plan_key"))
          .join(Clubs, Clubs.id == inner.c.club_id).outerjoin(Plans, Plans.id == inner.c.plan_id)
@@ -104,6 +123,7 @@ async def ending(session, *, days: int = 7, before: Optional[str] = None, limit:
         "kind": r["kind"], "plan": {"id": r["plan_id"], "name": r["plan_name"], "key": r["plan_key"]},
         "ends_at": r["ends_at"].isoformat(), "days_left": max(0, (r["ends_at"] - now).days),
         "status": getattr(r["status"], "value", r["status"]),
+        "has_card": bool(r["has_card"]) or r["kind"] == "checkout",
     } for r in rows]
     nxt = f"{rows[-1]['ends_at'].isoformat()}|{rows[-1]['sid']}" if more and rows else None
     return {"days": days, "count": await count(session, days), "items": items, "next_before": nxt}
