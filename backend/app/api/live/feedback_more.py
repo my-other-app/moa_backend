@@ -116,16 +116,18 @@ async def latest_quotes(session, survey: FeedbackSurveys, limit: int, offset: in
         rows = (await session.execute(
             select(FeedbackResponses.id, func.left(v, QUOTE_CHARS if key is None else 2000), FeedbackResponses.submitted_at,
                    FeedbackResponses.show_on_club_page, FeedbackResponses.shown_key, EventRegistrationsLink.full_name,
-                   FeedbackResponses.show_name)
+                   FeedbackResponses.show_name, FeedbackResponses.themes)
             .join(EventRegistrationsLink, EventRegistrationsLink.id == FeedbackResponses.registration_id)
             .where(FeedbackResponses.survey_id == survey.id, v.isnot(None))
             .order_by(FeedbackResponses.submitted_at.desc(), FeedbackResponses.id.desc()).offset(offset).limit(limit)
         )).all()
-        for rid, text, at, shown, shown_key, name, show_name in rows:
+        for rid, text, at, shown, shown_key, name, show_name, themes in rows:
             out.append({"response_id": str(rid), "key": q["key"], "text": text,
                         "name": shown_name(name) if show_name else None, "name_shown": bool(show_name),
                         "session": sessions.get(q.get("session_id")) if q.get("session_id") else None,
-                        "submitted_at": at, "show_on_club_page": bool(shown) and (shown_key or q["key"]) == q["key"]})
+                        "submitted_at": at, "show_on_club_page": bool(shown) and (shown_key or q["key"]) == q["key"],
+                        # Batch 13 (F1.4): the answer's theme (feedback_themes), null until labelled.
+                        "theme": (themes or {}).get(q["key"]) if isinstance(themes, dict) else None})
     out.sort(key=lambda x: x["submitted_at"], reverse=True)
     return out[:limit]
 

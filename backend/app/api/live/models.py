@@ -8,7 +8,7 @@ import uuid
 import sqlalchemy as sa
 from sqlalchemy import DDL, JSON, BigInteger, Boolean, Column, Enum, ForeignKey, Integer, String, UniqueConstraint
 from sqlalchemy import event as sa_event
-from sqlalchemy.dialects.postgresql import UUID
+from sqlalchemy.dialects.postgresql import JSONB, UUID
 from sqlalchemy.orm import relationship
 
 from app.core.storage.fields import S3ImageField
@@ -367,6 +367,8 @@ class FeedbackResponses(AbstractSQLModel):
         UniqueConstraint("survey_id", "registration_id", name="uq_feedback_responses_once"),
         # A club's chosen reviews (batch 3, live/feedback_more.club_reviews).
         sa.Index("ix_feedback_responses_shown", "survey_id", "shown_at", postgresql_where=sa.text("show_on_club_page")),
+        # Batch 13: the answers not given a theme yet, for the sweep's backlog.
+        sa.Index("ix_feedback_responses_unthemed", "submitted_at", postgresql_where=sa.text("themes_at IS NULL")),
     )
 
     id = _uuid_pk()
@@ -381,6 +383,10 @@ class FeedbackResponses(AbstractSQLModel):
     #: The guest ticked "show my name" (batch 8; default off): only then does
     #: a club, its page or its tools see who wrote it. Admins always can.
     show_name = Column(Boolean, nullable=False, default=False, server_default=sa.false())
+    #: Batch 13 (club F1.4): {question key: theme} for its written answers
+    #: (live/feedback_themes.py), and when they were labelled (null: not yet).
+    themes = Column(JSONB, nullable=True)
+    themes_at = Column(TZAwareDateTime(timezone=True), nullable=True)
 
 
 # --- live updates ----------------------------------------------------------------------

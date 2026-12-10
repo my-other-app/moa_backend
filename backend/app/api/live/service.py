@@ -2228,6 +2228,10 @@ async def _results(session, survey: FeedbackSurveys, invited: int) -> dict:
             out["averages"].append({"key": q["key"], "label": q["label"], "average": round(float(avg), 1) if count else None, "count": count})
         elif kind == "text":
             out["texts"].extend(t for t in await _latest_texts(session, survey.id, q["key"], TEXTS_SHOWN))
+            # Batch 13 (F1.4): how its answers group by theme, the most common first.
+            from app.api.live import feedback_themes
+
+            out.setdefault("themes", []).append({"key": q["key"], "label": q["label"], "themes": await feedback_themes.counts(session, survey.id, q["key"])})
     if nps_key is not None:
         total, pro, det = (int(x or 0) for x in row[nps_at:nps_at + 3])
         if total:
@@ -2265,7 +2269,7 @@ async def feedback_texts(session, event: Events, key: str, *, limit: int = 50, o
     # Batch 3, additive: each item also says who, which session, and whether it is on the club page.
     quotes = await feedback_more.latest_quotes(session, survey, limit, offset, key=key)
     return {"key": key, "total": total, "limit": limit, "offset": offset, "items": [
-        {"text": t, "submitted_at": at, **({k: q[k] for k in ("response_id", "name", "name_shown", "session", "show_on_club_page")} if q else {})}
+        {"text": t, "submitted_at": at, **({k: q[k] for k in ("response_id", "name", "name_shown", "session", "show_on_club_page", "theme")} if q else {})}
         for (t, at), q in zip(rows, quotes + [None] * (len(rows) - len(quotes)))]}
 
 
@@ -2381,9 +2385,14 @@ async def save_answers(session, event: Events, reg: EventRegistrationsLink, answ
                                   error_code="ANSWER_TOO_LONG", errors=too_long)
     if not clean:
         raise CustomHTTPException(422, message="Answer at least one question.")
-    stmt = pg_insert(FeedbackResponses).values(survey_id=survey.id, registration_id=reg.id, answers=clean, show_name=bool(show_name))
+    from app.api.live import feedback_themes
+
+    # Batch 13 (F1.4): each written answer's theme, labelled as it is kept.
+    stmt = pg_insert(FeedbackResponses).values(survey_id=survey.id, registration_id=reg.id, answers=clean, show_name=bool(show_name),
+                                               themes=feedback_themes.themes_for(survey.questions, clean), themes_at=now_utc())
     await session.execute(stmt.on_conflict_do_update(index_elements=["survey_id", "registration_id"],
-                                                     set_={"answers": stmt.excluded.answers, "show_name": stmt.excluded.show_name}))
+                                                     set_={"answers": stmt.excluded.answers, "show_name": stmt.excluded.show_name,
+                                                           "themes": stmt.excluded.themes, "themes_at": stmt.excluded.themes_at}))
     # Batch 9: what "Certificate after feedback" waits for (first time only).
     first = reg.feedback_submitted_at is None
     if first:
@@ -2523,6 +2532,10 @@ async def sweep_loop(interval: int = 60) -> None:
                         from app.api.live import feedback_benchmark
 
                         await feedback_benchmark.refresh(session, now_utc())
+                        # Batch 13 (F1.4): themes on the written answers from before.
+                        from app.api.live import feedback_themes
+
+                        await feedback_themes.label_backlog(session)
         except asyncio.CancelledError:
             raise
         except Exception:  # noqa: BLE001
