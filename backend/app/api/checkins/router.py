@@ -1,12 +1,13 @@
 """Doors, the team, the gate and the check-in log."""
 from typing import Optional
-from uuid import UUID
+from uuid import UUID, uuid4
 
 from fastapi import APIRouter, BackgroundTasks, Query, Request, Response
 from slowapi.util import get_remote_address
 
 from app.api.checkins import doors as doors_mod
 from app.api.checkins import service
+from app.api.checkins import test_mode as test_mode_mod
 from app.api.checkins.gate_auth import GateAuth, load_event
 from app.api.checkins.models import CheckInVia, DoorKind
 from app.api.checkins.schemas import (
@@ -141,6 +142,8 @@ async def gate_scan(request: Request, session: SessionDep, actor: GateAuth, even
     if not actor.permissions["check_in"]:
         raise CustomHTTPException(403, message="You may not check guests in at this door.")
     event = _event(request)
+    if body.test_mode or test_mode_mod.from_header(request):
+        return ScanResult(**await test_mode_mod.scan(session, event, code=body.code, door_label=body.door, client_ref=body.client_ref, scanned_at=body.scanned_at, actor=actor))
     result = await service.scan(session, event, code=body.code, door_label=body.door, client_ref=body.client_ref, scanned_at=body.scanned_at, actor=actor, via=CheckInVia.gate, background=background_tasks)
     if request.headers.get(APP_VERSION_HEADER) and result.get("outcome") == "CHECKED_IN":
         await _app_card(session, event, body.code, body.door, actor)
@@ -184,7 +187,11 @@ async def _app_card(session, event, code: str, door_name: Optional[str], actor) 
 async def gate_scan_batch(request: Request, session: SessionDep, actor: GateAuth, event_id: int, body: ScanBatchBody, background_tasks: BackgroundTasks) -> ScanBatchResult:
     if not actor.permissions["check_in"]:
         raise CustomHTTPException(403, message="You may not check guests in at this door.")
-    return ScanBatchResult(results=await service.scan_batch(session, _event(request), [s.model_dump() for s in body.scans], actor, background=background_tasks))
+    scans = [s.model_dump() for s in body.scans]
+    if test_mode_mod.from_header(request):
+        for s in scans:
+            s["test_mode"] = True
+    return ScanBatchResult(results=await service.scan_batch(session, _event(request), scans, actor, background=background_tasks))
 
 
 def _gate_caller(request: Request) -> str:
@@ -217,6 +224,10 @@ async def gate_check_in(request: Request, session: SessionDep, actor: GateAuth, 
     """A dead phone, a ticket left at home, a name read off a list."""
     if not actor.permissions["check_in"]:
         raise CustomHTTPException(403, message="You may not check guests in at this door.")
+    if body.test_mode or test_mode_mod.from_header(request):
+        event = _event(request)
+        reg = await service.registration_of(session, event, registration_id)
+        return ScanResult(**await test_mode_mod.scan(session, event, registration=reg, door_label=body.door or "Desk", client_ref=f"hand-{uuid4().hex}", scanned_at=None, actor=actor, via=CheckInVia.desk))
     return ScanResult(**await service.check_in_by_hand(session, _event(request), registration_id, body.door, actor, background=background_tasks))
 
 

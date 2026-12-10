@@ -350,7 +350,13 @@ async def scan_batch(session, event: Events, scans: list[dict], actor: GateActor
         ref = s["client_ref"]
         savepoint = await session.begin_nested()
         try:
-            res = await scan(session, event, code=s["code"], door_label=s.get("door"), client_ref=ref, scanned_at=s.get("scanned_at"), actor=actor, via=CheckInVia.offline_sync, background=background)
+            if s.get("test_mode"):
+                # Batch 14: a test scan from the offline queue: recorded as a test, nobody admitted.
+                from app.api.checkins import test_mode
+
+                res = await test_mode.scan(session, event, code=s["code"], door_label=s.get("door"), client_ref=ref, scanned_at=s.get("scanned_at"), actor=actor, via=CheckInVia.offline_sync)
+            else:
+                res = await scan(session, event, code=s["code"], door_label=s.get("door"), client_ref=ref, scanned_at=s.get("scanned_at"), actor=actor, via=CheckInVia.offline_sync, background=background)
             # Recording an admission commits, which ends the savepoint with
             # the transaction; a scan that recorded nothing releases it here.
             if savepoint.is_active:

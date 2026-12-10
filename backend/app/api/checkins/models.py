@@ -131,3 +131,30 @@ class GateDevices(AbstractSQLModel):
         sa.UniqueConstraint("event_id", "device_key", name="uq_gate_devices_event_device"),
         sa.Index("ix_gate_devices_event_seen", "event_id", "last_seen_at"),
     )
+
+
+class DoorTestScans(AbstractSQLModel):
+    """A scan made with the door console in test mode (batch 14, owner
+    decision 10 Dec): the team trying the scanner. It never admits anyone:
+    nothing is written to check_ins or the registration, and no figure
+    counts it. One row per event and client_ref, so a retried test scan is
+    recorded once. `outcome` is what a real scan would have answered."""
+
+    __tablename__ = "door_test_scans"
+
+    id = Column(sa.BigInteger, primary_key=True, autoincrement=True)
+    event_id = Column(Integer, ForeignKey("events.id", ondelete="CASCADE", name="fk_door_test_scans_event"), nullable=False)
+    registration_id = Column(UUID(as_uuid=True), ForeignKey("event_registrations_link.id", ondelete="SET NULL", name="fk_door_test_scans_registration"), nullable=True)
+    door_id = Column(UUID(as_uuid=True), ForeignKey("doors.id", ondelete="SET NULL", name="fk_door_test_scans_door"), nullable=True)
+    door_label = Column(String(40), nullable=True)
+    outcome = Column(String(24), nullable=False)
+    via = Column(String(16), nullable=False, default="gate", server_default="gate")
+    scanned_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_door_test_scans_user"), nullable=True)
+    client_ref = Column(String(64), nullable=False)
+    scanned_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    created_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=sa.text("now()"))
+
+    __table_args__ = (
+        sa.UniqueConstraint("event_id", "client_ref", name="uq_door_test_scans_event_ref"),
+        sa.Index("ix_door_test_scans_event_at", "event_id", "created_at"),
+    )

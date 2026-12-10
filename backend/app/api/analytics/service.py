@@ -108,21 +108,20 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
     """The door as a shape, from live rows. Aggregates only, every date an ISO
     string, so the dict can be frozen into a report as it is."""
     now = _now(now)
-    # Batch 13 (club F5.4): admissions before the doors could open (the start
-    # less open_before_minutes) are the team trying the scanner: they are
-    # left out of every number and chart here, and counted in `test_scans`.
+    # Batch 14: test scans are only those made in the door's test mode
+    # (checkins/test_mode.py). They never reach check_ins, so every admission
+    # here is real, an early one included; `test_scans` counts the tests.
     opens = event.event_datetime - timedelta(minutes=checkins.opens_before(event))
-    real = and_(CheckIns.event_id == event.id, CheckIns.checked_in_at >= opens)
+    real = CheckIns.event_id == event.id
     bucket = func.to_timestamp(func.floor(func.extract("epoch", CheckIns.checked_in_at) / BUCKET) * BUCKET).label("bucket")
     buckets = (
         await session.execute(
             select(bucket, CheckIns.door_id, func.count()).where(real).group_by(literal_column("1"), CheckIns.door_id).order_by(literal_column("1"))
         )
     ).all()
-    tests_n, tests_first, tests_last = (await session.execute(
-        select(func.count(), func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at))
-        .where(CheckIns.event_id == event.id, CheckIns.checked_in_at < opens)
-    )).one()
+    from app.api.checkins import test_mode as door_test_mode
+
+    tests_n, tests_first, tests_last = await door_test_mode.figures(session, event.id)
     doors = (
         await session.execute(
             select(CheckIns.door_id, Doors.name, Doors.kind, func.min(CheckIns.door_label), func.count(), func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at))
@@ -239,7 +238,7 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
         },
         "contacts": {"phone": int(contacts[0] or 0), "email": int(contacts[1] or 0), "bounced": int(contacts[2] or 0)},
         # Batch 13 (club F5.4): "2 test scans on 19 Dec at 21:02 were left out".
-        "test_scans": {"count": int(tests_n or 0), "first_at": _iso(tests_first), "at": _iso(tests_last), "before": _iso(opens)},
+        "test_scans": {"count": int(tests_n or 0), "first_at": _iso(tests_first), "at": _iso(tests_last), "before": _iso(opens), "source": "test_mode"},
     }
 
 
@@ -388,6 +387,13 @@ async def _qa_waiting(session, event_id: int) -> int:
     ) or 0)
 
 
+async def _test_scans(session, event_id: int) -> dict:
+    from app.api.checkins import test_mode as door_test_mode
+
+    n, first, last = await door_test_mode.figures(session, event_id)
+    return {"count": n, "first_at": _iso(first), "at": _iso(last), "source": "test_mode"}
+
+
 async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
     from app.api.events.volunteer import service as volunteer_service
     from app.api.ticketing import places as ticket_places
@@ -434,6 +440,8 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
         "is_test": bool(event.is_test), "test_source": event.test_source,
         # Batch 13 (club F2.x): the phones with the door console open, and kiosks.
         "door_devices": await door_devices.counts(session, event.id, now),
+        # Batch 14: the door's test-mode scans, left out of every figure.
+        "test_scans": await _test_scans(session, event.id),
         "generated_at": _iso(now),
     }
 

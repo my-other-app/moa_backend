@@ -81,6 +81,8 @@ class EventFigures(BaseModel):
     #: Batch 13 (club F5.4): admissions before the doors could open, left out
     #: of every figure above: {count, first_at, at (the latest), before (the
     #: doors' opening)}. Null on a report frozen before batch 13.
+    #: Batch 14: counted from the door's test mode only (checkins/test_mode.py),
+    #: `source` "test_mode"; real early admissions are admissions.
     test_scans: Optional[dict] = None
 
 
@@ -162,6 +164,8 @@ class EventSummary(BaseModel):
     #: Batch 13 (club F2.x, "door mode on 3 phones"): {phones, kiosks,
     #: window_seconds, last_seen_at}, the door consoles and kiosks seen lately.
     door_devices: Optional[dict] = None
+    #: Batch 14: the door's test-mode scans {count, first_at, at}, left out of every figure.
+    test_scans: Optional[dict] = None
     #: Registration requests waiting for the club (docs/APPROVALS.md).
     requests_pending: int = 0
     #: Every request's figure for the funnel; null for an event that never

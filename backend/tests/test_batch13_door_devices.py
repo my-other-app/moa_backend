@@ -35,7 +35,9 @@ async def test_phones_with_the_console_open_are_counted(client, session, make_cl
     assert (await client.get(f"{API}/events/{event.id}/door-devices", headers=h)).json()["counts"]["phones"] == 0
 
 
-async def test_scans_before_the_doors_open_are_left_out(session, make_club, make_event, make_user, make_registration):
+async def test_early_admissions_count_as_admissions(session, make_club, make_event, make_user, make_registration):
+    """Batch 14 replaced "before the doors open = a test scan" with the
+    door's explicit test mode: every check-in is a real admission."""
     owner, club = await make_club(name="Scan Club", email="scan-club@example.com")
     start = NOW - timedelta(hours=1)
     event = await make_event(club=club, created_by=owner, name="Scan Night", event_datetime=start, open_before_minutes=30)
@@ -45,7 +47,6 @@ async def test_scans_before_the_doors_open_are_left_out(session, make_club, make
         session.add(CheckIns(event_id=event.id, registration_id=reg.id, checked_in_at=at))
     await session.commit()
     figures = await analytics.figures(session, event, NOW)
-    assert figures["total_admitted"] == 2
-    assert figures["test_scans"]["count"] == 2
-    assert figures["test_scans"]["at"] == times[1].isoformat() and figures["test_scans"]["first_at"] == times[0].isoformat()
-    assert figures["timing"]["first_admit_at"] == times[2].isoformat()
+    assert figures["total_admitted"] == 4
+    assert figures["test_scans"]["count"] == 0 and figures["test_scans"]["source"] == "test_mode"
+    assert figures["timing"]["first_admit_at"] == times[0].isoformat()

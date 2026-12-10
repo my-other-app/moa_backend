@@ -170,6 +170,9 @@ class ScanBody(BaseModel):
     scanned_at: Optional[datetime] = None
     # From the device, so a retried scan admits once.
     client_ref: str = Field(min_length=8, max_length=64)
+    # Batch 14: the console is in test mode. The scan is answered as a real
+    # one would be, admits nobody, and is left out of every figure.
+    test_mode: bool = False
 
     @field_validator("scanned_at")
     @classmethod
@@ -197,6 +200,9 @@ class ScanResult(BaseModel):
     # QR, not a ticket. Nobody was admitted; `attendee` is who holds it, for
     # staff to confirm and check in by hand.
     hint: Optional[str] = None
+    # Batch 14: a test-mode scan (nobody admitted), and {would_admit, door_open}.
+    test_mode: bool = False
+    test: Optional[dict] = None
     # Why a scan could not be taken; for a console from before quests at a
     # station or swag desk, what to do (app/api/quests/gate.py).
     error: Optional[str] = None
@@ -216,6 +222,8 @@ class ScanBatchResult(BaseModel):
 
 class ByHandBody(BaseModel):
     door: Optional[str] = Field(default=None, max_length=40)
+    # Batch 14: as ScanBody.test_mode.
+    test_mode: bool = False
 
 
 from app.api.store.schemas import StorePick  # noqa: E402
