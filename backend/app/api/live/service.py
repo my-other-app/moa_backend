@@ -1628,17 +1628,24 @@ async def moderate_response(session, event: Events, poll_id: UUID, response_id: 
 # --- feedback ----------------------------------------------------------------------
 
 
-def _survey_token(reg_id) -> str:
+def _survey_message(reg_id, version: int = 0) -> str:
+    """Batch 14: a ticket that changed holders signs its holder_version, so
+    the old holder's survey link stops working; never moved, as before."""
+    return f"feedback:{reg_id}:v{int(version)}" if version else f"feedback:{reg_id}"
+
+
+def _survey_token(reg_id, version: int = 0) -> str:
     """The survey link's proof: signed like every emailed link (app.core.mail.links)."""
-    return links.sign(f"feedback:{reg_id}")
+    return links.sign(_survey_message(reg_id, version))
 
 
-def _survey_token_ok(reg_id, token: str) -> bool:
-    return links.verify(f"feedback:{reg_id}", token or "")
+def _survey_token_ok(reg_id, token: str, version: int = 0) -> bool:
+    return links.verify(_survey_message(reg_id, version), token or "")
 
 
 def survey_link(event: Events, reg: EventRegistrationsLink) -> str:
-    return f"{settings.PUBLIC_SITE_URL.rstrip('/')}/feedback/{event.id}/{reg.id}?k={_survey_token(reg.id)}"
+    k = _survey_token(reg.id, int(getattr(reg, "holder_version", 0) or 0))
+    return f"{settings.PUBLIC_SITE_URL.rstrip('/')}/feedback/{event.id}/{reg.id}?k={k}"
 
 
 #: What feedback_url reads of the survey, selected beside the guest's own
@@ -2318,7 +2325,7 @@ def _auto_send_at(event: Events, survey: FeedbackSurveys) -> Optional[datetime]:
 
 async def public_survey(session, event: Events, reg_id: UUID, token: str) -> dict:
     reg = await session.get(EventRegistrationsLink, reg_id)
-    if reg is None or reg.event_id != event.id or not _survey_token_ok(reg.id, token):
+    if reg is None or reg.event_id != event.id or not _survey_token_ok(reg.id, token, int(getattr(reg, "holder_version", 0) or 0)):
         raise CustomHTTPException(404, message="This feedback link is not valid.")
     survey = await survey_of(session, event)
     done = await session.scalar(select(FeedbackResponses).where(FeedbackResponses.survey_id == survey.id, FeedbackResponses.registration_id == reg.id))
@@ -2352,7 +2359,7 @@ def certificate_state(event: Events, reg: EventRegistrationsLink) -> dict:
 
 async def submit_survey(session, event: Events, reg_id: UUID, token: str, answers: dict, *, show_name: bool = False) -> dict:
     reg = await session.get(EventRegistrationsLink, reg_id)
-    if reg is None or reg.event_id != event.id or not _survey_token_ok(reg.id, token):
+    if reg is None or reg.event_id != event.id or not _survey_token_ok(reg.id, token, int(getattr(reg, "holder_version", 0) or 0)):
         raise CustomHTTPException(404, message="This feedback link is not valid.")
     return await save_answers(session, event, reg, answers, show_name=show_name)
 

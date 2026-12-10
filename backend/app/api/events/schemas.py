@@ -1043,7 +1043,8 @@ class TicketDetailsResponse(CustomBaseModel):
     #: The holder only (null for the club, co-hosts and admins): whether
     #: "Cancel my ticket" works now (POST /tickets/cancel/mine/{code}), the
     #: last moment it does, and the refusal code when it doesn't (paid,
-    #: started, checked_in, already_cancelled, not_allowed, deadline).
+    #: started, checked_in, already_cancelled, not_allowed, deadline;
+    #: transferred_paid, batch 14: a transferred paid ticket only the club cancels).
     can_cancel: bool | None = None
     cancel_deadline: datetime | None = None
     cancel_refusal: str | None = None

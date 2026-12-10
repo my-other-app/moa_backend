@@ -86,6 +86,10 @@ FILTERS: dict[str, str] = {
     "admin_invites": f"user_id IN ({ADMINS})",
     # Which admins are in the Support and Sales teams (app/api/support).
     "admin_team_members": f"user_id IN ({ADMINS})",
+    # The admins' bell state (read-through and muted kinds), and the devices
+    # they chose to trust for two-step sign-in: what they sign in with.
+    "admin_alert_state": f"admin_id IN ({ADMINS})",
+    "admin_trusted_devices": f"user_id IN ({ADMINS})",
 }
 
 #: Every table in the database, and what happens to it.
@@ -121,6 +125,31 @@ CLASSIFICATION: dict[str, str] = {
     **{name: FILTERED for name in FILTERS},
     # ── Wiped: everything clubs, people and their events made ──
     "admin_notifications": WIPE,
+    # Which admin read which alert: the alerts themselves are wiped above.
+    "admin_alert_reads": WIPE,
+    # Password-reset links in flight: short-lived, and safe to drop.
+    "admin_password_resets": WIPE,
+    # Tables added on feat/scale-clubs-v2 (batches 1-14), every row a
+    # club's, a person's or an event's: club balances and payout lines,
+    # club teams, data exports, event alerts and FAQs, door consoles seen,
+    # guideline agreements, the platform WhatsApp inbox's conversations,
+    # push open counts, saved events, door test scans and ticket transfers.
+    "club_balance_entries": WIPE,
+    "club_balance_negative": WIPE,
+    "club_balance_open": WIPE,
+    "club_payout_items": WIPE,
+    "club_teams": WIPE,
+    "data_exports": WIPE,
+    "event_alerts": WIPE,
+    "event_faqs": WIPE,
+    "gate_devices": WIPE,
+    "guideline_agreements": WIPE,
+    "platform_wa_conversations": WIPE,
+    "platform_wa_messages": WIPE,
+    "push_stats": WIPE,
+    "saved_events": WIPE,
+    "door_test_scans": WIPE,
+    "ticket_transfers": WIPE,
     # Money owed to and paid to clubs, Razorpay's fees, an admin's partial
     # refunds and disputes: every row is a club's or a guest's (app/api/admin_ops).
     "club_payouts": WIPE,
@@ -439,6 +468,9 @@ CLASSIFICATION: dict[str, str] = {
 #: only and put back before the checks (which make sure they are back).
 GUARD_TRIGGERS: dict[str, tuple[str, ...]] = {
     "ledger_entries": ("trg_ledger_entries_no_truncate", "trg_ledger_entries_append_only"),
+    # The clubs' balance and payout lines (batch 7, app/api/club_balance/models.py).
+    "club_balance_entries": ("trg_club_balance_entries_no_truncate", "trg_club_balance_entries_append_only"),
+    "club_payout_items": ("trg_club_payout_items_no_truncate", "trg_club_payout_items_append_only"),
 }
 
 #: Wiped tables that triggers on other tables write to while the rest is

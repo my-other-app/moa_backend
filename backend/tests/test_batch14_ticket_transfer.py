@@ -171,3 +171,59 @@ async def test_offer_by_the_tickets_own_link(client, session, world):
     row = await session.scalar(select(TicketTransfers))
     assert row.started_via == "link"
     assert (await client.delete(f"{API}/tickets/transfer/ticket/{code}", params={"s": s})).json()["cancelled"] is True
+
+
+async def _move(client, session, world, to_email="moved@example.com"):
+    code = world["reg"].ticket_id
+    r = await client.post(f"{API}/tickets/transfer/mine/{code}", json={"to_email": to_email}, headers=world["h"])
+    assert r.status_code == 201, r.text
+    row = await session.scalar(select(TicketTransfers).where(TicketTransfers.status == "pending"))
+    ok = await client.post(f"{API}/tickets/transfer/accept/{_token_of(row)}", json={"full_name": "Moved Person", "additional_details": {"college": "X"}})
+    assert ok.status_code == 200, ok.text
+    return ok.json()
+
+
+async def test_a_transferred_paid_ticket_is_never_self_cancelled(client, session, world):
+    """Owner, 10 Dec: the refund would go to whoever paid, so the club cancels it."""
+    from app.response import CustomHTTPException
+
+    event, reg = world["event"], world["reg"]
+    event.has_fee, event.paid_self_cancel = True, True
+    reg.is_paid = True
+    await session.commit()
+    rid = reg.id
+    got = await _move(client, session, world)
+    session.expire_all()
+    from app.api.events.models import EventRegistrationsLink
+
+    moved = await session.get(EventRegistrationsLink, rid)
+    for attempt in (
+        lambda: ticket_cancel.cancel_mine(session, moved.user_id, got["ticket_id"], None),
+        lambda: ticket_cancel.cancel(session, ticket_cancel.token_for(rid, 1), None),
+    ):
+        with pytest.raises(CustomHTTPException) as err:
+            await attempt()
+        assert err.value.status_code == 409 and err.value.error_code == "transferred_paid"
+    preview = await ticket_cancel.preview(session, ticket_cancel.token_for(rid, 1))
+    assert preview["cancellable"] is False and preview["reason"] == "transferred_paid"
+
+
+async def test_survey_and_missing_answers_links_follow_the_holder(client, session, world):
+    from app.api.live import service as live
+    from app.api.missing_answers import people as people_mod
+    from app.api.missing_answers import service as missing
+
+    event_id, rid = world["event"].id, world["reg"].id
+    survey_old = live._survey_token(rid)
+    answers_old = people_mod.signature(event_id, str(rid))
+    # Never moved: the links already sent work as before.
+    assert live._survey_token_ok(rid, survey_old, 0) and people_mod.signature_ok(event_id, str(rid), answers_old, 0)
+    await _move(client, session, world)
+    # Moved: the old holder's links stop working; the new holder's do.
+    assert not live._survey_token_ok(rid, survey_old, 1)
+    assert live._survey_token_ok(rid, live._survey_token(rid, 1), 1)
+    from app.response import CustomHTTPException
+
+    with pytest.raises(CustomHTTPException):
+        await missing.resolve(session, event_id, str(rid), answers_old)
+    assert (await missing.resolve(session, event_id, str(rid), people_mod.signature(event_id, str(rid), 1)))[2] == rid

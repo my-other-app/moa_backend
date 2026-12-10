@@ -48,10 +48,10 @@ PURPOSE = "ticket-cancel"
 EMAIL_JOB = "tickets.cancelled_email"
 REASON_MAX = 300
 
-PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID, DEADLINE = (
-    "paid", "started", "checked_in", "already_cancelled", "not_allowed", "invalid", "deadline",
+PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID, DEADLINE, TRANSFERRED_PAID = (
+    "paid", "started", "checked_in", "already_cancelled", "not_allowed", "invalid", "deadline", "transferred_paid",
 )
-REASONS = (PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID, DEADLINE)
+REASONS = (PAID, STARTED, CHECKED_IN, ALREADY_CANCELLED, NOT_ALLOWED, INVALID, DEADLINE, TRANSFERRED_PAID)
 #: When the fee Razorpay took is not known (not on the payment, and Razorpay
 #: did not say): 2% and GST on it, in basis points of the amount.
 FEE_ESTIMATE_BPS = 236
@@ -64,6 +64,9 @@ MESSAGES = {
     NOT_ALLOWED: "The organiser doesn't take tickets back here. Write to them if you can't come.",
     INVALID: "This link is not valid.",
     DEADLINE: "The last day to cancel this paid ticket has passed. Write to the organiser if you can't come.",
+    # Batch 14 (owner, 10 Dec): a refund goes back to whoever paid, not to
+    # the person the ticket was transferred to, so only the club cancels it.
+    TRANSFERRED_PAID: "This paid ticket was transferred, so it can't be cancelled here. The organiser can cancel it for you: write to them.",
 }
 #: An event in one of these no longer takes changes from its guests.
 _SETTLED = (EventStatus.cancelled, EventStatus.closed, EventStatus.archived)
@@ -278,6 +281,8 @@ async def refusal(session, reg: Optional[EventRegistrationsLink], event: Optiona
     if event.event_datetime is not None and now >= event.event_datetime:
         return STARTED
     if await _paid(session, reg):
+        if reg.transferred_at is not None or int(getattr(reg, "holder_version", 0) or 0) > 0:
+            return TRANSFERRED_PAID
         return await _paid_refusal(session, reg, event, now)
     if not getattr(event, "allow_self_cancel", True) or (event.lifecycle or EventStatus.published) in _SETTLED:
         return NOT_ALLOWED
@@ -349,7 +354,7 @@ async def cancel_registration(session, rid, reason_text: Optional[str], *, versi
     if reason is not None:
         raise CustomHTTPException(
             409, message=MESSAGES[reason], error_code=reason,
-            errors={"reason": reason, "organiser_email": _organiser_email(event)} if reason == PAID else {"reason": reason},
+            errors={"reason": reason, "organiser_email": _organiser_email(event)} if reason in (PAID, TRANSFERRED_PAID) else {"reason": reason},
         )
     note = (reason_text or "").strip()[:REASON_MAX] or None
     refunded = None

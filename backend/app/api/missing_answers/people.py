@@ -46,6 +46,8 @@ class Person:
     ticket_id: Optional[str] = None
     #: A request's status link's secret.
     token: Optional[str] = None
+    #: A registration's holder_version (batch 14): what its personal link signs.
+    holder_version: int = 0
 
     @property
     def ref(self) -> str:
@@ -79,38 +81,44 @@ def parse_ref(ref) -> Optional[tuple[str, uuid.UUID]]:
 # ─── The personal link (contract §2.2) ───────────────────────────────────
 
 
-def _message(event_id, ref: str) -> str:
-    return f"answers:{int(event_id)}:{ref}"
+def _message(event_id, ref: str, version: int = 0) -> str:
+    """Batch 14: a registration whose ticket changed holders
+    (app/api/ticket_transfer) signs its holder_version too, so a link sent
+    to the old holder stops working. Never moved (0): as before, so every
+    link already sent keeps working."""
+    base = f"answers:{int(event_id)}:{ref}"
+    return f"{base}:v{int(version)}" if version else base
 
 
-def signature(event_id, ref: str) -> str:
-    return links.sign(_message(event_id, ref))
+def signature(event_id, ref: str, version: int = 0) -> str:
+    return links.sign(_message(event_id, ref, version))
 
 
-def signature_ok(event_id, ref: str, k: Optional[str]) -> bool:
-    return links.verify(_message(event_id, ref), k or "")
+def signature_ok(event_id, ref: str, k: Optional[str], version: int = 0) -> bool:
+    return links.verify(_message(event_id, ref, version), k or "")
 
 
-def link_suffix(event_id, ref: str) -> str:
+def link_suffix(event_id, ref: str, version: int = 0) -> str:
     """What follows /answers/ in the link: `{event_id}/{ref}?k={sig}` -- the
     WhatsApp template's button fills exactly this."""
-    return f"{int(event_id)}/{ref}?k={signature(event_id, ref)}"
+    return f"{int(event_id)}/{ref}?k={signature(event_id, ref, version)}"
 
 
-def personal_link(event_id, ref: str) -> str:
-    return f"{settings.PUBLIC_SITE_URL.rstrip('/')}/answers/{link_suffix(event_id, ref)}"
+def personal_link(event_id, ref: str, version: int = 0) -> str:
+    return f"{settings.PUBLIC_SITE_URL.rstrip('/')}/answers/{link_suffix(event_id, ref, version)}"
 
 
 # ─── Reading them ────────────────────────────────────────────────────────
 
 
 def _reg_person(row, has_fee: bool) -> Person:
-    (rid, answers, name, email, phone, user_id, opted_in, wa_bounced, email_bounced, is_paid, actual, ticket_id) = row
+    (rid, answers, name, email, phone, user_id, opted_in, wa_bounced, email_bounced, is_paid, actual, ticket_id, holder_version) = row
     owes = actual is not None and float(actual) > 0
     return Person(
         kind=REGISTRATION, id=rid, answers=answers if isinstance(answers, dict) else {}, full_name=name or "",
         email=email, phone=phone, user_id=user_id, whatsapp_opt_in=bool(opted_in), wa_bounced_at=wa_bounced,
         email_bounced_at=email_bounced, live_ticket=(not has_fee) or bool(is_paid) or not owes, ticket_id=ticket_id,
+        holder_version=int(holder_version or 0),
     )
 
 
@@ -127,7 +135,7 @@ MAX_IN = 2000
 
 _REG_COLUMNS = (
     R.id, R.additional_details, R.full_name, R.email, R.phone, R.user_id, R.whatsapp_opt_in, R.wa_bounced_at,
-    R.email_bounced_at, R.is_paid, R.actual_amount, R.ticket_id,
+    R.email_bounced_at, R.is_paid, R.actual_amount, R.ticket_id, R.holder_version,
 )
 _REQ_COLUMNS = (Q.id, Q.answers, Q.full_name, Q.email, Q.phone, Q.user_id, Q.whatsapp_opt_in, Q.token)
 

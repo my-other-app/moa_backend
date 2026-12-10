@@ -514,7 +514,7 @@ async def answers_needed(session, event, person: Optional[Person], now: Optional
         return None
     asked = asked_of(form, person, asks, event, now)
     deadlines = [a.deadline for a in open_ones if a.deadline is not None]
-    return {"count": len(asked), "url": people_mod.personal_link(event.id, person.ref), "deadline": min(deadlines) if deadlines else None}
+    return {"count": len(asked), "url": people_mod.personal_link(event.id, person.ref, person.holder_version), "deadline": min(deadlines) if deadlines else None}
 
 
 async def flagged_refs(session, refs: list[tuple[str, object]], now: Optional[datetime] = None) -> set:
@@ -670,7 +670,9 @@ async def resolve(session, event_id: int, ref: str, k: Optional[str], user=None)
     row = await _raw_row(session, event.id, kind, id_)
     if row is None:
         raise _not_valid()
-    if not (k and people_mod.signature_ok(event.id, canonical, k)) and not await _holder_may(session, row, user):
+    # Batch 14: signed for the registration's current holder only.
+    version = int(getattr(row, "holder_version", 0) or 0) if kind == REGISTRATION else 0
+    if not (k and people_mod.signature_ok(event.id, canonical, k, version)) and not await _holder_may(session, row, user):
         raise _not_valid()
     person = None if getattr(event, "is_deleted", False) else await people_mod.load_one(session, event, kind, id_)
     return event, kind, id_, person, row

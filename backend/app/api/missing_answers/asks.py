@@ -671,7 +671,7 @@ async def _whatsapp(session, event, person: Person, n: int, ask: AnswerAsks, sen
         return SKIPPED, why, None
     template = whatsapp.details_needed(
         name=person.full_name, event=event.name, count=n, by=when_text(ask.deadline) or "the event",
-        suffix=people_mod.link_suffix(event.id, person.ref),
+        suffix=people_mod.link_suffix(event.id, person.ref, person.holder_version),
     )
     await session.commit()
     try:
@@ -720,7 +720,7 @@ async def send_one(ask_id, ref_kind: str, ref_id, round_: int) -> None:
                 await _mark(s, r.id, SKIPPED, error=why_not)
             await s.commit()
             return
-        link = people_mod.personal_link(event.id, person.ref)
+        link = people_mod.personal_link(event.id, person.ref, person.holder_version)
         labels = [form.label(k) for k in keys]
         sender = None
         if any(r.channel == WHATSAPP for r in rows):
