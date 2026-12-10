@@ -516,3 +516,22 @@ async def person_data_export(request: Request, session: SessionDep, admin: Expor
     await session.commit()
     return FileResponse(path, media_type="application/x-ndjson", background=BackgroundTask(remove, path),
                         headers={"Content-Disposition": f'attachment; filename="person-{user_id}.ndjson"', "Cache-Control": "no-store"})
+
+
+class EraseIn(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=300, description="Why: the DPDP request's reference")
+
+
+@router.post("/users/{user_id}/erase", summary="Delete and anonymise one person on a DPDP request (destroy, audited)")
+@limiter.limit("10/hour", key_func=account_or_address)
+async def person_erase(request: Request, session: SessionDep, admin: DestroyAuth, user_id: int, body: EraseIn) -> dict:
+    """Batch 11 (owner, 10 Dec). The account is deleted as its owner's own
+    deletion does, and its registrations, requests, places in line, guest
+    records, exports and the rest are anonymised; counts, amounts, check-ins
+    and Razorpay ids stay. An account already deleted has its leftovers
+    anonymised. Idempotent (`already: true` the second time); every run is
+    audited as `user.anonymised`. 409 ADMIN_MUST_BE_REMOVED_FIRST for an
+    admin, 409 CLUB_ACCOUNT for a club's own account."""
+    from app.api.users import erasure
+
+    return await erasure.admin_erase(session, user_id, admin=admin, reason=body.reason.strip(), request=request)

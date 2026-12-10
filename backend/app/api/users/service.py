@@ -1255,8 +1255,10 @@ def refuse_admin_deletion(user) -> None:
         )
 
 
-async def delete_user(session: AsyncSession, user_id: int):
-    """The account's own deletion (DELETE /user/delete).
+async def delete_user(session: AsyncSession, user_id: int, *, actor=None, reason: str | None = None,
+                      request=None, by: str = "self") -> dict:
+    """The account's own deletion (DELETE /user/delete), and the admin's
+    erasure on a DPDP request (POST /admin/users/{id}/erase, `by="admin"`).
 
     Soft-deleted, as before, with its follows, registrations, interests and
     profile -- and what identifies the person is scrubbed: the address, the
@@ -1265,15 +1267,22 @@ async def delete_user(session: AsyncSession, user_id: int):
     address is free for a new sign-up at once. Every session ends and every
     device stops getting pushes.
 
+    Batch 11 (owner, 10 Dec): its registrations, requests, places in line,
+    guest records and the rest are anonymised too (users.erasure), audited
+    as `user.anonymised`. An admin account is refused (409).
+
     An admin's deletion (admin_delete_user) keeps the details: a club's
     account comes back with the club when it is restored from the Trash.
     """
     from app.api.auth.sessions import UserSessions
+    from app.api.users import erasure
     from app.api.users.models import UserDeviceTokens
 
     await validate_relations(session, {"user_id": (Users, user_id)})
     user = await session.scalar(select(Users).where(Users.id == user_id))
     refuse_admin_deletion(user)
+    # Its guest records, found by its address before the address is scrubbed.
+    guests = await erasure.tied_guest_ids(session, user, user.email)
     # Revoked below, once the deletion is saved: it is not kept either way.
     apple_token = user.apple_refresh_token
     user.apple_refresh_token = None
@@ -1336,7 +1345,9 @@ async def delete_user(session: AsyncSession, user_id: int):
     # account, as their tickets do -- a deleted account is never offered a
     # place, mailed a claim link, or confirmed into a ticket later.
     released = await _leave_lines_and_requests(session, user_id)
+    summary, files = await erasure.erase(session, user, guests=guests, actor=actor, reason=reason, request=request, by=by)
     await session.commit()
+    await erasure.remove_files(files)
     if released:
         from app.api.ticketing import waitlist
 
@@ -1350,7 +1361,7 @@ async def delete_user(session: AsyncSession, user_id: int):
         from app.api.auth import apple_tokens
 
         await apple_tokens.revoke(apple_token)
-    return None
+    return summary
 
 
 async def _leave_lines_and_requests(session: AsyncSession, user_id: int) -> set:
