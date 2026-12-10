@@ -1234,6 +1234,26 @@ async def list_avatars(session: AsyncSession):
 #: no two are alike.
 DELETED_EMAIL_DOMAIN = "deleted.invalid"
 
+ADMIN_MUST_BE_REMOVED_FIRST = "ADMIN_MUST_BE_REMOVED_FIRST"
+
+
+def has_admin_role(user) -> bool:
+    """An admin account, or any account still holding an admin role."""
+    kind = getattr(user.user_type, "value", user.user_type)
+    return kind == UserTypes.admin.value or getattr(user, "admin_role", None) is not None
+
+
+def refuse_admin_deletion(user) -> None:
+    """Batch 11 (owner, 10 Dec): an admin never deletes their own account.
+    Another owner removes them as an admin first (Admins → Remove, which
+    makes them an app account), and then the account can go."""
+    if user is not None and has_admin_role(user):
+        raise CustomHTTPException(
+            409,
+            message="Admin accounts can't be deleted here. Another owner must remove you as an admin first.",
+            error_code=ADMIN_MUST_BE_REMOVED_FIRST,
+        )
+
 
 async def delete_user(session: AsyncSession, user_id: int):
     """The account's own deletion (DELETE /user/delete).
@@ -1253,6 +1273,7 @@ async def delete_user(session: AsyncSession, user_id: int):
 
     await validate_relations(session, {"user_id": (Users, user_id)})
     user = await session.scalar(select(Users).where(Users.id == user_id))
+    refuse_admin_deletion(user)
     # Revoked below, once the deletion is saved: it is not kept either way.
     apple_token = user.apple_refresh_token
     user.apple_refresh_token = None
