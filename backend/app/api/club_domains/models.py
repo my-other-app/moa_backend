@@ -67,6 +67,11 @@ class ClubDomains(AbstractSQLModel, TimestampsMixin):
     paused_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     #: When Cloudflare was last asked about it.
     checked_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: Batch 20 group B (admin CD1): when it started failing (a Cloudflare
+    #: problem, or `failed`); cleared once it is live. And when its
+    #: certificate runs out, as Cloudflare last said.
+    failing_since = Column(TZAwareDateTime(timezone=True), nullable=True)
+    ssl_expires_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     removed_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
 

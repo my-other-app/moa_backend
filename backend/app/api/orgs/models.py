@@ -1,5 +1,5 @@
 import sqlalchemy as sa
-from sqlalchemy import Boolean, Column, Enum, Integer, String
+from sqlalchemy import Boolean, Column, Enum, ForeignKey, Integer, String
 from sqlmodel import Field, SQLModel
 from sqlalchemy.orm import deferred, relationship
 import enum
@@ -7,6 +7,7 @@ import enum
 from app.db.base import AbstractSQLModel
 from app.db.mixins import SoftDeleteMixin, TimestampsMixin
 from app.core.storage.fields import S3ImageField
+from app.core.utils.db_fields import TZAwareDateTime
 
 
 class OrgTypes(enum.Enum):
@@ -45,6 +46,11 @@ class Organizations(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     )
     is_verified = Column(Boolean, default=False, nullable=False)
     is_blocked = Column(Boolean, default=False, nullable=False)
+    #: Batch 20 group B (admin OR1/OR2, migration b21_admin_fields): the
+    #: state or region ("Kerala"), who added it, and when it was blocked.
+    region = Column(String(80), nullable=True)
+    created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_organizations_created_by"), nullable=True)
+    blocked_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # The name and the address, lowercased, unaccented and with every run of
     # punctuation turned into one space (app.api.search.text), so "College of
     # Applied Science (IHRD)" and "College of Applied Science IHRD" are the
@@ -55,6 +61,8 @@ class Organizations(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     clubs = relationship("Clubs", back_populates="org")
 
     __table_args__ = (
+        # Batch 20 group B: the admin list's `sort=created` (b21_admin_fields).
+        sa.Index("ix_organizations_created", "created_at", "id", postgresql_where=sa.text("NOT is_deleted")),
         # Everything an organisation is found by: substrings for the words of
         # a query, `%>` for a word with a typo in it (app.api.orgs.search).
         sa.Index(

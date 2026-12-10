@@ -434,6 +434,10 @@ class LiveUpdates(AbstractSQLModel):
     channels = Column(JSONB, nullable=True)
     #: How many each channel was to reach: {"push", "whatsapp", "email"}.
     reach = Column(JSONB, nullable=True)
+    #: Batch 20 group B (owner, 11 Dec): a "shift the schedule" notice. Exempt
+    #: from the daily update push limit and not counted in it, so a time
+    #: change always reaches the guests.
+    from_shift = Column(sa.Boolean, nullable=False, default=False, server_default=sa.false())
     #: The email that carried it to people without the app or WhatsApp.
     email_message_id = Column(UUID(as_uuid=True), ForeignKey("messages.id", ondelete="SET NULL", name="fk_live_updates_email_message"), nullable=True)
 

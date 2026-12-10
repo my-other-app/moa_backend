@@ -65,8 +65,15 @@ class ClubPaymentGateways(AbstractSQLModel, TimestampsMixin):
     #: When it stopped taking new orders: replaced, disconnected or disabled.
     ended_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
+    #: Batch 20 group B (admin GW1, b21_admin_fields): the first failure of
+    #: the current run and how many since; both cleared when the keys check
+    #: out again. And the admin who disabled it (cleared on enable).
+    failing_since = Column(TZAwareDateTime(timezone=True), nullable=True)
+    failing_count = Column(Integer, nullable=False, default=0, server_default="0")
+    disabled_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_club_payment_gateways_disabled_by"), nullable=True)
 
     club = relationship("Clubs", foreign_keys=[club_id])
+    disabler = relationship("Users", foreign_keys=[disabled_by], lazy="raise")
 
     __table_args__ = (
         Index(

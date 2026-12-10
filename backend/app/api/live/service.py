@@ -2600,8 +2600,10 @@ async def update_pushes(session, event: Events, now: Optional[datetime] = None) 
     now = now or now_utc()
     start = notify.day_start(now)
     limit = max(0, int(settings.LIVE_UPDATE_PUSHES_PER_DAY))
+    # A schedule shift's notice is exempt and not counted (owner, 11 Dec).
     used = int(await session.scalar(select(func.count()).select_from(LiveUpdates).where(
-        LiveUpdates.event_id == event.id, LiveUpdates.status == UPDATE_SENT, LiveUpdates.sent_at >= start)) or 0)
+        LiveUpdates.event_id == event.id, LiveUpdates.status == UPDATE_SENT, LiveUpdates.sent_at >= start,
+        LiveUpdates.from_shift == False)) or 0)  # noqa: E712
     return {"pushes_limit": limit, "pushes_used_today": used, "pushes_left_today": max(0, limit - used), "resets_at": start + timedelta(days=1)}
 
 
@@ -2617,7 +2619,8 @@ async def _within_push_limit(session, event: Events) -> None:
         )
 
 
-async def push_update(session, event: Events, kind: str, text_: str, audience: str, by=None, channels=None) -> dict:
+async def push_update(session, event: Events, kind: str, text_: str, audience: str, by=None, channels=None,
+                      *, from_shift: bool = False) -> dict:
     """An update: the banner on the event page, a line in the inbox of
     everyone in the audience with an account, and a push to those of them
     who have not muted the club or turned clubs' pushes off (notify.py's
@@ -2627,14 +2630,18 @@ async def push_update(session, event: Events, kind: str, text_: str, audience: s
     was written for.
 
     Batch 13: `channels` may add "whatsapp" and "email" for the people the
-    push does not reach (live/update_channels.py), from a job after the commit."""
+    push does not reach (live/update_channels.py), from a job after the commit.
+
+    `from_shift`: a schedule shift's notice, exempt from the daily push limit
+    and not counted in it (owner, 11 Dec), so a time change always goes."""
     from app.api.live import update_channels
 
     body = _update_body(text_)
-    await _within_push_limit(session, event)
+    if not from_shift:
+        await _within_push_limit(session, event)
     row = LiveUpdates(id=uuid4(), event_id=event.id, kind=UpdateKind(kind), text=body, audience=Audience(audience), recipients=0,
                       sent_by=getattr(by, "id", None), sent_at=now_utc(), pushed=0, status=UPDATE_SENT,
-                      channels=update_channels.clean(channels))
+                      channels=update_channels.clean(channels), from_shift=from_shift)
     session.add(row)
     return await _send_update(session, event, row)
 
@@ -2823,7 +2830,7 @@ async def shift_schedule(session, event: Events, item_id: UUID, minutes: int, by
     first = rows[idx]
     later = len(rows) - idx - 1
     text_ = f"{first.title} now starts at {_clock(first.starts_at)}" + (f" ({'+' if minutes > 0 else ''}{minutes} min); everything after moves with it." if later else f" ({'+' if minutes > 0 else ''}{minutes} min).")
-    update_ = await push_update(session, event, "schedule", text_, "checked_in", by)
+    update_ = await push_update(session, event, "schedule", text_, "checked_in", by, from_shift=True)
     return {"update": update_, "items": [{"id": r.id, "title": r.title, "starts_at": r.starts_at, "ends_at": r.ends_at} for r in rows]}
 
 
