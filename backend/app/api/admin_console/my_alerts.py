@@ -82,8 +82,13 @@ async def list_mine(session, admin_id: int, *, unread: bool, kind: Optional[str]
     more = len(rows) > limit
     rows = rows[:limit]
     items = [{**alerts.to_dict(a), "read": bool(r) or a.created_at < _now() - timedelta(days=WINDOW_DAYS)} for a, r in rows]
-    return {"items": items, "next_before": items[-1]["id"] if more and items else None,
-            "unread": await unread_count(session, admin_id), "muted_kinds": muted}
+    out = {"items": items, "next_before": items[-1]["id"] if more and items else None,
+           "unread": await unread_count(session, admin_id), "muted_kinds": muted}
+    if not before:
+        # Batch 20 (NT1/NT2 "All" count): this view's alerts of the last WINDOW_DAYS, on the first page only.
+        total_where = [w for w in where] + [_window()]
+        out["total"] = int(await session.scalar(select(func.count()).select_from(A).where(*total_where)) or 0)
+    return out
 
 
 async def mark_read(session, admin_id: int, alert_id: int) -> None:

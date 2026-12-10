@@ -5,6 +5,7 @@ import uuid
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
+from app.core import jobs
 from sqlalchemy import case, delete, func, select, update
 from sqlalchemy.dialects.postgresql import insert as pg_insert
 from sqlalchemy.exc import IntegrityError
@@ -650,6 +651,12 @@ async def resolve(session, admin, report_id: int, *, action: str, note: str | No
         details={"report_id": row.id, "action": action, "note": note, "resolved": resolved, "removed": removed, "author_id": author_id},
         request=request,
     )
+    if action != "dismiss":
+        # N5 (batch 20): after the commit, the author is told which rule it
+        # broke and the reporters get a "thanks, we acted" note.
+        await jobs.enqueue(session, OUTCOME_JOB, {"target_type": row.target_type, "target_id": str(row.target_id), "action": action,
+                                                  "reason": row.reason, "author_id": author_id, "at": now.isoformat()},
+                           dedupe_key=f"report-outcome:{row.target_type}:{row.target_id}:{now.isoformat()}")
     if action == "suspend_author":
         from app.api.users import service as users
 
@@ -660,3 +667,65 @@ async def resolve(session, admin, report_id: int, *, action: str, note: str | No
 
     fresh = await session.scalar(select(ContentReports).where(ContentReports.id == row.id).execution_options(populate_existing=True))
     return {"resolved": resolved, "report": (await items(session, [fresh]))[0]}
+
+
+# ─── N5: telling the author and the reporters (batch 20) ────────────────
+
+OUTCOME_JOB = "reports.outcome_notice"
+RULES = {
+    "spam": "spam", "harassment": "harassment", "hate": "hate speech", "sexual": "sexual content",
+    "violence": "violence", "misinformation": "misinformation", "other": "our community guidelines",
+}
+THINGS = {"thread": "post", "comment": "comment", "profile": "profile", "user": "account", "club": "club"}
+
+
+def outcome_lines(target_type: str, action: str, reason: str) -> dict:
+    """{author: (title, body) | None, reporter: (title, body)}: the two notes."""
+    thing = THINGS.get(target_type, "post")
+    rule = RULES.get(reason, RULES["other"])
+    done = "suspended its author's account" if action == "suspend_author" else f"removed the {thing}"
+    if action == "suspend_author":
+        author = ("Your account was suspended", f"Your {thing} broke our rule on {rule}. Write to support if you think this is a mistake.")
+    else:
+        author = (f"We removed your {thing}", f"It broke our rule on {rule}. Write to support if you think this is a mistake.")
+    if target_type in ("user", "club"):
+        author = None if action != "suspend_author" else author
+    reporter = ("Thanks, we acted on your report", f"The {thing} you reported broke our rule on {rule}, and we {done}. Thank you for telling us.")
+    return {"author": author, "reporter": reporter}
+
+
+async def tell_outcome(session, p: dict) -> dict:
+    """The notes, in the app's inbox: one to the author, one to each person
+    who reported it (the reports this decision resolved). Never the admin's note."""
+    from datetime import datetime as _dt
+
+    from app.api.notifications import service as inbox
+
+    at = _dt.fromisoformat(p["at"])
+    lines = outcome_lines(p["target_type"], p["action"], p["reason"])
+    reporters = list((await session.scalars(
+        select(ContentReports.reporter_id).where(
+            ContentReports.target_type == p["target_type"], ContentReports.target_id == p["target_id"],
+            ContentReports.status == "resolved", ContentReports.resolved_at == at,
+        ).distinct()
+    )).all())
+    told = 0
+    author_id = p.get("author_id")
+    if lines["author"] and author_id:
+        await inbox.create_notification(session=session, user_id=int(author_id), title=lines["author"][0], description=lines["author"][1],
+                                        type="report_outcome_author", data={"target_type": p["target_type"], "rule": p["reason"], "action": p["action"]})
+        told += 1
+    for rid in reporters:
+        if author_id is not None and rid == int(author_id):
+            continue
+        await inbox.create_notification(session=session, user_id=int(rid), title=lines["reporter"][0], description=lines["reporter"][1],
+                                        type="report_outcome_reporter", data={"target_type": p["target_type"], "rule": p["reason"], "action": p["action"]})
+        told += 1
+    await session.commit()
+    return {"told": told}
+
+
+@jobs.handler(OUTCOME_JOB, max_attempts=4, timeout=60.0, priority=jobs.NORMAL)
+async def _outcome_job(p: dict) -> None:
+    async with jobs.scope() as session:
+        await tell_outcome(session, p)

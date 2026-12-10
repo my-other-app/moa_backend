@@ -337,6 +337,8 @@ def test_the_platforms_jobs_have_the_priorities_and_limits_chosen(monkeypatch):
         "admin_ops.payout_notice": (N, 4),
         # The daily follower digest (batch 19): its planner and each page of people; nobody waits.
         "follower_digest.plan": (L, 4), "follower_digest.send": (L, 2),
+        # A report acted on: its author and reporters told (batch 20, N5).
+        "reports.outcome_notice": (N, 4),
         # Left out of this list when they were added (batch 14's transfer
         # emails, the live room's channel update).
         "tickets.transfer_invite_email": (H, 4), "tickets.transfer_moved_email": (H, 4), "live.update_channels": (N, 4),

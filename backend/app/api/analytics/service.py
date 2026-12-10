@@ -17,7 +17,7 @@ from sqlalchemy.orm import joinedload
 from app.api.approvals import service as approvals
 from app.api.checkins import devices as door_devices
 from app.api.checkins import service as checkins
-from app.api.checkins.models import CheckIns, CheckInVia, Doors
+from app.api.checkins.models import CheckIns, CheckInVia, DoorMode, Doors
 from app.api.checkins.service import WALKUP_DOMAIN
 from app.api.closeout.models import DOOR_OPEN_STATUSES, CloseoutReports, EventStatus, RetentionJobs, RetentionMode, RetentionState
 from app.api.closeout.service import stage as closeout_stage
@@ -124,7 +124,9 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
     tests_n, tests_first, tests_last = await door_test_mode.figures(session, event.id)
     doors = (
         await session.execute(
-            select(CheckIns.door_id, Doors.name, Doors.kind, func.min(CheckIns.door_label), func.count(), func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at))
+            select(CheckIns.door_id, Doors.name, Doors.kind, func.min(CheckIns.door_label), func.count(), func.min(CheckIns.checked_in_at), func.max(CheckIns.checked_in_at),
+                   # Batch 20 (club F5.2): let in by hand at the desk, no ticket scanned (a lost ticket).
+                   func.count().filter(CheckIns.via == CheckInVia.desk))
             .select_from(CheckIns)
             .outerjoin(Doors, Doors.id == CheckIns.door_id)
             .where(real)
@@ -199,8 +201,9 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
             # A string, so the dict can be frozen into a report as JSON.
             "door_id": str(door_id) if door_id else None, "name": name or label or "No door", "kind": kind.value if kind else "door", "admits": int(n),
             "share_pct": round(int(n) / total * 1000) / 10 if total else 0.0, "last_admit_at": _iso(last_at), "peak_admits": door_peak.get(door_id, 0),
+            "lost_tickets": int(lost or 0),
         }
-        for door_id, name, kind, label, n, _, last_at in doors
+        for door_id, name, kind, label, n, _, last_at, lost in doors
     ]
     first_admit = min((r[5] for r in doors if r[5]), default=None)
     last_admit = max((r[6] for r in doors if r[6]), default=None)
@@ -232,6 +235,9 @@ async def figures(session, event: Events, now: Optional[datetime] = None) -> dic
         "via": [{"via": v.value, "label": VIA_LABEL.get(v.value, v.value), "admits": via_counts[v.value]} for v in CheckInVia if via_counts.get(v.value)],
         "cards": {"printed": int(cards[0] or 0), "failed": int(cards[1] or 0), "holders": int(contacts[3] or 0)},
         "timing": {
+            # Batch 20 (club F5.2): when an automatic door opened (its opening
+            # time, once passed); none for a door the club opens and shuts by hand.
+            "door_opened_at": _iso(opens) if (event.door_mode or DoorMode.open) is DoorMode.auto and opens <= now else None,
             "first_admit_at": _iso(first_admit), "last_admit_at": _iso(last_admit),
             "peak_starts_at": _iso(datetime.fromtimestamp(peak_at, tz=timezone.utc)) if peak_at is not None else None, "peak_admits": peak,
             "half_house_at": _iso(datetime.fromtimestamp(half_at, tz=timezone.utc)) if half_at is not None else None, "half_house_minutes": half_minutes,

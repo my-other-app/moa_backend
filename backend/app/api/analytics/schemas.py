@@ -23,6 +23,8 @@ class DoorFigures(BaseModel):
     share_pct: float
     last_admit_at: Optional[str]
     peak_admits: int
+    #: Batch 20 (club F5.2): let in by hand at the desk (no ticket scanned). Absent from reports frozen before it.
+    lost_tickets: Optional[int] = None
 
 
 class TypeFigures(BaseModel):
@@ -54,6 +56,8 @@ class CardFigures(BaseModel):
 
 
 class Timing(BaseModel):
+    #: Batch 20 (club F5.2): when an automatic door opened; none for a door opened by hand.
+    door_opened_at: Optional[str] = None
     first_admit_at: Optional[str]
     last_admit_at: Optional[str]
     peak_starts_at: Optional[str]
