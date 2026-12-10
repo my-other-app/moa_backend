@@ -715,6 +715,9 @@ class EventListResponse(CustomBaseModel):
     #: While the club asks the caller for answers they're missing:
     #: {"count", "url", "deadline"}; null otherwise (app/api/missing_answers).
     answers_needed: dict | None = Field(None)
+    #: Batch 21 (app T5, past tickets): the signed-in caller's own star
+    #: rating of the event, 1–5, or null when they have not rated it.
+    user_rating: int | None = Field(None)
 
     @model_validator(mode="before")
     @classmethod

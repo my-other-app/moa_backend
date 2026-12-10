@@ -93,3 +93,29 @@ async def test_ticket_types_count_who_came(client, session, world):  # noqa: F81
     assert r.status_code == 200, r.text
     body = r.json()
     assert body["totals"]["checked_in"] == 1 and sum(t["checked_in"] for t in body["types"]) == 1
+
+
+async def test_past_tickets_carry_the_callers_own_rating(client, session, make_club, make_event, make_user, make_registration, mint_token):
+    """App T5: each /events/list row says the caller's own stars, or null."""
+    from datetime import datetime, timezone
+
+    from app.api.events.models import EventRatingsLink
+    from tests.conftest import auth_header
+
+    owner, club = await make_club(name="Rated Club", email="t5-owner@example.com")
+    when = datetime(2026, 9, 12, 18, 0, tzinfo=timezone.utc)
+    rated = await make_event(club=club, created_by=owner, name="Rated night", event_datetime=when, duration=2.0)
+    unrated = await make_event(club=club, created_by=owner, name="Unrated night", event_datetime=when, duration=2.0)
+    me, other = await make_user(email="t5-me@example.com"), await make_user(email="t5-other@example.com")
+    for ev in (rated, unrated):
+        await make_registration(event=ev, user=me, full_name="Me Myself")
+    await make_registration(event=unrated, user=other, full_name="Someone Else")
+    session.add_all([
+        EventRatingsLink(event_id=rated.id, user_id=me.id, rating=4.0),
+        EventRatingsLink(event_id=unrated.id, user_id=other.id, rating=2.0),
+    ])
+    await session.commit()
+    r = await client.get("/api/v1/events/list", params={"is_registered": "true"}, headers=auth_header(await mint_token(me)))
+    assert r.status_code == 200, r.text
+    got = {i["id"]: i["user_rating"] for i in r.json()["items"]}
+    assert got == {rated.id: 4, unrated.id: None}

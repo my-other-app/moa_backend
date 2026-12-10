@@ -770,9 +770,21 @@ async def list_events(
         flags = await missing_answers.flags_for_registrations(
             session, [(r.id, by_id.get(r.event_id)) for r in registrations.values() if r.ticket_revoked_at is None],
         )
+        # Batch 21 (app T5): the caller's own rating of each event on the
+        # page, in one read (ix_event_ratings_user).
+        from app.api.events.models import EventRatingsLink
+
+        ratings = dict((await session.execute(
+            select(EventRatingsLink.event_id, EventRatingsLink.rating).where(
+                EventRatingsLink.user_id == user.id, EventRatingsLink.event_id.in_(event_ids),
+                EventRatingsLink.is_deleted == False,  # noqa: E712
+            )
+        )).all())
         for event_dict in enhanced_events:
             reg = registrations.get(event_dict.get("id"))
             event_dict["answers_needed"] = jsonable_encoder(flags.get(reg.id)) if reg is not None else None
+            got = ratings.get(event_dict.get("id"))
+            event_dict["user_rating"] = max(1, min(5, int(round(got)))) if got is not None else None
     else:
         enhanced_events = [jsonable_encoder(e) for e in events]
     # Each event's co-hosts (app/api/cohosts).

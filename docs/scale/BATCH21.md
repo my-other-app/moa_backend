@@ -196,6 +196,12 @@ You're getting this because your MyOtherApp account was suspended.
 - **Cost:** one count on the event's updates since midnight (`live_updates.event_id` index).
 - **A side effect:** a schedule shift past the limit is refused whole (its notice is an update). See the owner questions.
 
+### The caller's own rating on past tickets (app T5)
+
+- `GET /events/list` rows carry `user_rating`: the signed-in caller's stars for that event, 1–5, or null when they haven't rated it. Signed out, it is absent/null.
+- **Cost:** one read per page for the page's event ids, on `ix_event_ratings_user`.
+- Test: `test_past_tickets_carry_the_callers_own_rating` (tests/test_batch21_club.py).
+
 ## Migration `b21_door_reentries`
 
 | Change | Notes |
