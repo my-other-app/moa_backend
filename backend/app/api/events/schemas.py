@@ -312,6 +312,10 @@ class EventCreate:
         requires_approval: Optional[bool] = Form(None),
         # The public "High demand" label, instead of any request numbers. Omitted leaves it as it is.
         high_demand_label: Optional[bool] = Form(None),
+        # Batch 15: when applicants hear back ("You'll hear by Mon 25 Jan"), for
+        # the "Needs approval" card. Omitted: none on create; an edit leaves it
+        # as it is, and clear_fields "decide_by" empties it.
+        decide_by: Optional[datetime] = Form(None),
         # Guests may give a free ticket back by the link in their emails (app/api/ticket_cancel).
         # Omitted: on for a new event; an edit leaves it as it is.
         allow_self_cancel: Optional[bool] = Form(None),
@@ -333,6 +337,7 @@ class EventCreate:
         self.name = name
         self.requires_approval = requires_approval
         self.high_demand_label = high_demand_label
+        self.decide_by = decide_by
         self.allow_self_cancel = allow_self_cancel
         self.guidelines_agreement = guidelines_agreement
         self.external_payments_allowed = external_payments_allowed
@@ -449,6 +454,8 @@ class EventEdit(EventCreate):
         requires_approval: Optional[bool] = Form(None),
         # The public "High demand" label. Omitted leaves it as it is.
         high_demand_label: Optional[bool] = Form(None),
+        # Batch 15: when applicants hear back. Omitted leaves it as it is; clear_fields "decide_by" empties it.
+        decide_by: Optional[datetime] = Form(None),
         # "Let guests give their ticket back". Omitted leaves it as it is.
         allow_self_cancel: Optional[bool] = Form(None),
         # "I agree to the guidelines" at registration. Omitted leaves it as it is.
@@ -499,6 +506,7 @@ class EventEdit(EventCreate):
             certificate_template_id=certificate_template_id,
             requires_approval=requires_approval,
             high_demand_label=high_demand_label,
+            decide_by=decide_by,
             allow_self_cancel=allow_self_cancel,
             guidelines_agreement=guidelines_agreement,
             external_payments_allowed=external_payments_allowed,
@@ -632,6 +640,8 @@ class EventCreateUpdateResponse(CustomBaseModel):
     requires_approval: bool = Field(False)
     #: The club's "High demand" label for the public page.
     high_demand_label: bool = Field(False)
+    #: Batch 15: when applicants hear back ("You'll hear by Mon 25 Jan"); null: none set.
+    decide_by: datetime | None = Field(None)
     #: Guests may give a free ticket back by their emails' link (app/api/ticket_cancel).
     allow_self_cancel: bool = Field(True)
     #: Registration asks "I agree to the guidelines" (event_guidelines) and keeps the agreement.
@@ -878,6 +888,13 @@ class EventDetailResponse(CustomBaseModel):
     high_demand: bool = Field(False)
     #: The setting itself, for the club's edit form (the same as `high_demand`).
     high_demand_label: bool = Field(False)
+    #: Batch 15, the "Needs approval" card (app/api/events/register_card.py):
+    #: when applicants hear back (the club's setting; null: none set), the
+    #: most on a team (the enabled competition's; null: no teams), and how
+    #: many questions an applicant sees at the start (conditional ones left out).
+    decide_by: datetime | None = Field(None)
+    team_max: int | None = Field(None)
+    questions_count: int = Field(0)
     #: Guests may give a free ticket back by their emails' link (app/api/ticket_cancel).
     allow_self_cancel: bool = Field(True)
     #: Registration asks "I agree to the guidelines" (event_guidelines) and keeps the agreement.

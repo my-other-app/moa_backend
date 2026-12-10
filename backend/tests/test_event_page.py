@@ -29,6 +29,8 @@ EVENT_KEYS = {
     "topics",
     # The club's "High demand" label (docs/APPROVALS.md §7): a chip, never a number.
     "high_demand",
+    # Batch 15: the "Needs approval" card's lines (app/api/events/register_card.py).
+    "decide_by", "team_max", "questions_count",
     # Why it was called off, when it was (app/api/club_ops): null otherwise.
     "cancellation",
     # The club confirms each registration (app/api/approvals).

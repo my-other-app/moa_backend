@@ -1679,6 +1679,10 @@ async def event_page(session, ref: str, now: Optional[datetime] = None) -> dict:
         published_at=_iso(e.published_at or e.created_at),
         updated_at=_iso(e.updated_at),
     )
+    # Batch 15: the "Needs approval" card's lines.
+    from app.api.events import register_card
+
+    event.update(await register_card.fields(session, e.id, _iso(e.decide_by), e.additional_details))
     if e.lifecycle is EventStatus.cancelled:
         from app.api.club_ops.cancel import public_cancellation
 

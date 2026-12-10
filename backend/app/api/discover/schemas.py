@@ -328,6 +328,13 @@ class PageEvent(BaseModel):
     requires_approval: bool = False
     #: The club's "High demand" label is on: a chip, never a number.
     high_demand: bool = False
+    #: Batch 15, the "Needs approval" card (app/api/events/register_card.py):
+    #: when applicants hear back (ISO; null: none set), the most on a team
+    #: (the enabled competition's; null: no teams), and how many questions an
+    #: applicant sees at the start (conditional ones left out).
+    decide_by: Optional[str] = None
+    team_max: Optional[int] = None
+    questions_count: int = 0
     cancellation: Optional[dict] = None
     category: Optional[CategoryRef] = None
     interests: list[str]

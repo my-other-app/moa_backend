@@ -224,6 +224,7 @@ async def create_event(
         requires_approval=bool(kwargs.get("requires_approval")),
         hold_review_outcomes=kwargs.get("hold_review_outcomes") is not False,
         high_demand_label=bool(kwargs.get("high_demand_label")),
+        decide_by=kwargs.get("decide_by"),
         allow_self_cancel=kwargs.get("allow_self_cancel") is not False,
         guidelines_agreement=bool(kwargs.get("guidelines_agreement")),
         external_payments_allowed=bool(kwargs.get("external_payments_allowed")),
@@ -507,6 +508,11 @@ async def update_event(
     # Batch 5: omitted leaves each as it is; named in clear_fields empties it
     # (a form cannot send an empty value apart from a missing one).
     cleared = getattr(event, "clear_fields", None) or set()
+    # Batch 15: when applicants hear back; the same omitted/cleared rule.
+    if "decide_by" in cleared:
+        db_event.decide_by = None
+    elif getattr(event, "decide_by", None) is not None:
+        db_event.decide_by = event.decide_by
     for field, most in (("venue_address", 300), ("venue_notes", 500), ("city_name", 80)):
         if field in cleared:
             setattr(db_event, field, None)

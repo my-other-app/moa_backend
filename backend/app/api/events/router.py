@@ -221,6 +221,7 @@ async def create_event(
         pin=event.pin,
         requires_approval=event.requires_approval,
         high_demand_label=event.high_demand_label,
+        decide_by=event.decide_by,
         allow_self_cancel=event.allow_self_cancel,
         guidelines_agreement=event.guidelines_agreement,
         external_payments_allowed=event.external_payments_allowed,
@@ -360,6 +361,12 @@ async def get_event(
 
     row = await session.get(Events, int(data["id"])) if data.get("id") is not None else None
     data["share_image_url"] = await social_posters.share_image_url(session, row) if row is not None else None
+    # Batch 15: the "Needs approval" card's lines (app/api/events/register_card.py).
+    from app.api.events import register_card
+
+    data.update(await register_card.fields(
+        session, data.get("id"), getattr(row, "decide_by", None) if row is not None else None, data.get("additional_details"),
+    ))
     # The city for the breadcrumb (app/core/cities.py; batch 5).
     from app.core import cities
 

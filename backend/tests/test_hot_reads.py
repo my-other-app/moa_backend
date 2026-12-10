@@ -28,8 +28,9 @@ API = "/api/v1"
 NOW = datetime.now(timezone.utc)
 #: What a signed-in, registered guest's view of the event page runs, at most
 #: (sign-in included). It was 27: the ticket types were read three times and
-#: the viewer's rating on its own.
-STATEMENTS_PER_VIEW = 24
+#: the viewer's rating on its own. Batch 15 adds one: the competition's
+#: team_max for the "Needs approval" card (app/api/events/register_card.py).
+STATEMENTS_PER_VIEW = 25
 
 
 class statements:
