@@ -20,6 +20,7 @@ from app.api.certificates.schemas import (
     IssuePreview,
     IssueRequest,
     IssueResponse,
+    SamplePreview,
     Verification,
 )
 from app.api.deliveries import service as deliveries
@@ -71,6 +72,21 @@ async def put_settings(request: Request, session: SessionDep, user: ClubAuth, ev
 async def issue_preview(session: SessionDep, user: ClubAuth, event_id: int, body: IssueRequest) -> IssuePreview:
     event = await deliveries.event_for_club(session, user, event_id)
     return IssuePreview(**await service.issue_preview(session, event, body.audience, body.roles))
+
+
+@router.get("/sample-preview", summary="The chosen design for a sample guest, and how long issuing takes")
+async def sample_preview(session: SessionDep, user: ClubAuth, event_id: int) -> SamplePreview:
+    """Batch 12 (Figma F9.3). The event's certificate design filled in for a
+    sample guest (name, QR, a serial like "GH-0001"), drawn by the engine
+    that prints the real ones (the render service for the designer's
+    designs), kept in the bucket by design version: asking again without a
+    change is a bucket read. `image_url` is signed for an hour; `estimate`
+    says "Takes about N minutes" for the guests it would go to. 503
+    RENDER_UNAVAILABLE / RENDER_BUSY when it cannot be drawn now."""
+    from app.api.certificates import sample
+
+    event = await deliveries.event_for_club(session, user, event_id)
+    return SamplePreview(**await sample.sample_preview(session, event))
 
 
 @router.post("/issue", summary="Issue certificates to the audience")

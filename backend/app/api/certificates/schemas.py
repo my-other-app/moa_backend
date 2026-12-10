@@ -133,3 +133,30 @@ class FileCheck(BaseModel):
 
     available: bool
     sha256: list[str] = Field(default_factory=list)
+
+
+class SampleEstimate(BaseModel):
+    minutes: int
+    #: Certificates drawn a minute, from how long this sample took.
+    per_minute: int
+    #: "Takes about N minutes" ("Takes under a minute" for one or less).
+    text: str
+
+
+class SamplePreview(BaseModel):
+    """Batch 12 (Figma F9.3): the event's certificate design for a sample guest."""
+
+    #: A signed link to the PNG, good for an hour.
+    image_url: str
+    #: When this picture was drawn (it is kept until the design or the event's details change).
+    made_at: datetime
+    design_version: int
+    #: The sample's serial, e.g. "GH-0001" (the club's initials).
+    serial: str
+    sample_name: str
+    #: Who issuing would reach: those checked in, else everyone registered (`guests_basis`).
+    guests: int
+    guests_basis: str
+    estimate: SampleEstimate
+    #: True when the kept picture was reused.
+    cached: bool
