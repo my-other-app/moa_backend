@@ -92,6 +92,18 @@ async def list_requests(
     )
 
 
+@router.get("/events/registration/{event_id}/requests/decisions", summary="Batch 13: decisions per day, and a note for next time")
+async def decisions_by_day(session: SessionDep, user: ClubAuth, event_id: int) -> dict:
+    """Confirmed, declined and held (decided, not sent) per day in India,
+    and "For next time": the busiest day, the median and 90th-percentile
+    hours from request to decision, and the share left to the last days
+    (approvals/decisions.py)."""
+    from app.api.approvals import decisions
+
+    event = await deliveries.event_for_club(session, user, event_id)
+    return await decisions.by_day(session, event)
+
+
 @router.patch("/events/registration/{event_id}/requests/{request_id}", summary="Correct a registration request")
 async def correct_request(
     session: SessionDep, user: ClubAuth, event_id: int, request_id: str, body: RequestCorrectionIn,

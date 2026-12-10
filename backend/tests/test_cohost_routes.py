@@ -204,6 +204,7 @@ ROUTES = {
     # approvals
     "GET /api/v1/events/registration/{event_id}/requests": ALLOW,
     "GET /api/v1/events/registration/{event_id}/requests/export": ALLOW,
+    "GET /api/v1/events/registration/{event_id}/requests/decisions": ALLOW,
     "POST /api/v1/events/registration/{event_id}/requests/approve": ALLOW,
     "POST /api/v1/events/registration/{event_id}/requests/decline": ALLOW,
     "POST /api/v1/events/registration/{event_id}/requests/reopen": ALLOW,
