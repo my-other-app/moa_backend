@@ -269,6 +269,10 @@ async def update_settings(session, event: Events, body) -> dict:
     # ended, live again): event.updated, its status in `previous`.
     if was is EventStatus.draft and lifecycle(event) in (EventStatus.published, EventStatus.live):
         await webhooks.event_published(session, event)
+        # Batch 23: saved searches it fits.
+        from app.api.saved_searches import service as saved_searches
+
+        await saved_searches.enqueue_match(session, event.id)
     else:
         await webhooks.event_updated(session, event, webhooks_before)
     await session.commit()

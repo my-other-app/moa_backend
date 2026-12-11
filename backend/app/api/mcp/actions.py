@@ -302,6 +302,10 @@ async def _publish(session, row: McpPendingActions, *, user: Users) -> dict:
 
         club = await session.get(Clubs, event.club_id)
         await notify_followers_of_new_event(session=session, club_id=club.id, club_name=club.name, event_id=event.id, event_name=event.name)
+        from app.api.saved_searches import service as saved_searches
+
+        await saved_searches.enqueue_match(session, event.id)
+        await session.commit()
         loaded = await session.scalar(
             select(Events).where(Events.id == event.id).options(selectinload(Events.interests).joinedload(Interests.category))
             .execution_options(populate_existing=True)

@@ -351,6 +351,12 @@ async def create_event(
     )
     created_event = db_event.scalar_one()
     
+    # Batch 23: saved searches it fits (the job checks it is public).
+    from app.api.saved_searches import service as saved_searches
+
+    await saved_searches.enqueue_match(session, created_event.id)
+    await session.commit()
+
     # Send push notifications for new event
     try:
         # Trigger 1: Notify followers of the club

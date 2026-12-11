@@ -60,6 +60,8 @@ from app.api.event_alerts import models as _event_alerts_models  # noqa: F401
 from app.api.club_optouts import models as _club_optouts_models  # noqa: F401
 # The daily follower digest's record (batch 19, app/api/follower_digest).
 from app.api.follower_digest import models as _follower_digest_models  # noqa: F401
+# Saved-search alerts (batch 23, app/api/saved_searches).
+from app.api.saved_searches import models as _saved_searches_models  # noqa: F401
 # Agreements to events' guidelines (app/api/guidelines).
 from app.api.guidelines import models as _guidelines_models  # noqa: F401
 # "Download my data" requests (app/api/data_exports).

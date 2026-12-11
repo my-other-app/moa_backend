@@ -24,6 +24,7 @@ TITLES = {
     "live.update_channels": "Send a live update by WhatsApp and email",
     "live.event_started": "Tell guests the event is live",
     "notifications.new_event": "Tell followers about a new event",
+    "saved_searches.match": "Tell people whose saved search a new event fits",
     "notifications.push": "Send pushes",
     "club_whatsapp.broadcast": "Send a club's WhatsApp broadcast",
     "club_ops.refund": "Refund a cancelled event's payment",
