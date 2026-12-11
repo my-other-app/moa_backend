@@ -343,18 +343,24 @@ async def test_every_figure_from_fixed_data(session, make_club):
     # grace. Never the comp, the trial, the lapsed grace or the deleted club.
     assert out["mrr_paise"] == 69900 * 3 + yearly_mrr
     assert out["arr_paise"] == out["mrr_paise"] * 12
+    # Batch 22 (RV1): the In Grace payer's MRR is at risk; its grace ends first.
+    assert out["counts"].pop("at_risk_paise") == 69900
+    assert out["counts"].pop("in_grace_first_ends_at") is not None
     assert out["counts"] == {
         "paying": 4, "trialing": 1, "complimentary": 1, "past_due": 2, "in_grace": 1, "paused": 1, "pending": 1,
         # 12 approved, live clubs (not Unapproved, not Gone Payer); on a plan:
         # the three payers, In Grace, Comped and Trialing.
         "free_clubs": 12 - 6, "total_clubs": 12,
     }
-    plans = {row["plan_key"]: row for row in out["by_plan"]}
-    assert plans["growth"] == {"plan_id": world["growth"].id, "plan_key": "growth", "plan_name": "Growth",
-                               "paying": 3, "trialing": 1, "complimentary": 0, "mrr_paise": 69900 * 3}
-    assert plans["pro"] == {"plan_id": world["pro"].id, "plan_key": "pro", "plan_name": "Pro",
-                            "paying": 1, "trialing": 0, "complimentary": 1, "mrr_paise": yearly_mrr}
-    assert plans["free"]["paying"] == 0 and plans["free"]["mrr_paise"] == 0
+    plans = {(row["plan_key"], row["cycle"]): row for row in out["by_plan"]}
+    assert plans[("growth", "monthly")] == {"plan_id": world["growth"].id, "plan_key": "growth", "plan_name": "Growth",
+                                            "cycle": "monthly", "price_paise": world["growth"].price_monthly_paise,
+                                            "paying": 3, "trialing": 1, "complimentary": 0, "mrr_paise": 69900 * 3}
+    # Batch 22 (RV1): Pro is split by cycle: the yearly payer, and the comp on its own cycle.
+    assert plans[("pro", "yearly")]["paying"] == 1 and plans[("pro", "yearly")]["mrr_paise"] == yearly_mrr
+    assert plans[("pro", "yearly")]["price_paise"] == world["pro"].price_yearly_paise
+    assert sum(row["complimentary"] for row in out["by_plan"] if row["plan_key"] == "pro") == 1
+    assert plans[("free", "monthly")]["paying"] == 0 and plans[("free", "monthly")]["mrr_paise"] == 0
     assert out["by_cycle"] == {"monthly": {"paying": 3, "mrr_paise": 69900 * 3},
                                "yearly": {"paying": 1, "mrr_paise": yearly_mrr}}
 
@@ -368,17 +374,19 @@ async def test_every_figure_from_fixed_data(session, make_club):
     }
     assert out["series"] == [
         {"month": "2025-12", "collected_paise": 69900, "refunded_paise": 0, "new_paying": 1, "new_trials": 0,
-         "cancelled": 0, "new_complimentary": 0},
+         "cancelled": 0, "new_complimentary": 0, "credits_paise": 0},
         {"month": "2026-01", "collected_paise": 69900, "refunded_paise": 0, "new_paying": 0, "new_trials": 0,
-         "cancelled": 1, "new_complimentary": 0},
+         "cancelled": 1, "new_complimentary": 0, "credits_paise": 0},
         {"month": "2026-02", "collected_paise": 69900 * 2, "refunded_paise": 0, "new_paying": 2, "new_trials": 0,
-         "cancelled": 1, "new_complimentary": 0},
+         "cancelled": 1, "new_complimentary": 0, "credits_paise": 0},
         {"month": "2026-03", "collected_paise": 69900 * 2, "refunded_paise": 10000, "new_paying": 1, "new_trials": 1,
-         "cancelled": 1, "new_complimentary": 1},
+         "cancelled": 1, "new_complimentary": 1, "credits_paise": 0},
     ]
     # Renewing within 30 days: the monthly payer, at what it last paid. Not
     # the one cancelling at period end, not the yearly one.
+    soon = out["upcoming_renewals"].pop("next_14_days")
     assert out["upcoming_renewals"] == {"next_30_days_paise": 69900, "count": 1}
+    assert soon["count"] in (0, 1) and len(soon["items"]) == soon["count"]
 
 
 async def test_new_paying_is_a_subscriptions_first_payment(session, make_club):
@@ -456,7 +464,11 @@ async def test_the_revenue_page_over_http(client, session, shop, make_admin, min
     assert body["mrr_paise"] == 69900 and body["counts"]["paying"] == 1
     assert body["collected"]["this_month_paise"] == 69900
     assert set(body) == {"mrr_paise", "arr_paise", "counts", "by_plan", "by_cycle", "collected", "series",
-                         "upcoming_renewals", "ticket_sales", "credit_packs"}
+                         "upcoming_renewals", "ticket_sales", "credit_packs",
+                         # Batch 22 (RV1)
+                         "mrr_last_month_paise", "arr_year_ago_paise"}
+    # The ledger saw this month's charge; nothing last month or a year ago.
+    assert body["mrr_last_month_paise"] == 0 and body["arr_year_ago_paise"] == 0
     assert (await client.get(f"{API}/admin/revenue?months=0", headers=header)).status_code == 422
     assert (await client.get(f"{API}/admin/revenue", headers=shop["h"])).status_code in (401, 403)
 

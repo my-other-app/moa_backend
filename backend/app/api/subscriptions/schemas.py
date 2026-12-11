@@ -319,6 +319,10 @@ class RevenueCounts(CustomBaseModel):
     pending: int = 0
     #: Approved, live clubs on the default plan (no plan of their own that holds now).
     free_clubs: int = 0
+    #: Batch 22 (RV1): the MRR of paying subscriptions that are past due.
+    at_risk_paise: int = 0
+    #: Batch 22 (RV1): the soonest end of a grace still running.
+    in_grace_first_ends_at: datetime | None = None
     #: Approved, live clubs.
     total_clubs: int = 0
 
@@ -327,6 +331,9 @@ class RevenuePlanRow(CustomBaseModel):
     plan_id: int
     plan_key: str
     plan_name: str
+    #: Batch 22 (RV1): one row per plan and cycle, at the plan's list price for it.
+    cycle: str | None = None
+    price_paise: int | None = None
     paying: int = 0
     trialing: int = 0
     complimentary: int = 0
@@ -364,6 +371,23 @@ class RevenueMonth(CustomBaseModel):
     cancelled: int = 0
     #: Complimentary plans granted in the month.
     new_complimentary: int = 0
+    #: Batch 22 (RV1): message credit packs kept (paid less refunded) that month.
+    credits_paise: int = 0
+
+
+class RenewalSoon(CustomBaseModel):
+    club: dict
+    plan_name: str | None = None
+    cycle: str | None = None
+    renews_at: datetime | None = None
+    retry_at: datetime | None = None
+    amount_paise: int = 0
+
+
+class RenewalsSoon(CustomBaseModel):
+    count: int = 0
+    amount_paise: int = 0
+    items: list[RenewalSoon] = []
 
 
 class RevenueRenewals(CustomBaseModel):
@@ -371,6 +395,8 @@ class RevenueRenewals(CustomBaseModel):
     #: subscriptions: each at what it last charged (or its price).
     next_30_days_paise: int = 0
     count: int = 0
+    #: Batch 22 (RV1): {count, amount_paise, items: the soonest 5}.
+    next_14_days: RenewalsSoon | None = None
 
 
 class TicketSales(CustomBaseModel):
@@ -392,6 +418,10 @@ class RevenueOut(CustomBaseModel):
     #: Paying subscriptions only; a yearly price counts a twelfth a month.
     mrr_paise: int = 0
     arr_paise: int = 0
+    #: Batch 22 (RV1): from the ledger (revenue.ledger_mrr_at): MRR at the end
+    #: of last month, and twelve times MRR this day a year ago.
+    mrr_last_month_paise: int | None = None
+    arr_year_ago_paise: int | None = None
     counts: RevenueCounts
     by_plan: list[RevenuePlanRow]
     by_cycle: dict[str, RevenueCycleRow]

@@ -45,6 +45,9 @@ from app.response import CustomHTTPException
 IST = timezone(timedelta(hours=5, minutes=30))
 #: Upcoming renewals look this far ahead.
 RENEWAL_WINDOW = timedelta(days=30)
+#: Batch 22 (RV1): "renewing in the next 14 days", and how many are named.
+SOON_WINDOW = timedelta(days=14)
+SOON_ITEMS = 5
 TICKET_NOTE = "Ticket money collected through the platform account for clubs — not platform revenue."
 
 _MONTH = re.compile(r"^(\d{4})-(0[1-9]|1[0-2])$")
@@ -172,14 +175,17 @@ async def run_rate(session, now: datetime) -> dict:
         "paying": 0, "trialing": 0, "complimentary": 0, "past_due": 0, "in_grace": 0,
         "paused": 0, "pending": 0, "free_clubs": 0, "total_clubs": 0,
     }
-    per_plan: dict[int, dict] = {}
+    per_plan: dict[tuple[int, str], dict] = {}
+    at_risk = 0
+    grace_first = None
     by_cycle = {cycle.value: {"paying": 0, "mrr_paise": 0} for cycle in BillingCycle}
     mrr = 0
     on_a_plan: set[int] = set()
     renewals: list[ClubSubscriptions] = []
 
-    def plan_entry(plan_id: int) -> dict:
-        return per_plan.setdefault(plan_id, {"paying": 0, "trialing": 0, "complimentary": 0, "mrr_paise": 0})
+    def plan_entry(plan_id: int, cycle: str) -> dict:
+        # Batch 22 (RV1): one row per plan and cycle.
+        return per_plan.setdefault((plan_id, cycle), {"paying": 0, "trialing": 0, "complimentary": 0, "mrr_paise": 0})
 
     for row in rows:
         status = _status(row)
@@ -191,12 +197,16 @@ async def run_rate(session, now: datetime) -> dict:
             counts["pending"] += 1
         if service.in_grace(row, now):
             counts["in_grace"] += 1
+            if grace_first is None or row.grace_ends_at < grace_first:
+                grace_first = row.grace_ends_at
 
         if service.paying(row, now):
             worth = int(row.mrr_paise or 0)
             counts["paying"] += 1
             mrr += worth
-            entry = plan_entry(row.plan_id)
+            if status == SubscriptionStatus.past_due:
+                at_risk += worth
+            entry = plan_entry(row.plan_id, _cycle(row))
             entry["paying"] += 1
             entry["mrr_paise"] += worth
             cycle = by_cycle.setdefault(_cycle(row), {"paying": 0, "mrr_paise": 0})
@@ -212,10 +222,10 @@ async def run_rate(session, now: datetime) -> dict:
                 renewals.append(row)
         elif service.comp_live(row, now):
             counts["complimentary"] += 1
-            plan_entry(row.plan_id)["complimentary"] += 1
+            plan_entry(row.plan_id, _cycle(row))["complimentary"] += 1
         elif trialing(row, now):
             counts["trialing"] += 1
-            plan_entry(row.plan_id)["trialing"] += 1
+            plan_entry(row.plan_id, _cycle(row))["trialing"] += 1
 
         held = _plan_held(row, now, by_id)
         if held is not None and held.key != service.DEFAULT_PLAN_KEY:
@@ -239,22 +249,82 @@ async def run_rate(session, now: datetime) -> dict:
         guess = service.price_of(row)
         upcoming += last.get(row.razorpay_subscription_id, guess)
 
-    by_plan = []
-    for plan in plans:
-        entry = per_plan.get(plan.id)
-        if entry is None and plan.is_deleted:
-            continue
-        entry = entry or {"paying": 0, "trialing": 0, "complimentary": 0, "mrr_paise": 0}
-        by_plan.append({"plan_id": plan.id, "plan_key": plan.key, "plan_name": plan.name, **entry})
+    # Batch 22 (RV1): renewals in the next 14 days, the soonest few named.
+    soon = sorted((row for row in renewals if row.current_period_end <= now + SOON_WINDOW),
+                  key=lambda row: (row.current_period_end, row.id))
+    names = {}
+    if soon[:SOON_ITEMS]:
+        names = dict((await session.execute(
+            select(Clubs.id, Clubs.name).where(Clubs.id.in_({row.club_id for row in soon[:SOON_ITEMS]}))
+        )).all())
+    next_14 = {
+        "count": len(soon),
+        "amount_paise": sum(last.get(row.razorpay_subscription_id, service.price_of(row)) for row in soon),
+        "items": [
+            {
+                "club": {"id": row.club_id, "name": names.get(row.club_id)},
+                "plan_name": row.plan.name if row.plan is not None else None,
+                "cycle": _cycle(row),
+                "renews_at": row.current_period_end,
+                # Razorpay decides its retries and does not tell us when: null.
+                "retry_at": None,
+                "amount_paise": last.get(row.razorpay_subscription_id, service.price_of(row)),
+            }
+            for row in soon[:SOON_ITEMS]
+        ],
+    }
 
+    by_plan = []
+    empty = {"paying": 0, "trialing": 0, "complimentary": 0, "mrr_paise": 0}
+    for plan in plans:
+        cycles = [c.value for c in BillingCycle if (plan.id, c.value) in per_plan]
+        if not cycles:
+            if plan.is_deleted:
+                continue
+            cycles = [BillingCycle.monthly.value]
+        for cycle in cycles:
+            entry = per_plan.get((plan.id, cycle)) or empty
+            price = plan.price_yearly_paise if cycle == BillingCycle.yearly.value else plan.price_monthly_paise
+            by_plan.append({"plan_id": plan.id, "plan_key": plan.key, "plan_name": plan.name, "cycle": cycle,
+                            "price_paise": int(price or 0), **entry})
+
+    counts["at_risk_paise"] = at_risk
+    counts["in_grace_first_ends_at"] = grace_first
     return {
         "mrr_paise": mrr,
         "arr_paise": mrr * 12,
         "counts": counts,
         "by_plan": by_plan,
         "by_cycle": by_cycle,
-        "upcoming_renewals": {"next_30_days_paise": upcoming, "count": len(renewals)},
+        "upcoming_renewals": {"next_30_days_paise": upcoming, "count": len(renewals), "next_14_days": next_14},
     }
+
+
+async def ledger_mrr_at(session, at: datetime) -> int:
+    """Batch 22 (RV1): monthly revenue as the ledger saw it at `at`, for the
+    "vs last month" and "vs a year ago" figures (there is no history of the
+    subscription rows). Each Razorpay subscription's latest kept payment
+    whose cycle still covered `at` counts: a monthly one taken in the 35
+    days before, a yearly one in the 366 days before, at a twelfth. Kept is
+    paid less refunded; failed attempts never count. One range read on
+    ix_subscription_charges_charged_at."""
+    C = SubscriptionCharges
+    key = func.coalesce(C.razorpay_subscription_id, cast(C.subscription_id, String), C.razorpay_payment_id)
+    latest = (
+        select(C.amount_paise, C.refunded_paise, C.cycle, C.charged_at)
+        .where(MONEY, C.charged_at <= at, C.charged_at > at - timedelta(days=366))
+        .order_by(key, C.charged_at.desc(), C.id.desc())
+        .distinct(key)
+        .subquery()
+    )
+    total = 0
+    for amount, refunded, cycle, charged_at in (await session.execute(select(latest))).all():
+        kept = max(int(amount or 0) - int(refunded or 0), 0)
+        if getattr(cycle, "value", cycle) == BillingCycle.yearly.value:
+            total += kept // 12
+        elif charged_at > at - timedelta(days=35):
+            total += kept
+    return total
 
 
 # ─── Money ───────────────────────────────────────────────────────────────
@@ -318,6 +388,20 @@ async def series(session, months: int, now: datetime) -> list[dict]:
         for key, money_row in (await ledger_reads.series_money(session, keys, first_month)).items():
             out[key].update(money_row)
     await _series_rows(session, since, add, from_ledger=from_ledger)
+    # Batch 22 (RV1): message credit packs kept (paid less refunded), by the
+    # India month they were paid in. One grouped read on ix_message_credit_purchases_paid.
+    from app.api.message_quota.models import MessageCreditPurchases as P, PurchaseStatus
+
+    for bucket in out.values():
+        bucket["credits_paise"] = 0
+    month_of = func.to_char(func.timezone("Asia/Kolkata", P.paid_at), "YYYY-MM")
+    for key, kept in (await session.execute(
+        select(month_of, func.coalesce(func.sum(P.amount_paise - P.refunded_paise), 0))
+        .where(P.status.in_(PurchaseStatus.PAID_ONES), P.paid_at >= since)
+        .group_by(month_of)
+    )).all():
+        if key in out:
+            out[key]["credits_paise"] = int(kept)
     return [out[key] for key in keys]
 
 
@@ -430,9 +514,15 @@ async def ticket_sales(session, now: datetime) -> dict:
 async def revenue(session, *, months: int = 12, now: datetime | None = None) -> dict:
     now = now or _now()
     figures = await run_rate(session, now)
+    year, month = _this_month(now)
+    # The last instant of last month (India), and this moment a year ago.
+    last_month_end = month_start(year, month) - timedelta(microseconds=1)
+    year_ago = now.replace(year=now.year - 1) if not (now.month == 2 and now.day == 29) else now - timedelta(days=365)
     return {
         "mrr_paise": figures["mrr_paise"],
         "arr_paise": figures["arr_paise"],
+        "mrr_last_month_paise": await ledger_mrr_at(session, last_month_end),
+        "arr_year_ago_paise": 12 * await ledger_mrr_at(session, year_ago),
         "counts": figures["counts"],
         "by_plan": figures["by_plan"],
         "by_cycle": figures["by_cycle"],
