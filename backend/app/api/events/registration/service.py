@@ -443,8 +443,12 @@ async def register_event(
     discount_code: str | None = None,
     offer=None,
     ticket_key: str | None = None,
+    use_wallet: bool = False,
 ):
-    """`relaxed_fields` is for a guest registered at the door: nothing is
+    """`use_wallet` (batch 24): put the caller's referral credit with the
+    event's club towards the price (a paid event's new registration).
+
+    `relaxed_fields` is for a guest registered at the door: nothing is
     required there, and what they answer goes on the record.
 
     `ticket_type_id`, `discount_code`: the ticket type it is for and the code
@@ -475,6 +479,7 @@ async def register_event(
     `claim_existing=False` is for a fresh guest from the public form: a
     registration already made under the same address by someone else is
     refused rather than handed back, ticket id and all."""
+    wallet_view = None
     is_event_id = (isinstance(event_id, str) and event_id.isdigit()) or isinstance(
         event_id, int
     )
@@ -631,6 +636,9 @@ async def register_event(
             session, db_event, ticket_type_id=ticket_type_id, discount_code=discount_code, email=email, phone=phone,
             user_id=user_id, organiser=by_organiser, offer=offer, ticket_key=ticket_key,
         )
+        if use_wallet and not by_organiser:
+            await ticketing_quote.use_wallet(session, priced, db_event, user_id)
+        wallet_view = priced.wallet_out()
         registration = await add_registration(
             session, db_event, priced, full_name=full_name, email=email, phone=phone, user_id=user_id,
             additional_details=additional_details, whatsapp_opt_in=whatsapp_opt_in, role=role,
@@ -700,11 +708,14 @@ async def register_event(
     except Exception as e:
         logging.getLogger(__name__).error(f"Badge check failed after registration: {e}")
 
+    hold_expires_at = await _hold_expires_at(session, db_event, data, pending_store)
     return {
         "event_name": db_event.name,
         "event_id": db_event.id,
         "event_registration_id": data.id,
         "pay_amount": payment_remining,
+        "wallet": wallet_view,
+        "hold_expires_at": hold_expires_at,
         "store_order_id": str(pending_store.id) if pending_store else None,
         "store_total": float(pending_store.total) if pending_store else 0.0,
         "event_datetime": db_event.event_datetime,
@@ -1878,3 +1889,22 @@ async def list_imports(session: AsyncSession, user_id: int, event_id: int, as_ad
         .limit(20)
     )
     return [summarise_import(log) for log in logs]
+
+
+async def _hold_expires_at(session, event, registration, pending_store=None):
+    """Batch 25: until when a paid ticket waiting for its payment is held for
+    it: the waiting-list offer (or a club confirmation's hold) it claims, else
+    its shelf order's hold. None when nothing is held (an ordinary paid
+    ticket takes its place only when paid) or nothing is owed."""
+    if not event.has_fee or registration.is_paid:
+        return None
+    from app.api.ticketing.models import OFFERED, WaitlistEntries
+
+    until = await session.scalar(
+        select(WaitlistEntries.offer_expires_at).where(
+            WaitlistEntries.registration_id == registration.id, WaitlistEntries.status == OFFERED,
+        ).limit(1)
+    )
+    if until is None and pending_store is not None:
+        until = getattr(pending_store, "held_until", None)
+    return until

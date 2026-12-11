@@ -41,6 +41,11 @@ async def after_insert(session, event, registration, priced) -> None:
             from app.api.approvals import service as approvals
 
             await approvals.link_registration(session, priced.offer, registration)
+    if getattr(priced, "wallet_paise", 0):
+        # Batch 24: the referral credit it used, spent now (given back if it is cancelled).
+        from app.api.referrals import wallet
+
+        await wallet.spend(session, registration, event.club_id, int(priced.wallet_paise))
     if event.has_fee and priced.holding:
         await _book_comp(session, registration)
 
@@ -56,6 +61,13 @@ async def requote(session, event, registration, priced) -> bool:
 
     webhooks_before = await webhooks.registration_before(session, registration, club_id=event.club_id)
     await types_mod.lock_event(session, event.id)
+    if not getattr(priced, "wallet_paise", 0):
+        # Batch 24: credit it already spent still counts towards the new price.
+        from app.api.referrals import wallet
+
+        spent = await wallet.spent_on(session, registration.id)
+        if spent > 0:
+            priced.wallet_paise = min(spent, money.to_paise(priced.before_wallet))
     if priced.holding:
         await places.take_room(session, event, priced, going_now=int(event.going_count or 0))
     priced.apply(registration, event)

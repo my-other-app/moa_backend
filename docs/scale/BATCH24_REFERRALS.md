@@ -100,15 +100,32 @@ So the promise is **attribution plus a top-N prize**: no rupee amount and no thr
 3. **Prize:** provided by the club, optionally tied to its merch; collected at the swag desk.
 4. **Links:** keep `https://myotherapp.in/l/<code>`; no short domain.
 
-## Status (11 Dec, stopped)
-In the stash (untested, nothing committed):
-- `app/api/referrals/models.py`: referral_settings, referrals (status, reason, credit, device/ip hash, reviewed_at; unique per referred registration and per event+email), referral_rewards, wallets, wallet_entries.
-- `app/api/referrals/wallet.py`: add/reserve/spend/give_back/expire (expiry: what is left 12 months after the latest credit).
-- `app/api/referrals/service.py`: attribution from the poster link (first touch = the `ref` the site sends), the self/staff/device/IP/daily-cap rules, confirm/reverse with credit, club review, admin void (audited), board and rank, the guest page, club list/totals/review queue, freeze + winners (email + inbox line), collected tick, the minute's sweep.
-- Hooks: `webhooks_out.signals` (created, updated, paid/refunded in full, cancelled) call `referrals.on_registration_change`; the waitlist minute's sweep calls `referrals.sweep`; `guest_posters.device_hash` column; door staff may tick `…/referrals/winners/{id}/collected`.
+## Status (11 Dec): BUILT on feat/scale-clubs-v2, migration `b24_referrals` (after `b23_remainder`)
 
-Left to do:
-- The routes (guest `GET /referrals/tickets/{ticket_id}`, `GET /me/wallet`, the club and admin routes), `use_wallet` on register (a `wallet` field on the Quote), the `device_id` field and the 20/hour limit on registrations with a `ref`.
-- Migration `b24_referrals` (after `b23_remainder`), proven up/down/up on a scratch DB.
-- Tests.
-- Decisions taken in the draft that change the contract: `merch_item_id` is a uuid (merch_items.id); a pending **request** is not shown as `pending` (a referral starts at the registration); the board freezes at the scheduled end (`ends_at` or start + duration), not `ended_at`.
+Proven up/down/up on a scratch DB (seeded rows kept; FKs and checks refuse bad rows; every FK validated, every index valid), then dropped. Tests: `tests/test_batch24_referrals.py` (12).
+
+### What the frontends call (final shapes; differences from the plan above in **bold**)
+
+**Website**
+- `GET /referrals/tickets/{ticket_id}?s=&device_id=` — as planned. Holder only (signed in as the ticket's account, or the poster link's `s`): 403 `POSTER_FORBIDDEN` otherwise, 404 `TICKET_NOT_FOUND`, **409 `TICKET_CANCELLED`** for a ticket given back. `device_id` (the site's cookie, ≤128) is kept only hashed, on the guest's poster row, so a sign-up from their own device is not counted. Limited 120/min per ticket.
+- `POST /events/registration/{id}/register` (body): `ref` (existed), **`device_id`** (≤128), **`use_wallet`** (bool). The answer gains **`wallet`** `{available_paise, applied_paise}` (null unless `use_wallet` on a paid event's new registration) and `pay_amount` is already net of it. Credit is spent when the registration is made and given back if it is cancelled/removed (an abandoned unpaid one included).
+- **Over 20 registrations an hour from one address carrying a code, a guest referral link's code is dropped (the sign-up goes through, credited to nobody) rather than refused**; a club's own tracking links are never dropped.
+- `POST /events/{id}/discount-codes/check` takes **`use_wallet`** and, signed in, answers **`wallet`** `{available_paise, applied_paise}` (what it would take off; nothing is spent).
+- Poster `GET /posters/{ticket_id}` gains **`referral`** `{url, top_n, reward}` while the event's programme takes referrals; null otherwise.
+- `GET /me/wallet?before=&limit=` (signed in, guests too) → `{balance_paise, by_club: [{club {id,name}, balance_paise, owed_paise, expires_at}], items: [{id, at, kind, amount_paise, club, event {id,name,slug}|null}], next_before}`. `kind`: `referral` (credit), `spent`, `returned` (a cancelled ticket's credit back), `reversed` (a referral taken back), `expired`. **Keyset is `before=<last item id>`; `owed_paise` when a taken-back credit was already spent.**
+
+**Club dashboard** (under `/events/{event_id}`, co-hosts and team roles as every event route)
+- `GET|PUT /referrals/settings` — as planned. `merch_item_id` is a **uuid** of this event's merch (422 `UNKNOWN_MERCH_ITEM`); `top_n` 1–50; `credit_cap_paise` ≥ `credit_paise` or 0 (422 `CAP_BELOW_CREDIT`). **The credit fields are money: only the host's owner/admins (403 `REFERRAL_CREDIT_FORBIDDEN` for editors and co-hosts).** 409 `REFERRALS_FROZEN` once frozen.
+- `GET /referrals?cursor=&limit=` → `{totals: {links, clicks, confirmed, pending, pending_review, reversed, rejected, void, credit_paise}, items: [{referrer {registration_id, name, email}, clicks, confirmed, pending, reversed, rank}], next_cursor}` (**`rank` null for those with none confirmed**).
+- `GET /referrals/review` → `{items: [{id, status, reason, referrer {name,email}, referred {name,email}, credit_paise, created_at, …}]}`; `POST /referrals/{referral_id}/confirm|reject` (409 `NOT_IN_REVIEW`). `reason`: `ip_cluster` (5+ from one address in 10 min), `device_cluster`, `daily_cap` (50 a day per referrer).
+- `POST /referrals/winners/freeze` (409 `ALREADY_FROZEN`, `REFERRALS_OFF`) → `{winners_frozen_at, winners}`; `GET /referrals/winners` → `[{rank, registration_id, name, email, confirmed, reward_text, merch_item_id, collected_at}]`; `POST /referrals/winners/{registration_id}/collected[?undo=true]` (door staff may tick).
+- **The board freezes by itself at `ends_at`, else the scheduled end (start + duration)**, from the waiting-list minute's sweep; winners get an email and an inbox line + push (`referral_winner`).
+
+**Admin**
+- `GET /admin/referrals?club_id=&event_id=` → the totals above plus `events_on`.
+- `POST /admin/referrals/{id}/void {reason}` (moderate permission) → the referral, credit taken back; audited `referral.void`.
+
+### Decisions taken (unchanged from the draft)
+- A pending registration **request** is not a referral until the club confirms it (the referral starts with the registration).
+- Not counted: same account, same email (gmail dots/+tags ignored), same phone (last 10 digits), the referrer's own device, staff/speaker roles, and volunteers of the event or club (`rejected` with `reason`).
+- A fully credit-paid ticket is confirmed at nothing (booked in the ledger like a free ticket on a paid event).

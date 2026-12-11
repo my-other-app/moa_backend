@@ -37,6 +37,13 @@ class EventRegistrationResponse(CustomBaseModel):
     discount: dict[str, Any] | None = Field(None)
     #: Paid, or (on a paid event) confirmed with nothing to pay.
     is_paid: bool = Field(False)
+    #: Batch 24: the referral credit, {available_paise, applied_paise}, when
+    #: `use_wallet` was sent on a paid event; else null.
+    wallet: dict[str, Any] | None = Field(None)
+    #: Batch 25: until when the place is held for the payment (a waiting-list
+    #: offer or a confirmation's hold it claims, else its shelf order's); null
+    #: when nothing is held or nothing is owed.
+    hold_expires_at: datetime | None = Field(None)
 
 
 from app.api.store.schemas import StorePick  # noqa: E402
@@ -95,6 +102,11 @@ class EventRegistrationRequest(CustomBaseModel):
     #: "I agree to the event's guidelines", ticked. Needed (422
     #: GUIDELINES_NOT_AGREED) when the event asks for it; kept with its time.
     agrees_to_guidelines: bool = Field(False)
+    #: Batch 24: the site's device id cookie (kept only hashed), so a sign-up
+    #: from the referrer's own device isn't counted as their referral.
+    device_id: str | None = Field(None, max_length=128)
+    #: Batch 24: put the referral credit with this club towards the price.
+    use_wallet: bool = Field(False)
 
 
 class EventAttendanceUpdate(CustomBaseModel):

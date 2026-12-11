@@ -396,7 +396,8 @@ async def public_types(
 
 @public_router.post("/events/{event_id}/discount-codes/check", summary="What a discount code does to the price")
 @limiter.limit("10/minute")
-async def check_code(request: Request, session: SessionDep, event_id: str, body: CheckCodeIn) -> CheckCodeOut:
+async def check_code(request: Request, session: SessionDep, event_id: str, body: CheckCodeIn,
+                     user: OptionalUserAuth = None) -> CheckCodeOut:
     """Only the price: never the code's limits, uses or other events. 422
     DISCOUNT_CODE_INVALID for any code this event does not take. A hidden
     type is priced with its link's key (`ticket_key`), or on the claim page
@@ -409,12 +410,15 @@ async def check_code(request: Request, session: SessionDep, event_id: str, body:
         lock=False, early_capacity=False, ticket_key=body.ticket_key,
         any_type=await _offer_is_for(session, event, body.offer_token, body.ticket_type_id),
     )
+    if body.use_wallet and user is not None:
+        await quote_mod.use_wallet(session, q, event, user.id, apply=False)
     await session.commit()
     if q.code is None:
         raise codes_mod.invalid()
     return {
         "code": q.code.code, "ticket_type_id": q.ticket_type.id, "price": float(q.price),
         "discount": float(q.discount), "amount": float(q.amount), "free": q.amount == 0,
+        "wallet": q.wallet_out(),
     }
 
 

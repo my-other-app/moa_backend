@@ -79,6 +79,9 @@ class GuestPosters(AbstractSQLModel):
     copies = Column(Integer, nullable=False, default=0, server_default="0")
     #: When the retention sweep removed the photo and renders.
     purged_at = Column(TZAwareDateTime(timezone=True), nullable=True)
+    #: Batch 24: the guest's own device (keyed hash of the site's device id),
+    #: so a sign-up from it isn't counted as a referral of theirs.
+    device_hash = Column(String(64), nullable=True)
     created_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=NOW, default=sa.func.now())
     updated_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=NOW, default=sa.func.now())
 

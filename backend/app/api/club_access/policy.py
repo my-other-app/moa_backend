@@ -178,6 +178,8 @@ _DOOR_WRITES = _rx(
     r"^/api/v1/events/\d+/store/orders/[^/]+/handover(?:/undo)?$",
     r"^/api/v1/events/volunteer/(?:checkin|validate)/",
     r"^/api/v1/events/\d+/tickets/\d+/send$",
+    # Batch 24: the swag desk's "collected" tick for a referral prize.
+    r"^/api/v1/events/\d+/referrals/winners/[0-9A-Fa-f-]{1,36}/collected$",
     r"^/api/v1/notifications/read",
 )
 

@@ -333,7 +333,7 @@ async def test_a_percent_code_and_an_amount_code_and_the_check(client, session, 
     check = await client.post(f"{API}/events/{shop.paid.id}/discount-codes/check", json={"code": " Early20 "})
     assert check.status_code == 200, check.text
     # Only what it does to the price: nothing about its limits or uses.
-    assert check.json() == {"code": "EARLY20", "ticket_type_id": check.json()["ticket_type_id"], "price": 250.0, "discount": 50.0, "amount": 200.0, "free": False}
+    assert check.json() == {"code": "EARLY20", "ticket_type_id": check.json()["ticket_type_id"], "price": 250.0, "discount": 50.0, "amount": 200.0, "free": False, "wallet": None}
     pct = (await register(client, shop.paid, discount_code="early20")).json()
     assert (pct["price"], pct["discount"], pct["pay_amount"]) == (250.0, {"code": "EARLY20", "amount": 50.0}, 200.0)
     flat = (await register(client, shop.paid, discount_code="flat100")).json()

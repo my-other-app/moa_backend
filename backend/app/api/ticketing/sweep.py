@@ -46,6 +46,14 @@ async def run_sweep(session, now: Optional[datetime] = None) -> Optional[dict]:
         except Exception:  # noqa: BLE001 - the next minute tries again
             await session.rollback()
             logger.exception("waitlist sweep: registration requests could not be closed")
+        try:
+            # Batch 24: referral boards whose time is up frozen; old credit expired.
+            from app.api.referrals import service as referrals
+
+            await referrals.sweep(session, now=now)
+        except Exception:  # noqa: BLE001 - the next minute tries again
+            await session.rollback()
+            logger.exception("waitlist sweep: referrals could not be swept")
         return {"expired_events": len(expired), "offered": offered}
 
 

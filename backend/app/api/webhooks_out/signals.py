@@ -88,7 +88,15 @@ async def event_updated(session, event, was: Optional[dict]) -> None:
 # ─── Registrations ───────────────────────────────────────────────────────
 
 
+async def _referrals(session, registration, *, cancelled: bool = False) -> None:
+    """Batch 24: the registration's referral, at the same choke points (never raises)."""
+    from app.api.referrals import service as referrals
+
+    await referrals.on_registration_change(session, registration, cancelled=cancelled)
+
+
 async def registration_created(session, registration, *, club_id: Optional[int] = None) -> None:
+    await _referrals(session, registration)
     club_id = await _club(session, club_id, registration.event_id)
     await emit(session, club_id, "registration.created", Ref("registration", registration.id))
 
@@ -99,6 +107,7 @@ async def registration_before(session, registration, *, club_id: Optional[int] =
 
 
 async def registration_updated(session, registration, was: Optional[dict], *, club_id: Optional[int] = None) -> None:
+    await _referrals(session, registration)
     if was is None:
         return
     club_id = await _club(session, club_id, registration.event_id)
@@ -121,6 +130,7 @@ async def registrations_updated(session, event, registration_ids: Iterable) -> N
 
 
 async def registration_cancelled(session, registration, *, club_id: Optional[int] = None) -> None:
+    await _referrals(session, registration, cancelled=True)
     club_id = await _club(session, club_id, registration.event_id)
     await emit(session, club_id, "registration.cancelled", Ref("registration", registration.id))
 
@@ -191,6 +201,7 @@ async def registration_paid(session, registration_id, *, event_id=None, club_id:
 async def registration_payment_changed(session, registration_id, previous: dict, *, event_id=None,
                                        club_id: Optional[int] = None) -> None:
     """Paid, or refunded in full: registration.updated with what it was."""
+    await _referrals(session, registration_id)
     club_id = await _club(session, club_id, event_id)
     await emit(session, club_id, "registration.updated", Ref("registration", registration_id), previous=previous)
 

@@ -279,6 +279,8 @@ class CheckCodeIn(CustomBaseModel):
     #: Who is asking, for a code held to a number of uses per person.
     email: Optional[EmailStr] = Field(None)
     phone: Optional[str] = Field(None, max_length=20)
+    #: Batch 24: signed in, show what the referral credit would take off.
+    use_wallet: bool = Field(False)
 
 
 class CheckCodeOut(CustomBaseModel):
@@ -291,6 +293,8 @@ class CheckCodeOut(CustomBaseModel):
     amount: float
     #: Nothing left to pay: no payment step.
     free: bool
+    #: Batch 24: {available_paise, applied_paise} when `use_wallet` was sent signed in.
+    wallet: Optional[dict] = None
 
 
 # ─── Waiting lists ──────────────────────────────────────────────────────

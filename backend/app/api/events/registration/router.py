@@ -47,6 +47,7 @@ router = APIRouter(prefix="/registration")
 
 @router.post("/{event_id}/register", summary="Register for an event")
 async def register_event(
+    request: Request,
     background_tasks: BackgroundTasks,
     registration: EventRegistrationRequest,
     event_id: int | str,
@@ -70,6 +71,10 @@ async def register_event(
     already registered is answered as before, whichever client."""
     response = {}
     registration.email = registration.email.strip()
+    # Batch 24: a referral's code, at most 20 an hour per address (over: the
+    # sign-up goes through, credited to nobody); the device and address, hashed,
+    # for the referral checks (app/api/referrals).
+    ref = await _referral_ref(session, request, registration, ref)
     if registration.club_updates_whatsapp:
         # The club's updates on WhatsApp need a number it can reach: said now, before anything is kept.
         from app.api.club_whatsapp import consent
@@ -142,7 +147,7 @@ async def register_event(
         user_id=user.id,
         event_id=event_id,
         additional_details=additional_details if additional_details else None,
-        tracking_ref=registration.ref or ref,
+        tracking_ref=ref,
         utm=registration.utm.kept() if registration.utm else None,
         store_picks=registration.store,
         claim_existing=claim_existing,
@@ -152,6 +157,7 @@ async def register_event(
         ticket_type_id=registration.ticket_type_id,
         discount_code=registration.discount_code,
         ticket_key=registration.ticket_key,
+        use_wallet=bool(registration.use_wallet),
     )
     if registration.club_updates_whatsapp:
         from app.api.club_whatsapp import consent
@@ -168,6 +174,35 @@ async def register_event(
         )
     response = {**response, **register_data}
     return response
+
+
+#: Registrations carrying a referral's code, per address (batch 24).
+REF_PER_ADDRESS = "20/hour"
+
+
+async def _referral_ref(session, request: Request, registration: EventRegistrationRequest, ref: str | None) -> str | None:
+    """The code this sign-up carries (body, else query); a guest's referral
+    link's is dropped once the address has sent REF_PER_ADDRESS codes this
+    hour (a club's own tracking links are never dropped). Also notes the
+    request's device and address, hashed, for the referral checks."""
+    from limits import parse
+
+    from app.api.referrals import service as referrals
+    from app.core.net import client_address
+    from app.core.rate_limit import limiter
+
+    code = (registration.ref or ref or "").strip() or None
+    address = client_address(request) or "unknown"
+    referrals.context.set({"device": referrals.keyed_hash(registration.device_id), "ip": referrals.keyed_hash(address)})
+    if code and limiter.enabled and not limiter.limiter.hit(parse(REF_PER_ADDRESS), "register:ref:address", address):
+        from app.api.guest_posters.links import GUEST
+        from app.api.links import service as links
+
+        link = await links.by_code(session, code)
+        if link is not None and link.kind == GUEST:
+            logger.info("register: a referral code dropped, over %s for one address", REF_PER_ADDRESS)
+            return None
+    return code
 
 
 async def _live_event(session, event_id: int | str):
@@ -226,7 +261,7 @@ async def _request_instead(session, background_tasks, event: Events, registratio
         user=user, answers=answers or None, ticket_type_id=registration.ticket_type_id,
         ticket_key=registration.ticket_key,
         discount_code=registration.discount_code, whatsapp_opt_in=bool(registration.whatsapp_opt_in),
-        club_updates_whatsapp=bool(registration.club_updates_whatsapp), tracking_ref=registration.ref or ref,
+        club_updates_whatsapp=bool(registration.club_updates_whatsapp), tracking_ref=ref,
         utm=registration.utm.kept() if registration.utm else None,
     )
     req = done.request

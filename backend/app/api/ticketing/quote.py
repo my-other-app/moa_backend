@@ -41,11 +41,21 @@ class Quote:
     offer: Optional[WaitlistEntries] = None
     #: Whether the event's own price applies (its one, default type).
     follows: bool = False
+    #: Batch 24: referral credit put towards it (`use_wallet`), in paise;
+    #: spent from the wallet once the registration is in (after_insert).
+    wallet_paise: int = 0
+    #: What the wallet held for this club when it was priced (paise), for the answer.
+    wallet_available_paise: int = 0
+
+    @property
+    def before_wallet(self) -> Decimal:
+        """What is left to pay after the code, before any credit."""
+        return max(Decimal("0.00"), money.rupees(self.price) - money.rupees(self.discount))
 
     @property
     def amount(self) -> Decimal:
         """What is left to pay."""
-        return max(Decimal("0.00"), money.rupees(self.price) - money.rupees(self.discount))
+        return max(Decimal("0.00"), self.before_wallet - money.from_paise(self.wallet_paise or 0))
 
     @property
     def holding(self) -> bool:
@@ -83,6 +93,12 @@ class Quote:
             ),
             "amount": float(self.amount),
         }
+
+    def wallet_out(self) -> Optional[dict]:
+        """{available_paise, applied_paise} once a wallet was asked about, else None."""
+        if not self.wallet_available_paise and not self.wallet_paise:
+            return None
+        return {"available_paise": int(self.wallet_available_paise), "applied_paise": int(self.wallet_paise)}
 
 
 def required(types: list) -> CustomHTTPException:
@@ -206,3 +222,20 @@ async def quote(
     if early_capacity:
         await places.check_early(session, event, q)
     return q
+
+
+async def use_wallet(session, q: Quote, event, user_id: Optional[int], *, apply: bool = True) -> None:
+    """Batch 24: the person's referral credit with the event's club put
+    towards `q` (up to what is left to pay). `apply` False only reads what
+    could be applied (the price check). The wallet's row stays locked until
+    the caller commits; the spend is written by after_insert."""
+    from app.api.referrals import wallet
+
+    if not user_id or not getattr(event, "has_fee", False):
+        return
+    if apply:
+        q.wallet_available_paise = await wallet.available(session, user_id, event.club_id)
+        q.wallet_paise = await wallet.reserve(session, user_id, event.club_id, money.to_paise(q.before_wallet))
+    else:
+        q.wallet_available_paise = await wallet.available(session, user_id, event.club_id)
+        q.wallet_paise = min(q.wallet_available_paise, money.to_paise(q.before_wallet))

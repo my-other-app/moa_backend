@@ -305,10 +305,22 @@ async def availability(session, g: Guest, mine: Optional[GuestPosters]) -> dict:
         "guest": {**_guest_out(g.registration, g.values), "role": g.role, "role_label": poster_values.role_label(g.role)},
         "moment": {"key": g.moment, "phrase": g.moments[g.moment]["phrase"], "caption": g.caption},
         "share_url": g.share_url,
+        "referral": await _referral_out(session, g),
         "photo": photo,
         "formats": formats,
         "limits": {"renders_per_hour": 30, "photos_per_hour": 10},
     }
+
+
+async def _referral_out(session, g: Guest) -> Optional[dict]:
+    """Batch 24: {url, top_n, reward} when the event's referral programme is
+    taking referrals (the poster's line "Top 3 sharers get a hoodie"); else None."""
+    from app.api.referrals import service as referrals
+
+    row = await referrals.settings_of(session, g.event.id)
+    if not referrals.open_now(row, g.event):
+        return None
+    return {"url": g.share_url, "top_n": row.top_n, "reward": row.reward_text}
 
 
 def _event_out(event) -> dict:
