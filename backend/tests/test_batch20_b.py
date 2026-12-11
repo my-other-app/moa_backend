@@ -310,3 +310,50 @@ async def test_games_overview_sorts_by_players_and_has_the_kpis(client, session,
     assert t["clubs"] == 1 and t["clubs_both"] == 1 and t["events_in_range"] >= 2 and t["checkins"] == 0
     assert t["cards"]["prizes_claimed"] is None and t["hunt"]["started"] == 0 and t["hunt"]["avg_minutes"] is None
     assert t["hunt"]["connected_now"] == 0
+
+
+# ─── The alert kinds' emitters (admin_alerts/watch.py) ───────────────────
+
+
+async def test_the_watch_raises_each_alert_once(session, make_club, make_user, make_event, make_registration):
+    from datetime import datetime, timezone
+
+    from sqlalchemy import select
+
+    from app.api.admin_alerts import watch
+    from app.api.admin_alerts.models import AdminNotifications
+    from app.api.payments.models import PaymentLogs, PaymentOrders, PaymentStatus
+    from app.api.webhooks_out.models import WebhookEndpoints
+    from app.core import jobs
+
+    now = datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc)  # 09:30 IST
+    stuck = jobs.Jobs(name="certificates.send", payload={}, locked_by="w1", locked_until=now - timedelta(minutes=40), run_at=now - timedelta(hours=1))
+    fresh = jobs.Jobs(name="mail.send", payload={}, locked_by="w1", locked_until=now - timedelta(minutes=5), run_at=now - timedelta(minutes=6))
+    session.add_all([stuck, fresh])
+    owner, club = await make_club(name="Watch Club", email="watch@example.com")
+    session.add(WebhookEndpoints(club_id=club.id, url="https://hooks.example.com/in", secret_enc="x", enabled=True,
+                                 failing_since=now - timedelta(hours=2), consecutive_failures=14))
+    session.add(WebhookEndpoints(club_id=club.id, url="https://ok.example.com/in", secret_enc="x", enabled=True,
+                                 failing_since=now - timedelta(minutes=10), consecutive_failures=2))
+    event = await make_event(club=club, created_by=owner, name="Paid Night")
+    reg = await make_registration(event=event, user=await make_user(email="payer-watch@example.com"))
+    order = PaymentOrders(user_id=reg.user_id, amount=799, status="paid", razorpay_order_id="order_watch", receipt="rcpt_watch",
+                           source="event_registration", payload={})
+    session.add(order)
+    await session.flush()
+    session.add(PaymentLogs(order_id=order.id, razorpay_payment_id="pay_watch", status=PaymentStatus.captured, amount=799,
+                            created_at=now - timedelta(days=1)))
+    await session.commit()
+
+    done = await watch.run(session, now)
+    assert done["job_stuck"] == 1 and done["webhook_failing"] == 1
+    again = await watch.run(session, now + timedelta(minutes=5))
+    assert again == {"job_stuck": 0, "webhook_failing": 0, "daily_takings": False}
+    rows = {r.kind: r for r in (await session.scalars(select(AdminNotifications))).all()}
+    assert rows["job_stuck"].title.endswith("has been stuck for 40 minutes") and rows["job_stuck"].data["job_id"] == stuck.id
+    assert rows["webhook_failing"].title == "Webhooks to hooks.example.com are failing" and rows["webhook_failing"].club_id == club.id
+    assert done["daily_takings"] is True
+    assert rows["daily_takings"].title == "Yesterday's takings: ₹799" and rows["daily_takings"].data["day"] == "2026-12-10"
+    # Before 08:00 IST nothing is said about the day.
+    assert await watch.daily_takings(session, datetime(2026, 12, 12, 1, 0, tzinfo=timezone.utc)) is False
+    assert watch._rupees(12345000) == "₹1,23,450"
