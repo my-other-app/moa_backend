@@ -1,0 +1,95 @@
+# Batch 24: referrals (the website's W12.4 "Tell your friends") — CONTRACT
+
+Status: **contract only, not built yet.** The website lane can build against these shapes; every field is new and optional to read until the backend lands. Migration will be `b24_referrals` (after `b23_saved_searches`).
+
+## What the frame promises (Figma W12.4, `e2e/figma-refs/W12.4-*.png`, WEBSITE_PIXEL.md Q52)
+
+> TELL YOUR FRIENDS — "Share your poster — anyone who signs up from it is credited to you. Top 3 sharers get a hoodie."
+> Poster link `myo.app/e/gemini-hack/meera`; chips WhatsApp status / Instagram story / LinkedIn / Copy link / Download; "Your photo is only used on this poster and deleted after the event."
+
+So the promise is **attribution plus a top-N prize**: no rupee amount and no threshold. "Credited to you" means the sign-up counts towards *your* total. Money credit (a wallet) is **not** in the frame. It is in this contract as an optional, off-by-default part, so the owner can turn it on per event (owner question 1).
+
+## Built on what exists
+
+- Every guest already has a **personal share link**: the "I'm attending" poster's tracking link (`tracking_links.kind = 'poster_guest'`, `guest_posters.links`). Opening `/l/<code>` counts the click and lands on the event page with `ref=<code>`. A registration made with it is attributed (`registrations.tracking_link_id`, `links.service.attribute_registration`).
+- Batch 24 adds the **referral programme on top**: the rules for what counts, the leaderboard, the prize, the optional credit, and anti-abuse. It adds no second link system.
+- The link text in the frame (`myo.app/e/{event-slug}/{handle}`) needs a short domain we don't have. We print `https://myotherapp.in/l/<code>`, the same address the posters and ticket short links use (BATCH22 §5). See owner question 4.
+
+## Rules
+
+| Rule | |
+|---|---|
+| Who gets a link | Any guest with a ticket (registration not cancelled) on an event whose programme is on. Made the first time the guest opens W12.4 (or the poster), one per registration. |
+| Attribution | **First touch:** the first referral `ref` the new guest arrived with, kept 30 days in the site's cookie and sent at registration. A later link never overwrites it. |
+| Not counted | Self-referral: the same account, the same email (case- and dot-insensitive for gmail), or the same phone as the referrer. Also not counted: a registration from the referrer's own device fingerprint (the site's `device_id` cookie, hashed), and guests the club marks as staff, speaker or volunteer. |
+| Counts when | The referred ticket is **confirmed**: free and registered, or paid and captured; for an approval event, confirmed by the club. A pending payment or a pending request is `pending`. |
+| Reversed when | The referred ticket is cancelled, refunded in full, or the registration deleted: the referral becomes `reversed`, its credit (if any) is taken back, and the leaderboard drops it. A partial refund doesn't reverse. |
+| Leaderboard | Confirmed referrals per referrer, ties broken by who reached the count first. Frozen when the event ends (`ended_at`, BATCH22); the top N at that moment win. |
+| Prize | Top N (default 3) get the club's reward, e.g. "a hoodie", optionally tied to a **merch item** (`merch_items.id`). Winners get a reward row the club hands out at the swag desk / door like any merch pickup ("collected" tick), and an email + in-app line. |
+| Credit (optional, off by default) | `credit_paise` per confirmed referral, capped at `credit_cap_paise` per referrer per event. It goes to a per-person **wallet** that can be spent only on **tickets of the same club's** future events, at checkout, before payment, up to the ticket price. It never becomes cash, can't be transferred, and expires after 12 months. A reversed referral removes its credit; if the credit was already spent, the wallet goes negative and the next credit pays that off first. |
+
+## Anti-abuse
+
+- A referral is attributed at most once per referred account and once per referred email per event.
+- No more than 50 referrals a day are credited to one referrer per event; the rest stay `pending_review` for the club.
+- `/l/<code>` stays rate-limited as it is now (1,200/min per address). Registrations with a `ref` are limited to 20 an hour per address, on top of the register limits.
+- Suspicious clusters go to `pending_review`: the same device hash, or 5+ sign-ups from one IP in 10 minutes. The club confirms or rejects them on its Referrals page.
+- An admin can void a referral, and that is audited.
+
+## Club settings (per event)
+
+`PUT /events/{id}/referrals/settings` (club: owner/admin/editor)
+```json
+{"enabled": true, "reward_text": "a MyOtherApp hoodie", "top_n": 3, "merch_item_id": 41,
+ "credit_paise": 0, "credit_cap_paise": 0, "ends_at": null}
+```
+- `ends_at`: when the board freezes. Null: the event's `ended_at`.
+- `GET` the same path answers with the settings plus `{"winners_frozen_at": null}`.
+
+## Endpoints
+
+**Guest (signed in, or the ticket page's `s` email link, as W12 already uses):**
+
+`GET /referrals/tickets/{ticket_id}` — the W12.4 page.
+```json
+{"enabled": true, "event": {"id": 7, "slug": "gemini-hack", "name": "Build with AI: Gemini Hackathon"},
+ "link": "https://myotherapp.in/l/AB12CD34", "code": "AB12CD34",
+ "headline": "Share your poster — anyone who signs up from it is credited to you. Top 3 sharers get a hoodie.",
+ "reward_text": "a hoodie", "top_n": 3,
+ "mine": {"clicks": 41, "confirmed": 6, "pending": 1, "reversed": 0, "rank": 4, "credit_paise": 0},
+ "leaders": [{"rank": 1, "name": "Arun K.", "confirmed": 11, "me": false}, {"rank": 2, "name": "Meera I.", "confirmed": 9, "me": false}, {"rank": 3, "name": "Diya M.", "confirmed": 7, "me": false}],
+ "ends_at": "2026-12-20T18:00:00+05:30", "frozen": false}
+```
+- `enabled: false`: show the poster maker without the referral line.
+- `leaders`: first name and last initial only, top N.
+
+`GET /me/wallet` → `{"balance_paise": 15000, "by_club": [{"club": {"id": 3, "name": "GDG Kochi"}, "balance_paise": 15000, "expires_at": "…"}], "items": [{"at": "…", "kind": "referral|spent|reversed|expired", "amount_paise": 5000, "event": {...}}]}` (keyset `?before=`).
+
+**Registration (existing endpoints, one new field):**
+- `POST …/register` and the ticket checkout take an optional `ref` (the code). The site sends the first-touch cookie value. Unknown codes are ignored.
+- The checkout quote gains `wallet: {"available_paise": 15000, "applied_paise": 15000}` and takes `use_wallet: true`.
+
+**Club:**
+- `GET /events/{id}/referrals` — `{totals: {links, clicks, confirmed, pending, pending_review, reversed, credit_paise}, items: [{referrer: {registration_id, name, email}, clicks, confirmed, pending, reversed, rank}], next_cursor}`, sorted by rank (keyset).
+- `GET /events/{id}/referrals/review` + `POST /events/{id}/referrals/{referral_id}/confirm|reject` — the `pending_review` queue.
+- `POST /events/{id}/referrals/winners/freeze` — freeze now (otherwise this happens at `ends_at`). It makes the reward rows and tells the winners.
+- `GET /events/{id}/referrals/winners` → `[{rank, name, email, confirmed, reward_text, merch_item_id, collected_at}]`.
+- `POST /events/{id}/referrals/winners/{registration_id}/collected` — the hand-out tick (who and when).
+
+**Admin:**
+- `GET /admin/referrals?club_id=&event_id=` — totals.
+- `POST /admin/referrals/{id}/void {reason}` — audited.
+
+## Storage (planned `b24_referrals`)
+
+- `referral_settings` (event_id PK, enabled, reward_text, top_n, merch_item_id, credit_paise, credit_cap_paise, ends_at, winners_frozen_at).
+- `referrals` (id, event_id, referrer_registration_id, referred_registration_id UNIQUE, tracking_link_id, status `pending|confirmed|pending_review|reversed|rejected|void`, credit_paise, device_hash, ip_hash, created_at, confirmed_at, reversed_at). Indexes: (event_id, referrer_registration_id, status) and (event_id, status, confirmed_at).
+- `wallet_entries` (id, user_id, club_id, kind, amount_paise, referral_id, registration_id, expires_at, created_at). Balance = sum, kept on `wallets (user_id, club_id, balance_paise)` and updated in the same transaction.
+- `referral_rewards` (event_id, registration_id, rank, reward_text, merch_item_id, collected_at, collected_by).
+- Status changes happen in the registration/payment/refund/cancel paths through one hook, `referrals.on_registration_change(reg)`, in the writer's transaction.
+
+## Owner questions
+1. **Money credit:** the frame promises only "credited to you" and the hoodie. Should the rupee credit exist at all, and if so how much per confirmed friend (e.g. ₹50, capped at ₹500), spendable on the same club's tickets?
+2. **Top 3 across what:** per event (as designed here), or per club per term?
+3. **Who pays for the hoodie:** the club, through its own merch (as designed), or the platform?
+4. **The short `myo.app/e/{event}/{name}` address:** buy a short domain, or keep `myotherapp.in/l/<code>`?
