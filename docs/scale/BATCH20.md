@@ -119,3 +119,54 @@ The count of this view's alerts in the bell's 30-day window: same filters, `kind
 1. **N5 channel.** *Answered 11 Dec: a suspended author is also emailed (batch 21).* The notes are in-app only. Should the author also get an email? They may not open the app, and a suspended account can't.
 2. **Lost tickets.** *Answered 11 Dec: by-hand desk admissions only, as built.* I count "let in by hand at the desk" (`via = desk`) as a lost ticket. Is a phone check-in (`via = phone`) one too?
 3. **"Let in again".** *Answered 11 Dec: recorded, organiser override only (batch 21).* Should a second admission be recorded (a re-entry log), and should the door then allow re-entry by default, or only by an organiser's override?
+
+
+## Group B (11 Dec, run 2)
+
+**Migration `b21_admin_fields`** (revises `b21_door_reentries`). Deploy with `migrate=true`.
+
+| Change | Notes |
+|---|---|
+| `organizations.region` varchar(80), `created_by` (FK users SET NULL), `blocked_at` | nullable |
+| `ix_organizations_created (created_at, id) WHERE NOT is_deleted` | CONCURRENTLY, for `sort=created` |
+| `club_domains.failing_since`, `ssl_expires_at` | nullable |
+| `club_payment_gateways.failing_since`, `failing_count int NOT NULL DEFAULT 0`, `disabled_by` (FK users SET NULL) | constant default: catalogue only |
+| `live_updates.from_shift boolean NOT NULL DEFAULT false` | the shift exemption below |
+| WhatsApp opt-outs | **no column needed**: `platform_wa_conversations.opted_out_at` (batch 6) already records a STOP, counted on `ix_platform_wa_conversations_opted_out` |
+
+Both FKs NOT VALID, then validated outside the transaction; `lock_timeout` 3 s. Proven on scratch DB `moa_b21af_scratch`: a seeded org and live update read null/false after the upgrade, FKs validated and enforced, index there; down removed every column and the index and kept the rows; up again. `scripts/check_migrations.py`: no new findings.
+
+### Done
+
+| Item | Endpoint | Added |
+|---|---|---|
+| OR1/OR2 organisations | `GET /orgs/admin/list`, `GET /orgs/{id}`, `GET /orgs/admin/{id}/analytics`, create/update/`PATCH /orgs/admin/{id}/details`, block | rows `city`, `short_name`, `region`, `created_at`, `blocked_at`; `sort=clubs|name|created` + `order` (clubs: one grouped count joined); detail `region`, `created_at`, `created_by_name` (one keyed read), `blocked_at`; analytics `paying_clubs` (the clubs list's paying rule), `events_this_term` (term = 1 Jan-30 Jun / 1 Jul-31 Dec IST); `created_by` set by the creating admin or the app user who proposed it; `blocked_at` set on block, cleared on unblock |
+| CD1 club domains | `GET /admin/club-domains` | `failing_since` (first Cloudflare problem or failure; cleared when live), `ssl_expires_at` (Cloudflare `ssl.expires_on` / certificates), `sort=problems` (failed, other errors, paused, pending, active; longest failing first) |
+| GW1 gateways | `GET /admin/payment-gateways`, disable | `failing_count` + `failing_since` (each failure or bad webhook signature; cleared when the keys check out), `disabled_by {id, name}` (cleared on enable), `sort=problems` |
+| M3 subscriptions | `GET /admin/subscriptions`, `/totals`, `/trials-ending` | `status` takes a comma list (`trialing` = `trial`; the fixture's URL used to 422); rows `club.city` (location), `failed_attempts` + `last_attempt_at` (failed charges since the last good one; one grouped read); totals `new_this_month`, `past_due_paise`, `needs_attention` (past due + trials ending in 7 days with no card); trials `has_card` (authenticated at Razorpay; checkout trials always). `sort=renews&order=asc` was already there |
+| N4 WhatsApp | `GET /admin/whatsapp/inbox`, `/unread` | `user_id` (account phone or profile WhatsApp, two keyed reads), `support_case_number`, `opted_out_conversations` |
+| N5 reports | `GET /admin/reports?q=` | words of the reported person's, reporter's or club's name (trigram id sets) or the note; or a target id exactly |
+| GM1 games | `GET /admin/games/overview` | `sort=players` (keyset over a grouped count); totals `events_in_range`, `clubs`, `clubs_both`, `checkins`; hunt `started`, `avg_minutes`, `connected_now`; cards `prizes_claimed` **null** (nothing records a prize claim) |
+| Alerts | `app/api/admin_alerts/watch.py`, every 5 min, lock `ADMIN_WATCH` | `job_stuck` (stuck 30+ min; once per job a day), `webhook_failing` (endpoint failing 1 h+, still on; once per run), `daily_takings` (yesterday IST after 08:00; once a day; none when nothing was taken). Titles as NT1's fixture |
+| Shift exemption | live updates | a schedule shift's notice skips the 10-a-day limit and is not counted (`from_shift`) |
+| Decided, no change | | reports `reply_to` null; Editors are organisers; Turnstile fails open; `record_over` null |
+
+### Tests that failed on a clean tree
+- `test_admin_ops_jobs.py` (3): **the rule is intended** (batch 3 item 14, owner decision: Support has no SEE_INTERNAL, so no System). The test was stale; it now reads as Content and asserts Support gets 403.
+- `test_batch16_admin_fields.py` setup error: `support.reference.ensure` runs once a process; the `desk` fixture now resets it, so a module without the autouse reset still gets its `admin_teams` rows. Proven: fails without, passes with, in the same file order.
+
+### Left (not built)
+- **M5 disputes**: `state` filter + counts, `payer_says`, `plan_name`, `charge_for`, `charged_at`, `card_last4`, `club.plan_name/plan_since`, `card_owner`, `earlier_disputes`.
+- **RV1 revenue**: `arr_year_ago_paise`, `counts.at_risk_paise`, `in_grace_first_ends_at`, `upcoming_renewals.next_14_days`, `mrr_last_month_paise`, by_plan `price_paise`/`cycle` (the fixture splits by_plan per cycle), series `credits_paise`.
+- **Coordinator's additions**: settings history `note`; trash `how`/`reason`/`removed_for_good_at` + `DELETE /admin/trash/{kind}/{id}`; integrations `since`/`requests_per_min`/`requests_30d`/`webhook_failing`/`previous_requests`; backups `label`/`created_by`/`expires_at`/`keep_days`; speakers `cities`.
+- **App Explore D2-D5** (app-redesign PROGRESS.md "Resume here (11 Dec, run 4)").
+
+### Tests run (one process at a time)
+- New `tests/test_batch20_b.py` (9): shift exemption; organisations; domains; gateways; subscriptions; WhatsApp; reports q; games; the watch.
+- `test_admin_ops_jobs` (3); batch21_admin + admin_console + reports + batch20 + batch16_admin_fields (48); club_domains, club_domains_rotation, club_gateway, org_admin, org_search, organisers, mail_suppress_domains (140); admin_console, batch16/21 admin, club/platform WhatsApp inbox, reports, revenue, subscriptions, subscription_integrity, trial_gift, trial_pricing, games* (259, after updating one exact-dict assert in test_platform_whatsapp_inbox); batch20_b + lock_keys + jobs (44); billing_alerts, event_alerts, health, health_endpoints, live_notify, cov_notifications, delivery_health_actions (84); batch21_club (7).
+
+### Owner questions
+1. **"This term"** is 1 Jan-30 Jun / 1 Jul-31 Dec (IST). Do colleges you work with use other terms (e.g. Jun-Nov / Dec-May)?
+2. **Prizes claimed** (GM1): nothing records a handed-over prize, so it is null. Want a "prize given" tick on the board export?
+3. **daily_takings**: gross (refunds not taken off), sent only when something was taken. OK?
+4. **RV1 by_plan per cycle**: splitting rows by cycle will show Pro twice on today's admin page. OK once the redesign replaces it?
