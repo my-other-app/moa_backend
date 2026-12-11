@@ -22,6 +22,7 @@ from typing import Optional
 from fastapi import APIRouter, Query, Request
 from pydantic import BaseModel, Field
 from sqlalchemy import func, or_, select
+from sqlalchemy.orm import aliased
 
 from app.api.admin_ops.models import PaymentDisputes
 from app.api.audit import service as audit
@@ -43,6 +44,16 @@ EVENTS = ("created", "under_review", "action_required", "won", "lost", "closed")
 OPEN = ("open", "under_review", "action_required")
 CLOSED = ("won", "lost", "closed")
 NOTES_MAX = 200
+#: Batch 22 (M5): the page's four views. "answer": Razorpay waits for our
+#: evidence; "waiting": evidence sent, the bank decides; "lost" includes
+#: `closed`, which Razorpay uses for a dispute the merchant accepted.
+STATES = {
+    "answer": ("open", "action_required"),
+    "waiting": ("under_review",),
+    "won": ("won",),
+    "lost": ("lost", "closed"),
+}
+STATE_OF = {status: state for state, statuses in STATES.items() for status in statuses}
 
 
 def _now() -> datetime:
@@ -132,6 +143,10 @@ async def apply_webhook(session, event_name: str, data: dict) -> None:
     if status in CLOSED and row.closed_at is None:
         row.closed_at = _now()
     row.last_event = event_name[:60]
+    card = ((payload.get("payment") or {}).get("entity") or {}).get("card") or {}
+    last4 = "".join(ch for ch in str(card.get("last4") or "") if ch.isdigit())[-4:] if isinstance(card, dict) else ""
+    if len(last4) == 4:
+        row.card_last4 = last4
     row.updated_at = _now()
     await session.flush()
 
@@ -161,9 +176,17 @@ async def apply_webhook(session, event_name: str, data: dict) -> None:
 # ─── The page ────────────────────────────────────────────────────────────
 
 
-def _out(row: PaymentDisputes, clubs: dict[int, Clubs], events: dict[int, str]) -> dict:
+def _out(row: PaymentDisputes, clubs: dict[int, Clubs], events: dict[int, str], extra: Optional[dict] = None) -> dict:
     club = clubs.get(row.club_id) if row.club_id else None
     now = _now()
+    extra = extra or {}
+    club_out = None
+    if club is not None:
+        club_out = {"id": club.id, "name": club.name, "slug": club.slug}
+        plan = (extra.get("plans") or {}).get(club.id)
+        if plan is not None:
+            club_out.update(plan)
+    mine = (extra.get("rows") or {}).get(row.id) or {}
     return {
         "id": row.id,
         "razorpay_dispute_id": row.razorpay_dispute_id,
@@ -185,10 +208,118 @@ def _out(row: PaymentDisputes, clubs: dict[int, Clubs], events: dict[int, str]) 
         "closed_at": _iso(row.closed_at),
         "updated_at": _iso(row.updated_at),
         "last_event": row.last_event,
-        "club": {"id": club.id, "name": club.name, "slug": club.slug} if club is not None else None,
+        "club": club_out,
         "event": {"id": row.event_id, "name": events.get(row.event_id)} if row.event_id else None,
         "notes": list(row.notes or []),
+        # Batch 22 (M5): the reader's facts.
+        "state": STATE_OF.get(row.status),
+        "payer_says": row.reason_description,
+        "plan_name": mine.get("plan_name"),
+        "charge_for": mine.get("charge_for"),
+        "charged_at": _iso(mine.get("charged_at")),
+        "card_last4": row.card_last4 or mine.get("card_last4"),
+        "card_owner": mine.get("card_owner"),
+        "earlier_disputes": int((extra.get("earlier") or {}).get(row.id, 0)),
     }
+
+
+_MONTHS = ("January", "February", "March", "April", "May", "June", "July", "August", "September",
+           "October", "November", "December")
+
+
+def _charge_for(charged_at: Optional[datetime], cycle) -> Optional[str]:
+    """"December" for a monthly charge (the India month it was taken in);
+    "the year from Dec 2026" for a yearly one."""
+    if charged_at is None:
+        return None
+    from datetime import timedelta
+
+    local = charged_at.astimezone(timezone(timedelta(hours=5, minutes=30)))
+    if getattr(cycle, "value", cycle) == "yearly":
+        return f"the year from {_MONTHS[local.month - 1][:3]} {local.year}"
+    return _MONTHS[local.month - 1]
+
+
+async def _extras(session, rows: list[PaymentDisputes]) -> dict:
+    """Batch 22 (M5): each row's charge, card and card owner, its club's plan,
+    and how many disputes the club had before it. One keyed read per kind
+    for the page, never a read per row."""
+    from app.api.admin_console.club_plans import current_plans
+    from app.api.payments.models import PaymentOrders
+    from app.api.subscriptions.models import ClubSubscriptions, Plans, SubscriptionCharges
+    from app.api.users.models import Users
+
+    out: dict[int, dict] = {r.id: {} for r in rows}
+    charge_ids = {r.subscription_charge_id for r in rows if r.subscription_charge_id}
+    log_ids = {r.payment_log_id for r in rows if r.payment_log_id}
+    club_ids = sorted({r.club_id for r in rows if r.club_id})
+
+    charges = {}
+    if charge_ids:
+        charges = {cid: (at, cycle, name) for cid, at, cycle, name in (await session.execute(
+            select(SubscriptionCharges.id, SubscriptionCharges.charged_at, SubscriptionCharges.cycle, Plans.name)
+            .outerjoin(Plans, Plans.id == SubscriptionCharges.plan_id)
+            .where(SubscriptionCharges.id.in_(charge_ids)).execution_options(include_deleted=True)
+        )).all()}
+    logs = {}
+    if log_ids:
+        logs = {lid: (at, method, details, name) for lid, at, method, details, name in (await session.execute(
+            select(PaymentLogs.id, PaymentLogs.created_at, PaymentLogs.payment_method, PaymentLogs.payment_details, Users.full_name)
+            .join(PaymentOrders, PaymentOrders.id == PaymentLogs.order_id)
+            .outerjoin(Users, Users.id == PaymentOrders.user_id)
+            .where(PaymentLogs.id.in_(log_ids)).execution_options(include_deleted=True)
+        )).all()}
+    owners = {}
+    if club_ids:
+        owners = dict((await session.execute(
+            select(Clubs.id, Users.full_name).join(Users, Users.id == Clubs.user_id)
+            .where(Clubs.id.in_(club_ids)).execution_options(include_deleted=True)
+        )).all())
+
+    for r in rows:
+        mine = out[r.id]
+        if r.subscription_charge_id in charges:
+            at, cycle, name = charges[r.subscription_charge_id]
+            mine.update(plan_name=name, charged_at=at, charge_for=_charge_for(at, cycle))
+            if owners.get(r.club_id):
+                mine["card_owner"] = {"name": owners[r.club_id], "role": "club owner"}
+        elif r.payment_log_id in logs:
+            at, method, details, name = logs[r.payment_log_id]
+            mine["charged_at"] = at
+            card = (details or {}).get("card") if isinstance(details, dict) else None
+            last4 = str((card or {}).get("last4") or "") if isinstance(card, dict) else ""
+            if method in ("card", "emi") and len(last4) == 4:
+                mine["card_last4"] = last4
+            if name:
+                mine["card_owner"] = {"name": name, "role": "guest"}
+
+    plans: dict[int, dict] = {}
+    if club_ids:
+        current = await current_plans(session, club_ids)
+        since = {cid: (act, created, trial) for cid, act, created, trial in (await session.execute(
+            select(ClubSubscriptions.club_id, ClubSubscriptions.activated_at, ClubSubscriptions.created_at,
+                   ClubSubscriptions.trial_started_at)
+            .where(ClubSubscriptions.club_id.in_(club_ids), ClubSubscriptions.is_deleted == False)  # noqa: E712
+        )).all()}
+        for cid in club_ids:
+            plan = current.get(cid) or {}
+            act, created, trial = since.get(cid, (None, None, None))
+            source = plan.get("source")
+            at = (act or created) if source in ("paid", "complimentary") else trial if source in ("trial", "enterprise_trial") else None
+            plans[cid] = {"plan_name": plan.get("name"), "plan_since": _iso(at)}
+
+    earlier: dict[int, int] = {}
+    ids = [r.id for r in rows if r.club_id]
+    if ids:
+        later = aliased(PaymentDisputes)
+        before = aliased(PaymentDisputes)
+        earlier = {i: int(n) for i, n in (await session.execute(
+            select(later.id, func.count(before.id))
+            .join(before, (before.club_id == later.club_id) & (before.id != later.id)
+                  & (func.coalesce(before.opened_at, before.created_at) < func.coalesce(later.opened_at, later.created_at)))
+            .where(later.id.in_(ids)).group_by(later.id)
+        )).all()}
+    return {"rows": out, "plans": plans, "earlier": earlier}
 
 
 async def _context(session, rows: list[PaymentDisputes]) -> tuple[dict, dict]:
@@ -218,6 +349,8 @@ async def list_disputes(
     session: SessionDep,
     user: AdminAuth,
     status: str = Query("open", description="open, closed, or all"),
+    state: Optional[str] = Query(None, pattern="^(answer|waiting|won|lost)$",
+                                 description="Batch 22 (M5): answer, waiting, won or lost; overrides status"),
     q: Optional[str] = Query(None, max_length=80, description="A dispute or payment id"),
     offset: int = Query(0, ge=0),
     limit: int = Query(50, ge=1, le=200),
@@ -225,24 +358,37 @@ async def list_disputes(
     order: Optional[str] = Query(None, pattern="^(asc|desc)$"),
 ) -> dict:
     where = []
-    if status == "open":
+    if state is not None:
+        where.append(PaymentDisputes.status.in_(STATES[state]))
+    elif status == "open":
         where.append(PaymentDisputes.status.in_(OPEN))
     elif status == "closed":
         where.append(PaymentDisputes.status.in_(CLOSED))
     elif status != "all":
         raise CustomHTTPException(422, message="status is open, closed or all")
+    searched = []
     if q and q.strip():
         term = f"%{q.strip()}%"
-        where.append(or_(PaymentDisputes.razorpay_dispute_id.ilike(term), PaymentDisputes.razorpay_payment_id.ilike(term)))
+        searched.append(or_(PaymentDisputes.razorpay_dispute_id.ilike(term), PaymentDisputes.razorpay_payment_id.ilike(term)))
+    where += searched
     total = int(await session.scalar(select(func.count()).select_from(PaymentDisputes).where(*where)) or 0)
     rows = list((await session.scalars(
         select(PaymentDisputes).where(*where)
-        .order_by(*_dispute_order(sort, order, status))
+        .order_by(*_dispute_order(sort, order, status if state is None else "open" if state in ("answer", "waiting") else "closed"))
         .offset(offset).limit(limit)
     )).all())
     clubs, events = await _context(session, rows)
+    extra = await _extras(session, rows)
     open_count = int(await session.scalar(select(func.count()).select_from(PaymentDisputes).where(PaymentDisputes.status.in_(OPEN))) or 0)
-    return {"items": [_out(r, clubs, events) for r in rows], "total": total, "open": open_count, "offset": offset, "limit": limit}
+    # Batch 22 (M5): each view's count, the search applied, in one grouped read.
+    counts = {name: 0 for name in STATES}
+    for st, n in (await session.execute(
+        select(PaymentDisputes.status, func.count()).where(*searched).group_by(PaymentDisputes.status)
+    )).all():
+        if st in STATE_OF:
+            counts[STATE_OF[st]] += int(n)
+    return {"items": [_out(r, clubs, events, extra) for r in rows], "total": total, "open": open_count,
+            "counts": counts, "offset": offset, "limit": limit}
 
 
 async def _row(session, dispute_id: int, *, lock: bool = False) -> PaymentDisputes:
@@ -257,7 +403,7 @@ async def _row(session, dispute_id: int, *, lock: bool = False) -> PaymentDisput
 async def get_dispute(dispute_id: int, session: SessionDep, user: AdminAuth) -> dict:
     row = await _row(session, dispute_id)
     clubs, events = await _context(session, [row])
-    return _out(row, clubs, events)
+    return _out(row, clubs, events, await _extras(session, [row]))
 
 
 class NoteIn(BaseModel):
@@ -278,4 +424,4 @@ async def add_note(dispute_id: int, body: NoteIn, session: SessionDep, user: Dis
                        summary=f"Noted on dispute {row.razorpay_dispute_id}: {text}"[:255], request=request)
     await session.commit()
     clubs, events = await _context(session, [row])
-    return _out(row, clubs, events)
+    return _out(row, clubs, events, await _extras(session, [row]))

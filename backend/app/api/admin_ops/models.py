@@ -185,6 +185,9 @@ class PaymentDisputes(AbstractSQLModel):
     last_event = Column(String(60), nullable=True)
     #: The admins' notes: [{at, by_id, by_name, text}], oldest first.
     notes = Column(JSON, nullable=False, default=list)
+    #: Batch 22 (M5): the disputed card's last four digits, from the webhook's
+    #: payment entity when Razorpay sends them (a ticket falls back to its log).
+    card_last4 = Column(String(4), nullable=True)
     created_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()"))
     updated_at = Column(TZAwareDateTime(timezone=True), nullable=False, default=_now, server_default=sa.text("now()"))
 
