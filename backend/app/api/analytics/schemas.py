@@ -150,6 +150,9 @@ class EventSummary(BaseModel):
     door_open: bool
     starts_at: str
     ends_at: str
+    #: Batch 22 (F8.5): when it really ended (scheduled end, or the last
+    #: admission after it within the door's window); null before the end.
+    ended_at: Optional[str] = None
     timezone: str
     capacity: Optional[int]
     registered: int

@@ -484,6 +484,9 @@ class UpdatesPage(BaseModel):
     #: PUSH_LIMIT_REACHED. `pushes` above is the go-live ping, a separate count.
     pushes_left_today: Optional[int] = None
     pushes_limit: Optional[int] = None
+    #: Batch 22 (F4.3): per audience, what a send on every channel would reach
+    #: now ({push, whatsapp, email, none}); first page only.
+    reach: Optional[dict] = None
 
 
 class ReachOut(BaseModel):

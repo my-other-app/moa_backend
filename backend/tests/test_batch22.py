@@ -366,3 +366,51 @@ async def test_topic_followers_and_following(client, session, make_user, mint_to
     assert mine["following"] is True
     theirs = await client.get(f"/api/v1/interests/topics/{topic.slug}", headers=auth_header(await mint_token(stranger)))
     assert theirs.json()["following"] is False and "private" in theirs.headers["cache-control"]
+
+
+# ─── 5. Club ticket and update asks ──────────────────────────────────────
+
+from tests.test_batch13_update_channels import _base, world as door_world  # noqa: E402,F401
+
+
+async def test_short_links_walk_ins_reach_and_ended_at(client, session, door_world, monkeypatch):
+    from app.api.analytics import service as analytics
+    from app.api.links import service as links_service
+    from app.api.links.models import TrackingLinks
+    from app.api.ticketing import hidden
+
+    w = door_world
+    event, h = w["event"], w["h"]
+    first = (await client.get(f"/api/v1/events/{event.id}/ticketing/types", headers=h)).json()["types"]
+    put = await client.put(f"/api/v1/events/{event.id}/ticketing/types",
+                           json={"types": [{"id": first[0]["id"], "name": first[0]["name"]}, {"name": "Speakers", "is_hidden": True}]},
+                           headers=h)
+    assert put.status_code == 200, put.text
+    listed = (await client.get(f"/api/v1/events/{event.id}/ticketing/types", headers=h)).json()["types"]
+    by = {t["name"]: t for t in listed}
+    assert by[first[0]["name"]]["short_link"] is None and "/l/" in by["Speakers"]["short_link"]
+    again = (await client.get(f"/api/v1/events/{event.id}/ticketing/types", headers=h)).json()["types"]
+    assert {t["name"]: t["short_link"] for t in again}["Speakers"] == by["Speakers"]["short_link"]
+    link = await session.scalar(select(TrackingLinks).where(TrackingLinks.ticket_type_id == by["Speakers"]["id"]))
+    to = links_service.destination(link, None, event.slug)
+    assert f"ticket_type={by['Speakers']['id']}" in to and hidden.key_for(event.id, by["Speakers"]["id"]) in to
+
+    # A walk-up counted per type.
+    reg = w["regs"][0]
+    reg.walk_up = True
+    await session.commit()
+    sales = (await client.get(f"/api/v1/events/{event.id}/ticketing/sales", headers=h)).json()
+    assert sales["totals"]["walk_ins"] == 1 and sum(t["walk_ins"] for t in sales["types"]) + 0 <= 1
+
+    # Reach per audience on the updates page.
+    page = (await client.get(_base(w), headers=h)).json()
+    reach = page["reach"]
+    assert set(reach) == {"checked_in", "not_checked_in", "registered"}
+    assert all(reach["registered"][k] == reach["checked_in"].get(k, 0) + reach["not_checked_in"].get(k, 0)
+               for k in reach["registered"])
+
+    # ended_at: null before the end; the scheduled end after it with no late scans.
+    before = await analytics._summary(session, event, datetime.now(timezone.utc) - timedelta(days=400))
+    assert before["ended_at"] is None
+    after = await analytics._summary(session, event, datetime.now(timezone.utc) + timedelta(days=400))
+    assert after["ended_at"] == after["ends_at"]

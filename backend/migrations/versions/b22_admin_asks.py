@@ -2,6 +2,8 @@
 
 - payment_disputes.card_last4 (nullable): M5's card, from the webhook.
 - ix_speaker_profiles_city (CONCURRENTLY): SPL1's "Any city" choices.
+- tracking_links.ticket_type_id (nullable, FK ticket_types SET NULL) and
+  uq_tracking_links_ticket_type: a hidden ticket type's short link (G23).
 
 Every new column is nullable or has a constant default: a catalogue change
 only (PostgreSQL 11+), no rewrite. Foreign keys are added NOT VALID, then
@@ -20,14 +22,21 @@ depends_on = None
 
 COLUMNS = (
     ("payment_disputes", "card_last4", "varchar(4)"),
+    ("tracking_links", "ticket_type_id", "integer"),
 )
 
 #: (table, constraint, column, target, on delete)
-FKS = ()
+FKS = (
+    ("tracking_links", "fk_tracking_links_ticket_type", "ticket_type_id", "ticket_types", "SET NULL"),
+)
 
 #: (name, CREATE INDEX body after "ON")
 INDEXES = (
     ("ix_speaker_profiles_city", "speaker_profiles (city) WHERE deleted_at IS NULL AND city IS NOT NULL"),
+)
+#: Unique indexes, built CONCURRENTLY the same way.
+UNIQUE = (
+    ("uq_tracking_links_ticket_type", "tracking_links (ticket_type_id) WHERE ticket_type_id IS NOT NULL AND is_deleted = false"),
 )
 
 
@@ -48,11 +57,13 @@ def upgrade() -> None:
         op.execute("SET lock_timeout = 0")
         for name, body in INDEXES:
             op.execute(f"CREATE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {body}")
+        for name, body in UNIQUE:
+            op.execute(f"CREATE UNIQUE INDEX CONCURRENTLY IF NOT EXISTS {name} ON {body}")
 
 
 def downgrade() -> None:
     with op.get_context().autocommit_block():
-        for name, _ in INDEXES:
+        for name, _ in INDEXES + UNIQUE:
             op.execute(f"DROP INDEX CONCURRENTLY IF EXISTS {name}")
     op.execute("SET LOCAL lock_timeout = '3s'")
     for table, name, *_ in FKS:

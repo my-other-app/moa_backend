@@ -2787,6 +2787,25 @@ async def list_updates_page(session, event: Events, before: Optional[str] = None
     return [club_update_out(u, stats.get(u.id)) for u in rows], (_update_cursor(rows[-1]) if more and rows else None)
 
 
+async def reach_by_audience(session, event: Events) -> dict:
+    """Batch 22 (club F4.3): what a send on every channel would reach now, for
+    each audience: {checked_in: {push, whatsapp, email, none}, not_checked_in:
+    {…}, registered: the two added}. Two audience reads (the event's own
+    registrations, on its index); "registered" is their sum, as each person
+    is in exactly one of the two."""
+    from app.api.live import update_channels
+
+    every = [update_channels.PUSH, update_channels.WHATSAPP, update_channels.EMAIL]
+    out: dict = {}
+    for aud in (Audience.checked_in, Audience.not_checked_in):
+        regs = await audience_regs(session, event, aud)
+        told = await _told(session, event, aud, regs) if any(r.user_id for r in regs) else []
+        out[aud.value] = await update_channels.reach(session, event, regs, told, every)
+    keys = set(out["checked_in"]) | set(out["not_checked_in"])
+    out["registered"] = {k: out["checked_in"].get(k, 0) + out["not_checked_in"].get(k, 0) for k in sorted(keys)}
+    return out
+
+
 async def update_reach(session, event: Events, audience: str, channels: Optional[list] = None) -> dict:
     """What a send to `audience` on `channels` would reach now (batch 13)."""
     from app.api.live import update_channels

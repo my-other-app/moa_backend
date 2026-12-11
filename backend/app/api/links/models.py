@@ -38,12 +38,19 @@ class TrackingLinks(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # that came through none of the club's other links, and its code rides
     # on the site's event buttons so the sign-ups they bring are credited.
     kind = Column(String(16), nullable=False, default="custom", server_default="custom")
+    #: Batch 22 (club G23): kind "ticket_type": the short link to one ticket
+    #: type (a hidden one's with its key). Lands on the event page with
+    #: ticket_type and ticket_key.
+    ticket_type_id = Column(Integer, ForeignKey("ticket_types.id", ondelete="SET NULL", name="fk_tracking_links_ticket_type"),
+                            nullable=True)
 
     club = relationship("Clubs")
     event = relationship("Events")
 
     __table_args__ = (
         Index("uq_tracking_links_club_website", "club_id", unique=True, postgresql_where=text("kind = 'website' AND is_deleted = false")),
+        Index("uq_tracking_links_ticket_type", "ticket_type_id", unique=True,
+              postgresql_where=text("ticket_type_id IS NOT NULL AND is_deleted = false")),
     )
 
 

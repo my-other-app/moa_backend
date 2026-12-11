@@ -60,6 +60,12 @@ def destination(link: TrackingLinks, club_slug: Optional[str] = None, event_slug
     if link.utm_content:
         params["utm_content"] = link.utm_content
     params["ref"] = link.code
+    if link.ticket_type_id and link.event_id:
+        # Batch 22: a ticket type's short link opens that type (a hidden one with its key).
+        from app.api.ticketing import hidden
+
+        params["ticket_type"] = link.ticket_type_id
+        params["ticket_key"] = hidden.key_for(link.event_id, link.ticket_type_id)
     return f"{base}{'&' if '?' in base else '?'}{urlencode(params)}"
 
 

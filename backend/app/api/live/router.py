@@ -654,6 +654,7 @@ async def list_updates(
         drafts=[] if before else [ClubUpdateOut(**u) for u in await service.list_drafts(session, event)],
         pushes=await service.pushes_left(session, event), next_before=next_before,
         **{k: v for k, v in (await service.update_pushes(session, event)).items() if k in ("pushes_left_today", "pushes_limit")},
+        reach=None if before else await service.reach_by_audience(session, event),
     )
 
 

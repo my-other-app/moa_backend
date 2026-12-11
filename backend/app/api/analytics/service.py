@@ -431,6 +431,20 @@ async def _test_scans(session, event_id: int) -> dict:
     return {"count": n, "first_at": _iso(first), "at": _iso(last), "source": "test_mode"}
 
 
+async def _ended_at(session, event: Events, now: datetime) -> Optional[str]:
+    """Batch 22 (club F8.5/F10.5 "ended 18:20"): when the event really ended,
+    once it is over: its scheduled end, or the last admission at the door
+    after it (within the door's `close_after_minutes`), whichever is later.
+    Null before the end. One read on ix_check_ins_event_checked_in_at."""
+    end = ends_at(event)
+    if end is None or now < end:
+        return None
+    window = end + timedelta(minutes=int(event.close_after_minutes or 30))
+    last = await session.scalar(select(func.max(CheckIns.checked_in_at)).where(
+        CheckIns.event_id == event.id, CheckIns.checked_in_at > end, CheckIns.checked_in_at <= window))
+    return _iso(max(end, last) if last is not None else end)
+
+
 async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
     from app.api.events.volunteer import service as volunteer_service
     from app.api.ticketing import places as ticket_places
@@ -448,6 +462,7 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
         "door_open": checkins.door_open(event, now),
         "starts_at": _iso(event.event_datetime),
         "ends_at": _iso(ends_at(event)),
+        "ended_at": await _ended_at(session, event, now),
         "timezone": EVENT_TIMEZONE,
         "capacity": event.max_participants,
         "registered": registered,

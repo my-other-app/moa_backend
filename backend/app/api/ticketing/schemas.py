@@ -92,6 +92,8 @@ class TicketTypeOut(CustomBaseModel):
     #: type's carries its key (ticketing.hidden). Null for door staff, or an
     #: event with no page address yet.
     link: Optional[str] = None
+    #: Batch 22 (G23): a hidden type's short link (<site>/l/<code>, a tracking link).
+    short_link: Optional[str] = None
 
 
 class TicketTypesOut(CustomBaseModel):
@@ -125,6 +127,8 @@ class TypeSales(CustomBaseModel):
     held: int = 0
     #: Batch 21 (club F8.5 "Came"): people of this type checked in.
     checked_in: int = 0
+    #: Batch 22 (F8.5): registered at the door (walk-ups).
+    walk_ins: int = 0
 
 
 class CodeSales(CustomBaseModel):

@@ -12,6 +12,7 @@ from app.api.ticketing import hidden, places, waitlist
 from app.api.ticketing import types as types_mod
 from app.api.ticketing.models import DEFAULT_OFFER_HOURS, DiscountCodes
 from app.core import money
+from app.api.links.source import WALKUP_DOMAIN
 
 
 def _now() -> datetime:
@@ -133,6 +134,12 @@ async def club_types(session, event, *, links: bool = True) -> dict:
     lines_ = await places.lines(session, event.id)
     room = places.compute(event, types, lines_)
     held = await _registered(session, [t.id for t in types])
+    # Batch 22 (G23): each hidden type's short link, made the first time it is shown.
+    from app.api.ticketing import short_links
+
+    shorts = await short_links.for_types(session, event, types, make=links) if links else {}
+    if shorts:
+        await session.commit()
     return {
         "types": [
             {
@@ -149,6 +156,7 @@ async def club_types(session, event, *, links: bool = True) -> dict:
                 "held": lines_.get(t.id, places.Line()).held,
                 "has_registrations": held.get(t.id, False),
                 "link": hidden.link_for(event, t) if links else None,
+                "short_link": shorts.get(t.id),
             }
             for t in types
         ],
@@ -191,6 +199,8 @@ async def sales(session, event) -> dict:
             func.coalesce(func.sum(R.discount_amount).filter(holding), 0),
             # Batch 21 (club F8.5 "Came"): checked in, by type.
             func.count().filter(R.is_attended == True),  # noqa: E712
+            # Batch 22 (F8.5): walk-ins, registered at the door.
+            func.count().filter(or_(R.walk_up == True, R.email.like("%@" + WALKUP_DOMAIN))),  # noqa: E712
         )
         .where(R.event_id == event.id, R.is_deleted == False)  # noqa: E712
         .group_by(R.ticket_type_id)
@@ -199,7 +209,7 @@ async def sales(session, event) -> dict:
     lines_ = await places.lines(session, event.id)
     room = places.compute(event, types, lines_)
     out_types = []
-    totals = {"sold": 0, "paid": 0, "revenue": 0.0, "pending": 0, "discount_total": 0.0, "waiting": 0, "offered": 0, "held": 0, "checked_in": 0}
+    totals = {"sold": 0, "paid": 0, "revenue": 0.0, "pending": 0, "discount_total": 0.0, "waiting": 0, "offered": 0, "held": 0, "checked_in": 0, "walk_ins": 0}
     for t in types:
         r = by_type.get(t.id)
         line = lines_.get(t.id, places.Line())
@@ -215,6 +225,7 @@ async def sales(session, event) -> dict:
             "available": room.for_type(t.id),
             "waiting": line.waiting, "offered": line.offered - line.held, "held": line.held,
             "checked_in": int(r[6]) if r else 0,
+            "walk_ins": int(r[7]) if r else 0,
         }
         for key in totals:
             totals[key] += item[key]
@@ -226,6 +237,7 @@ async def sales(session, event) -> dict:
         totals["revenue"] += float(money.rupees(untyped[3]))
         totals["pending"] += int(untyped[4])
         totals["checked_in"] += int(untyped[6])
+        totals["walk_ins"] += int(untyped[7])
     code_rows = (await session.execute(
         select(DiscountCodes.id, DiscountCodes.code, func.count(R.id), func.coalesce(func.sum(R.discount_amount), 0))
         .join(R, R.discount_code_id == DiscountCodes.id)
