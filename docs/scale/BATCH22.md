@@ -145,3 +145,10 @@ The order is unchanged; the app groups. Two keyed reads per page.
 3. **`retry_at`** on renewals is always null: Razorpay doesn't tell us its retry dates. Drop it from the design, or show a guess (e.g. +2 days)?
 4. **Backups `keep_days`**: set `APP_BACKUP_KEEP_DAYS=30` on the box?
 5. **`ended_at`** uses the last admission after the end as "the door shut". Want an explicit "Close the door" time recorded instead?
+
+## Owner/coordinator answers (11 Dec, recorded in batch 23)
+1. Trash: keep `removed_for_good_at` as when an owner deleted it; no timed purge.
+2. `payer_says` = Razorpay's reason description: OK.
+3. `retry_at` stays null; the frontends hide it (no guesses).
+4. (Backups `keep_days`: still the owner's box setting.)
+5. `ended_at` keeps the last-admission rule.

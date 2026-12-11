@@ -1,6 +1,6 @@
 # Batch 24: referrals (the website's W12.4 "Tell your friends") — CONTRACT
 
-Status: **contract only, not built yet.** The website lane can build against these shapes; every field is new and optional to read until the backend lands. Migration will be `b24_referrals` (after `b23_saved_searches`).
+Status: **partly built, NOT committed** (owner stopped the work, 11 Dec). The work in progress is in `git stash` on feat/scale-clubs-v2: "WIP batch24 referrals (models/service/wallet/hooks; no router, migration or tests yet)". The website lane can build against these shapes; every field is new and optional to read until the backend lands. Migration will be `b24_referrals` (after `b23_saved_searches`).
 
 ## What the frame promises (Figma W12.4, `e2e/figma-refs/W12.4-*.png`, WEBSITE_PIXEL.md Q52)
 
@@ -93,3 +93,22 @@ So the promise is **attribution plus a top-N prize**: no rupee amount and no thr
 2. **Top 3 across what:** per event (as designed here), or per club per term?
 3. **Who pays for the hoodie:** the club, through its own merch (as designed), or the platform?
 4. **The short `myo.app/e/{event}/{name}` address:** buy a short domain, or keep `myotherapp.in/l/<code>`?
+
+## Owner answers (11 Dec)
+1. **Money credit:** optional, the club decides. Build the wallet, off by default; a club can turn on a per-referral credit with a cap (e.g. ₹50 capped at ₹500), spendable only on that club's tickets.
+2. **Top N:** per event, frozen when the event ends.
+3. **Prize:** provided by the club, optionally tied to its merch; collected at the swag desk.
+4. **Links:** keep `https://myotherapp.in/l/<code>`; no short domain.
+
+## Status (11 Dec, stopped)
+In the stash (untested, nothing committed):
+- `app/api/referrals/models.py`: referral_settings, referrals (status, reason, credit, device/ip hash, reviewed_at; unique per referred registration and per event+email), referral_rewards, wallets, wallet_entries.
+- `app/api/referrals/wallet.py`: add/reserve/spend/give_back/expire (expiry: what is left 12 months after the latest credit).
+- `app/api/referrals/service.py`: attribution from the poster link (first touch = the `ref` the site sends), the self/staff/device/IP/daily-cap rules, confirm/reverse with credit, club review, admin void (audited), board and rank, the guest page, club list/totals/review queue, freeze + winners (email + inbox line), collected tick, the minute's sweep.
+- Hooks: `webhooks_out.signals` (created, updated, paid/refunded in full, cancelled) call `referrals.on_registration_change`; the waitlist minute's sweep calls `referrals.sweep`; `guest_posters.device_hash` column; door staff may tick `…/referrals/winners/{id}/collected`.
+
+Left to do:
+- The routes (guest `GET /referrals/tickets/{ticket_id}`, `GET /me/wallet`, the club and admin routes), `use_wallet` on register (a `wallet` field on the Quote), the `device_id` field and the 20/hour limit on registrations with a `ref`.
+- Migration `b24_referrals` (after `b23_remainder`), proven up/down/up on a scratch DB.
+- Tests.
+- Decisions taken in the draft that change the contract: `merch_item_id` is a uuid (merch_items.id); a pending **request** is not shown as `pending` (a referral starts at the registration); the board freezes at the scheduled end (`ends_at` or start + duration), not `ended_at`.
