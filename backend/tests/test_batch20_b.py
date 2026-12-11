@@ -308,7 +308,7 @@ async def test_games_overview_sorts_by_players_and_has_the_kpis(client, session,
     assert [row["event_id"] for row in nxt["rows"]] == [quiet.id]
     t = body["totals"]
     assert t["clubs"] == 1 and t["clubs_both"] == 1 and t["events_in_range"] >= 2 and t["checkins"] == 0
-    assert t["cards"]["prizes_claimed"] is None and t["hunt"]["started"] == 0 and t["hunt"]["avg_minutes"] is None
+    assert t["cards"]["prizes_claimed"] == 0 and t["hunt"]["started"] == 0 and t["hunt"]["avg_minutes"] is None
     assert t["hunt"]["connected_now"] == 0
 
 

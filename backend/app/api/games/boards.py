@@ -158,11 +158,19 @@ async def csv_of(session, event_id: int, game: str, everyone: bool) -> bytes:
     )
     if not everyone:
         q = q.limit(20)
+    from app.api.games.models import GamePrizes
+
+    rows = (await session.execute(q)).all()
+    # Batch 22: the "prize given" tick, one keyed read for the rows.
+    given = dict((await session.execute(select(GamePrizes.registration_id, GamePrizes.given_at).where(
+        GamePrizes.event_id == event_id, GamePrizes.game == game, GamePrizes.registration_id.in_([r[0] for r in rows]))
+    )).all()) if rows else {}
     out = io.StringIO()
     w = csv.writer(out)
-    w.writerow(["rank", "player", "name", "email", "distinct heroes" if game == CARDS else "points", "reached at"])
-    for i, (_, s, at, name, email, number) in enumerate((await session.execute(q)).all()):
-        w.writerow([i + 1, number, _safe(name), _safe(email), int(s), at.isoformat() if at else ""])
+    w.writerow(["rank", "player", "name", "email", "distinct heroes" if game == CARDS else "points", "reached at", "prize given"])
+    for i, (rid, s, at, name, email, number) in enumerate(rows):
+        g = given.get(rid)
+        w.writerow([i + 1, number, _safe(name), _safe(email), int(s), at.isoformat() if at else "", g.isoformat() if g else ""])
     return out.getvalue().encode("utf-8-sig")
 
 

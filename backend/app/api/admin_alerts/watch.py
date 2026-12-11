@@ -16,8 +16,9 @@ in its data within the window), so the bell is never filled by repeats.
   failing_since; window 30 days). The three-day switch-off has its own
   alert (`webhook_endpoint_disabled`).
 - `daily_takings`: yesterday's money (India day), sent once after 08:00
-  IST: ticket and store payments captured, plan charges and credit packs.
-  Once per day (key: the day). Nothing taken: nothing sent.
+  IST: ticket and store payments captured, plan charges and credit packs,
+  gross, then that day's refunds and the net (batch 22). Once per day (key:
+  the day). Nothing taken and nothing refunded: nothing sent.
 """
 from __future__ import annotations
 
@@ -150,8 +151,17 @@ async def takings(session, day_start: datetime, day_end: datetime) -> dict:
         C.charged_at >= day_start, C.charged_at < day_end, MONEY))).one()
     k = (await session.execute(select(func.coalesce(func.sum(P.amount_paise), 0), func.count()).where(
         P.paid_at >= day_start, P.paid_at < day_end, P.status.in_(PurchaseStatus.PAID_ONES)))).one()
+    # Batch 22 (owner, 11 Dec): refunds made that day (ticket and store
+    # refunds, payment_refunds on ix_payment_refunds_created). Plan and credit
+    # refunds are kept on the payment they refund with no time of their own,
+    # so they are not in a day's figure (RV1 shows them by the charge's month).
+    from app.api.admin_ops.models import PaymentRefunds as R
+
+    r = (await session.execute(select(func.coalesce(func.sum(R.amount), 0), func.count()).where(
+        R.created_at >= day_start, R.created_at < day_end))).one()
     return {"tickets_paise": int(round(float(t[0]) * 100)), "tickets_count": int(t[1]),
-            "plans_paise": int(c[0]), "plans_count": int(c[1]), "credits_paise": int(k[0]), "credits_count": int(k[1])}
+            "plans_paise": int(c[0]), "plans_count": int(c[1]), "credits_paise": int(k[0]), "credits_count": int(k[1]),
+            "refunds_paise": int(round(float(r[0]) * 100)), "refunds_count": int(r[1])}
 
 
 async def daily_takings(session, now: datetime) -> bool:
@@ -165,17 +175,22 @@ async def daily_takings(session, now: datetime) -> bool:
     got = await takings(session, start.astimezone(timezone.utc), today.astimezone(timezone.utc))
     total = got["tickets_paise"] + got["plans_paise"] + got["credits_paise"]
     count = got["tickets_count"] + got["plans_count"] + got["credits_count"]
-    if count == 0:
+    if count == 0 and got["refunds_count"] == 0:
         return False
+    refunds = got["refunds_paise"]
+    net = total - refunds
     parts = [f"{count} payment{'s' if count != 1 else ''}"]
     for label, key in (("tickets and store", "tickets"), ("plans", "plans"), ("credits", "credits")):
         if got[f"{key}_count"]:
             parts.append(f"{label} {_rupees(got[f'{key}_paise'])}")
+    # Batch 22 (owner): gross, refunds and net.
+    sign = "−" if net < 0 else ""
+    parts.append(f"refunds {_rupees(refunds)} · net {sign}{_rupees(abs(net))}")
     return bool(await notify(
         session, "daily_takings",
         title=f"Yesterday's takings: {_rupees(total)}",
         body=" · ".join(parts),
-        data={"day": day, "total_paise": total, "count": count, **got},
+        data={"day": day, "total_paise": total, "gross_paise": total, "net_paise": net, "count": count, **got},
         dedupe=False,
     ))
 

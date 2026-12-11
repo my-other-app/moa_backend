@@ -356,6 +356,30 @@ class GameHuntScores(AbstractSQLModel):
     )
 
 
+class GamePrizes(AbstractSQLModel):
+    """Batch 22 (owner, 11 Dec): the organiser's "prize given" tick, one per
+    player and game. Who handed it over and when; the admin's GM1
+    `prizes_claimed` counts the cards' ones."""
+
+    __tablename__ = "game_prizes"
+
+    id = _uuid_pk()
+    event_id = Column(Integer, nullable=False)
+    registration_id = Column(UUID(as_uuid=True), nullable=False)
+    game = Column(String(8), nullable=False)
+    given_at = _at(nullable=False)
+    given_by = Column(Integer, nullable=True)
+    created_at = _created()
+
+    __table_args__ = (
+        sa.UniqueConstraint("event_id", "registration_id", "game", name="uq_game_prizes_player"),
+        sa.ForeignKeyConstraint(["event_id"], ["events.id"], ondelete="CASCADE", name="fk_game_prizes_event"),
+        sa.ForeignKeyConstraint(["registration_id"], ["event_registrations_link.id"], ondelete="CASCADE", name="fk_game_prizes_registration"),
+        sa.ForeignKeyConstraint(["given_by"], ["users.id"], ondelete="SET NULL", name="fk_game_prizes_given_by"),
+        sa.Index("ix_game_prizes_event_game", "event_id", "game"),
+    )
+
+
 class GameFeed(AbstractSQLModel):
     __tablename__ = "game_feed"
 

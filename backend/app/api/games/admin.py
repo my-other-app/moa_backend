@@ -204,8 +204,8 @@ async def _more_totals(session, totals: dict, conds: list, in_range, total, date
     - `clubs` / `clubs_both`: clubs with a game on in the range, and those that
       used both games there (on one event or across several);
     - `checkins`: check-ins at the range's game events (the players' share);
-    - cards `prizes_claimed`: null -- prizes are handed over by the organiser
-      off the board export, and nothing records a claim;
+    - cards `prizes_claimed`: Hero Cards prizes ticked as given (batch 22,
+      game_prizes) at the range's events;
     - hunt `started` (people with a hunt score: they found one point or more),
       `avg_minutes` (first claim to the last point, over completed hunts) and
       `connected_now` (players seen in five minutes at hunt events).
@@ -223,7 +223,10 @@ async def _more_totals(session, totals: dict, conds: list, in_range, total, date
     clubs, both = (await session.execute(select(func.count(), func.count().filter(per_club.c.c & per_club.c.h)))).one()
     totals["clubs"], totals["clubs_both"] = int(clubs or 0), int(both or 0)
     totals["checkins"] = int(await session.scalar(select(func.count()).select_from(CheckIns).where(CheckIns.event_id.in_(in_range))) or 0)
-    totals["cards"]["prizes_claimed"] = None
+    from app.api.games.models import GamePrizes
+
+    totals["cards"]["prizes_claimed"] = int(await session.scalar(select(func.count()).select_from(GamePrizes).where(
+        GamePrizes.game == "cards", GamePrizes.event_id.in_(in_range))) or 0)
     hunt_range = select(GameSettings.event_id).join(Events, Events.id == GameSettings.event_id).where(*conds, GameSettings.hunt_on == True)  # noqa: E712
     started, avg_s = (await session.execute(
         select(func.count(), func.avg(func.extract("epoch", GameHuntScores.completed_at - GameHuntScores.created_at))

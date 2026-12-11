@@ -708,3 +708,59 @@ async def export_csv(session: SessionDep, user: ClubAuth, event_id: int, game: s
         raise err(422, "BAD_GAME", "game must be cards or hunt")
     data = await boards.csv_of(session, event.id, game, bool(all))
     return Response(data, media_type="text/csv; charset=utf-8", headers={"Content-Disposition": f'attachment; filename="{game}-board.csv"'})
+
+
+# ─── Prize given (batch 22) ───────────────────────────────────────────────
+
+
+def _prize_out(row) -> dict:
+    return {"registration_id": str(row.registration_id), "game": row.game,
+            "given_at": row.given_at.isoformat() if row.given_at else None, "given_by": row.given_by}
+
+
+@router.post("/prizes/{game}/{registration_id}", summary="Tick a player's prize as given (who and when are kept)")
+async def give_prize(session: SessionDep, user: ClubAuth, event_id: int, game: str, registration_id: uuid.UUID) -> dict:
+    """Idempotent: a second tick keeps the first one's time and giver. 404
+    for a guest who isn't on this event."""
+    from datetime import datetime, timezone
+
+    from sqlalchemy.dialects.postgresql import insert
+
+    from app.api.games.models import GamePrizes
+
+    event = await _event(session, user, event_id)
+    if game not in (CARDS, HUNT):
+        raise err(422, "BAD_GAME", "game must be cards or hunt")
+    if await common.registration_of(session, event.id, registration_id) is None:
+        raise err(404, "NOT_REGISTERED", "No such guest on this event.")
+    await session.execute(insert(GamePrizes).values(
+        id=uuid.uuid4(), event_id=event.id, registration_id=registration_id, game=game,
+        given_at=datetime.now(timezone.utc), given_by=getattr(user, "id", None),
+    ).on_conflict_do_nothing(constraint="uq_game_prizes_player"))
+    await session.commit()
+    row = await session.scalar(select(GamePrizes).where(GamePrizes.event_id == event.id, GamePrizes.registration_id == registration_id,
+                                                        GamePrizes.game == game))
+    return _prize_out(row)
+
+
+@router.delete("/prizes/{game}/{registration_id}", summary="Take a prize tick back")
+async def take_prize_back(session: SessionDep, user: ClubAuth, event_id: int, game: str, registration_id: uuid.UUID) -> dict:
+    from sqlalchemy import delete
+
+    from app.api.games.models import GamePrizes
+
+    event = await _event(session, user, event_id)
+    gone = (await session.execute(delete(GamePrizes).where(
+        GamePrizes.event_id == event.id, GamePrizes.registration_id == registration_id, GamePrizes.game == game))).rowcount
+    await session.commit()
+    return {"removed": bool(gone)}
+
+
+@router.get("/prizes", summary="The prizes ticked as given, for a game")
+async def list_prizes(session: SessionDep, user: ClubAuth, event_id: int, game: str = Query("cards")) -> dict:
+    from app.api.games.models import GamePrizes
+
+    event = await _event(session, user, event_id)
+    rows = (await session.scalars(select(GamePrizes).where(GamePrizes.event_id == event.id, GamePrizes.game == game)
+                                  .order_by(GamePrizes.given_at).limit(1000))).all()
+    return {"items": [_prize_out(r) for r in rows], "total": len(rows)}

@@ -414,3 +414,43 @@ async def test_short_links_walk_ins_reach_and_ended_at(client, session, door_wor
     assert before["ended_at"] is None
     after = await analytics._summary(session, event, datetime.now(timezone.utc) + timedelta(days=400))
     assert after["ended_at"] == after["ends_at"]
+
+
+# ─── 6. Decided follow-ups ───────────────────────────────────────────────
+
+
+async def test_prize_given_tick(client, session, door_world):
+    from app.api.games.models import GamePrizes
+
+    w = door_world
+    event, h, reg = w["event"], w["h"], w["regs"][0]
+    url = f"/api/v1/events/{event.id}/games/prizes/cards/{reg.id}"
+    first = await client.post(url, headers=h)
+    assert first.status_code == 200, first.text
+    again = await client.post(url, headers=h)
+    assert again.json()["given_at"] == first.json()["given_at"]
+    assert (await client.post(f"/api/v1/events/{event.id}/games/prizes/chess/{reg.id}", headers=h)).status_code == 422
+    assert (await client.post(f"/api/v1/events/{event.id}/games/prizes/cards/{uuid.uuid4()}", headers=h)).status_code == 404
+    listed = (await client.get(f"/api/v1/events/{event.id}/games/prizes", headers=h)).json()
+    assert listed["total"] == 1
+    assert (await client.delete(url, headers=h)).json() == {"removed": True}
+    assert await session.scalar(select(GamePrizes.id)) is None
+
+
+async def test_daily_takings_gross_refunds_net(session, make_club):
+    from app.api.admin_alerts import watch
+    from app.api.admin_alerts.models import AdminNotifications
+    from app.api.admin_ops.models import PaymentRefunds
+    from app.api.subscriptions.models import SubscriptionCharges
+
+    _, club = await make_club(name="Takings Club", email=f"tk-{uuid.uuid4().hex[:6]}@example.com")
+    now = datetime(2026, 12, 11, 4, 0, tzinfo=timezone.utc)  # 09:30 IST
+    yesterday = datetime(2026, 12, 10, 6, 0, tzinfo=timezone.utc)
+    session.add(SubscriptionCharges(club_id=club.id, amount_paise=100000, razorpay_payment_id="pay_tk1", charged_at=yesterday))
+    session.add(PaymentRefunds(payment_log_id=uuid.uuid4(), razorpay_payment_id="pay_tk_r", kind="ticket", amount=150,
+                               reason="cancelled", created_at=yesterday))
+    await session.commit()
+    assert await watch.daily_takings(session, now)
+    row = await session.scalar(select(AdminNotifications).where(AdminNotifications.kind == "daily_takings"))
+    assert row.data["gross_paise"] == 100000 and row.data["refunds_paise"] == 15000 and row.data["net_paise"] == 85000
+    assert "refunds ₹150 · net ₹850" in row.body
