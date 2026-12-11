@@ -166,8 +166,17 @@ async def club_groups(session, items: list[dict], where: dict, user_id: Optional
     ids = [i["id"] for i in items]
     if college_id is not None and ids:
         orgs = dict((await session.execute(select(Clubs.id, Clubs.org_id).where(Clubs.id.in_(ids)))).all())
+    # Batch 23: whether the signed-in reader follows each club (one keyed read
+    # on the follow links for the page); null signed out.
+    following: set[int] = set()
+    if user_id is not None and ids:
+        from app.api.clubs.models import ClubUsersLink as F
+
+        following = set((await session.scalars(select(F.club_id).where(
+            F.user_id == user_id, F.club_id.in_(ids), F.is_following == True, F.is_deleted == False))).all())  # noqa: E712
     city = (where or {}).get("city")
     for item in items:
+        item["is_following"] = (item["id"] in following) if user_id is not None else None
         if college_id is not None and orgs.get(item["id"]) == college_id:
             item["group"], item["group_kind"] = f"At {college}", "college"
         elif city:

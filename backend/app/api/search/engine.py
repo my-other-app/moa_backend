@@ -214,6 +214,9 @@ async def discover_events(
     """discover.service.search_events's answer, the words found by
     Meilisearch; None when Postgres should answer (not usable, a cursor of
     its own, a failure)."""
+    if topic and "," in topic:
+        # Batch 23: several topics (ORed) are answered by Postgres.
+        return None
     from app.api.discover import service as discover
     from app.api.interests import topics as topic_refs
 

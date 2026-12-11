@@ -67,7 +67,8 @@ async def home(request: Request, session: SessionDep, user: OptionalAuth, backgr
 
 Q = Query(None, max_length=100)
 Category = Query(None, description="An event category id")
-Topic = Query(None, max_length=80, description="A topic's slug or id: events (or clubs) with any interest under it")
+Topic = Query(None, max_length=400, description="A topic's slug or id: events (or clubs) with any interest under it. "
+              "Events: several, comma-separated or repeated, match any of them (batch 23)")
 Interest = Query(None, le=2**31 - 1, description="An interest id; wins over `topic` when both are given")
 Kind = Query("any", alias="type")
 Price = Query("any")
@@ -114,6 +115,10 @@ async def events(
     that interest or any under that topic; a topic no live one has finds
     nothing. Beside `categories`, `topics`: every topic with what is on in it."""
     service.date_range(from_, to)  # a 422 before anything is looked up
+    # Batch 23: several topics, `topic=a,b` or `topic=a&topic=b`, any of them.
+    many = [t for t in request.query_params.getlist("topic") if t and t.strip()]
+    if len(many) > 1:
+        topic = ",".join(many)[:400]
     if page is not None and not after:
         offset = (page - 1) * limit
         if offset > service.MAX_OFFSET:

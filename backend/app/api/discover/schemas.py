@@ -116,6 +116,8 @@ class ClubCard(BaseModel):
     #: club) or "Around Kochi" (the list's place); `group_kind` college / around.
     group: Optional[str] = None
     group_kind: Optional[Literal["college", "around"]] = None
+    #: Batch 23: the signed-in reader follows this club (null signed out).
+    is_following: Optional[bool] = None
 
 
 class CategoryCount(BaseModel):

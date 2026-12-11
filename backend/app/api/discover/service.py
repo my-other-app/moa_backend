@@ -447,9 +447,14 @@ def picks(link, link_owner, owner, *, topic: Optional[str] = None, interest: Opt
     if interest is not None:
         return exists(select(link.id).where(link_owner == owner, link.interest_id == interest, link.is_deleted == False))  # noqa: E712
     if topic and topic.strip():
+        # Batch 23: "a,b" (or the router's repeated `topic`) is any of them.
+        refs = [t for t in dict.fromkeys(x.strip() for x in topic.split(",")) if t][:8]
+        if not refs:
+            return None
+        which = or_(*[Interests.category_id == _topic_id(t) for t in refs]) if len(refs) > 1 else Interests.category_id == _topic_id(refs[0])
         return exists(
             select(link.id).join(Interests, Interests.id == link.interest_id)
-            .where(link_owner == owner, link.is_deleted == False, Interests.is_deleted == False, Interests.category_id == _topic_id(topic))  # noqa: E712
+            .where(link_owner == owner, link.is_deleted == False, Interests.is_deleted == False, which)  # noqa: E712
         )
     return None
 
