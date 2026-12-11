@@ -28,7 +28,7 @@ DEFAULTS: dict = {
     "resolution_target_hours": 18,
     # Batch 25: how a new case finds its person (a topic's named person first):
     # the available member with the fewest unfinished cases, or round robin.
-    "assign": "fewest_open",
+    "assign": "round_robin",
 }
 ASSIGN_MODES = ("fewest_open", "round_robin")
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")

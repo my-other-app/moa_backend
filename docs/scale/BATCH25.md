@@ -59,10 +59,14 @@ Every field below is optional and additive. A client that ignores it keeps worki
   - Each item in `linked.organisations[]` adds `clubs_count` and `followers_count`: the clubs of that organisation, and the distinct people following any of them. One grouped read.
 - **Team reports**: `support.resolved` counts cases resolved in the range. `leads.won_value_inr` is the value of leads won in the range.
 - **Desk settings**:
-  - `assign` takes `fewest_open` (the default) or `round_robin`. Anything else returns 422.
-  - `fewest_open` picks the available member with the fewest unfinished cases (new/open/waiting). Ties go to whoever was given work longest ago.
-  - `round_robin` is the previous behaviour.
-  - **Note:** the default changes current behaviour from round robin to fewest open.
+  - `assign` takes `round_robin` (the default, today's behaviour, so a deploy changes nothing) or `fewest_open`. Anything else returns 422.
+  - `fewest_open` picks the available member with the fewest unfinished cases (new/open/waiting). Ties go to whoever was given work longest ago. Admins switch to it in desk settings.
+
+## Follow-ups (coordinator, after the batch)
+
+- Desk `assign` default set to `round_robin` (owner decision).
+- `test_cov_sweeps`: the admin alerts loop (`admin_alerts.watch.watch_loop`, lock `ADMIN_WATCH`) now has its row in `LOOPS`, so its pass is tested under its lock. It passes.
+- **Not done (stopped by the owner):** `/discover/home` with a place runs 33 statements against the test's cap of 32. This was already failing before batch 24. The count is flat and does not grow with events. Candidates to batch: the three "near you" clubs queries (one per radius step), or the category reads, which run 4 to 5 times per request.
 
 ## App
 

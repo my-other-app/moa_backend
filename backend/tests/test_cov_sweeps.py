@@ -245,6 +245,10 @@ LOOPS = [
     # Club balances: sources posted, the day's payout run when due (batch 7).
     Loop("club balances", "app.api.club_balance.service", "loop", lock_keys.CLUB_BALANCE_SYNC, [("app.api.club_balance.service", "sync")],
          runs=("club_balance.sync",)),
+    # Admin alerts nothing else raises: stuck jobs, failing webhooks, yesterday's takings, every five minutes (batch 20).
+    Loop("admin alerts", "app.api.admin_alerts.watch", "watch_loop", lock_keys.ADMIN_WATCH,
+         [("app.api.admin_alerts.watch", "stuck_jobs"), ("app.api.admin_alerts.watch", "failing_webhooks"),
+          ("app.api.admin_alerts.watch", "daily_takings")]),
     Loop("popularity", "app.api.discover.counters", "check_loop", lock_keys.DISCOVER_POPULARITY, [("app.api.discover.popularity", "refresh")]),
     Loop("counters", "app.api.discover.counters", "check_loop", lock_keys.DISCOVER_COUNTERS,
          [("app.api.discover.counters", "reconcile"), ("app.api.discover.counters", "reconcile_more")], runs=("counters", "counters-posts")),

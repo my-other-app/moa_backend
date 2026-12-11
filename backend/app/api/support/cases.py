@@ -150,14 +150,14 @@ async def topic_row(session, key: Optional[str], *, required: bool = True) -> Op
 
 async def assignee_for(session, topic: Optional[SupportTopics], now: datetime, desk: Optional[dict] = None) -> Optional[int]:
     """The topic's named person when available, else by the desk's `assign`
-    (batch 25): the available member with the fewest unfinished cases
-    (default), or round robin."""
+    (batch 25): round robin (the default, as before), or the available
+    member with the fewest unfinished cases."""
     if topic is not None and topic.assign == "person" and await teams.is_available(session, SUPPORT, topic.assignee_id, now):
         return topic.assignee_id
     mode = (desk or await hours.get(session)).get("assign")
-    if mode == "round_robin":
-        return await teams.next_member(session, SUPPORT, now)
-    return await teams.fewest_open(session, SUPPORT, now)
+    if mode == "fewest_open":
+        return await teams.fewest_open(session, SUPPORT, now)
+    return await teams.next_member(session, SUPPORT, now)
 
 
 def _clean_links(links: Optional[dict]) -> dict:

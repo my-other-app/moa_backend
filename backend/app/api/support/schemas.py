@@ -101,7 +101,7 @@ class DeskSettingsIn(_In):
     retention_days: Optional[int] = None
     first_reply_target_hours: Optional[float] = None
     resolution_target_hours: Optional[float] = None
-    #: Batch 25: fewest_open (default) or round_robin.
+    #: Batch 25: round_robin (default, as before) or fewest_open.
     assign: Optional[Literal["fewest_open", "round_robin"]] = None
 
 

@@ -295,7 +295,7 @@ async def test_desk_assignment_follows_the_setting(client, session, desk):
     from app.api.support.models import SupportCases
 
     r = await client.get(f"{API}/admin/support/settings", headers=desk.h["owner"])
-    assert r.json()["assign"] == "fewest_open"
+    assert r.json()["assign"] == "round_robin"
     bad = await client.put(f"{API}/admin/support/settings", json={"assign": "random"}, headers=desk.h["owner"])
     assert bad.status_code == 422
     # The first support member has two cases open; the second was given work a moment ago.
@@ -312,18 +312,25 @@ async def test_desk_assignment_follows_the_setting(client, session, desk):
     members[busy].last_assigned_at = NOW - timedelta(days=2)
     members[idle].last_assigned_at = NOW
     await session.commit()
-    assert await teams.fewest_open(session, "support") == idle
-    await session.commit()
-    # Round robin goes by who was given work longest ago, whatever their load.
-    members[busy].last_assigned_at = NOW - timedelta(days=2)
-    await session.commit()
-    r = await client.put(f"{API}/admin/support/settings", json={"assign": "round_robin"}, headers=desk.h["owner"])
-    assert r.status_code == 200 and r.json()["assign"] == "round_robin"
+    # The default, round robin, goes by who was given work longest ago, whatever their load.
     made = await ask(client, email="rr-b25@example.org")
     assert made.status_code in (200, 201), made.text
     case = await session.scalar(select(SupportCases).order_by(SupportCases.id.desc()).limit(1))
     await session.refresh(case)
     assert case.assignee_id == busy
+    # Switched to fewest open, the next goes to the one with less work, though
+    # round robin would have chosen the busy one again.
+    for m in (await session.scalars(select(AdminTeamMembers).where(AdminTeamMembers.team == "support"))).all():
+        await session.refresh(m)
+        m.last_assigned_at = NOW + timedelta(minutes=5) if m.user_id == idle else NOW - timedelta(days=3)
+    await session.commit()
+    r = await client.put(f"{API}/admin/support/settings", json={"assign": "fewest_open"}, headers=desk.h["owner"])
+    assert r.status_code == 200 and r.json()["assign"] == "fewest_open"
+    made = await ask(client, email="fo-b25@example.org")
+    assert made.status_code in (200, 201), made.text
+    case = await session.scalar(select(SupportCases).order_by(SupportCases.id.desc()).limit(1))
+    await session.refresh(case)
+    assert case.assignee_id == idle
 
 
 # ─── App ───────────────────────────────────────────────────────────────
