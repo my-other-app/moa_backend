@@ -348,8 +348,14 @@ async def test_the_watch_raises_each_alert_once(session, make_club, make_user, m
     done = await watch.run(session, now)
     assert done["job_stuck"] == 1 and done["webhook_failing"] == 1
     again = await watch.run(session, now + timedelta(minutes=5))
-    assert again == {"job_stuck": 0, "webhook_failing": 0, "daily_takings": False}
-    rows = {r.kind: r for r in (await session.scalars(select(AdminNotifications))).all()}
+    # (The first pass's own mail jobs, queued at the real clock, can look old
+    # to this fixed `now`; only the repeats matter here.)
+    assert again["webhook_failing"] == 0 and again["daily_takings"] is False
+    said = (await session.scalars(select(AdminNotifications).where(AdminNotifications.kind == "job_stuck"))).all()
+    assert [a.data["job_id"] for a in said].count(stuck.id) == 1
+    assert fresh.id not in [a.data["job_id"] for a in said]
+    rows = {r.kind: r for r in (await session.scalars(select(AdminNotifications).order_by(AdminNotifications.id))).all()
+            if r.kind != "job_stuck" or r.data["job_id"] == stuck.id}
     assert rows["job_stuck"].title.endswith("has been stuck for 40 minutes") and rows["job_stuck"].data["job_id"] == stuck.id
     assert rows["webhook_failing"].title == "Webhooks to hooks.example.com are failing" and rows["webhook_failing"].club_id == club.id
     assert done["daily_takings"] is True
