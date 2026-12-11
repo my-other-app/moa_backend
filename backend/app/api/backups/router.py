@@ -1,5 +1,6 @@
 from fastapi import APIRouter, Request
 from fastapi.responses import FileResponse
+from pydantic import BaseModel, Field
 
 from app.api.audit import service as audit
 from app.core.auth.permissions import ExportDataAuth
@@ -21,6 +22,11 @@ class BackupOut(CustomBaseModel):
     offsite_error: str | None = None
     # Kept by the nightly prune and refused by DELETE until unpinned.
     pinned: bool = False
+    # Batch 22 (S7): the admin's label, who took it (null: the nightly run),
+    # and when the prune will remove it (null: pinned, or no age limit).
+    label: str | None = None
+    created_by: dict | None = None
+    expires_at: str | None = None
 
 
 class NightlyOut(CustomBaseModel):
@@ -44,6 +50,12 @@ class BackupListOut(CustomBaseModel):
     # The scheduled 03:00 IST run (scripts/backup.py); state "never" until it
     # has run once with this version.
     nightly: NightlyOut | None = None
+    # Batch 22 (S7): APP_BACKUP_KEEP_DAYS; null when snapshots are not pruned by age.
+    keep_days: int | None = None
+
+
+class BackupIn(BaseModel):
+    label: str | None = Field(None, max_length=120)
 
 
 def _out(backup: service.Backup, copy: service.OffsiteResult | None = None) -> BackupOut:
@@ -54,6 +66,9 @@ def _out(backup: service.Backup, copy: service.OffsiteResult | None = None) -> B
         offsite_key=copy.key if copy else None,
         offsite_error=copy.error if copy else None,
         pinned=backup.pinned,
+        label=backup.label,
+        created_by=backup.created_by,
+        expires_at=(lambda at: at.isoformat() if at else None)(service.expires_at(backup)),
     )
 
 
@@ -64,6 +79,7 @@ async def list_backups(admin: ExportDataAuth) -> BackupListOut:
         directory=str(service.backup_dir()),
         is_offsite=offsite.enabled(),
         nightly=NightlyOut(**service.nightly_status()),
+        keep_days=service.keep_days(),
     )
 
 
@@ -72,12 +88,17 @@ async def list_backups(admin: ExportDataAuth) -> BackupListOut:
 # several at once.
 @limiter.limit("3/hour")
 async def create_backup(
-    request: Request, session: SessionDep, admin: ExportDataAuth
+    request: Request, session: SessionDep, admin: ExportDataAuth, body: BackupIn | None = None,
 ) -> BackupOut:
     backup = await service.create_backup()
+    label = " ".join(((body.label if body else None) or "").split()) or None
+    service.write_meta(backup.name, label=label,
+                       created_by={"id": admin.id, "name": getattr(admin, "full_name", None) or getattr(admin, "email", None)})
+    backup.label = label
+    backup.created_by = service.read_meta(backup.name).get("created_by")
     copy = await service.copy_offsite(backup)
     await audit.record(session, actor=admin, entity_type="backup", action="backup.create",
-        entity_id=backup.name,
+        entity_id=backup.name, details={"label": label},
         request=request,
     )
     await session.commit()

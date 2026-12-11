@@ -85,6 +85,8 @@ class SpeakerProfiles(AbstractSQLModel, TimestampsMixin):
         sa.Index("ux_speaker_profiles_claimed_by", "claimed_by_user_id", unique=True, postgresql_where=sa.text("claimed_by_user_id IS NOT NULL")),
         sa.Index("ix_speaker_profiles_name_key", "name_key"),
         sa.Index("ix_speaker_profiles_club", "created_by_club_id"),
+        # Batch 22 (SPL1): the list's "Any city" choices.
+        sa.Index("ix_speaker_profiles_city", "city", postgresql_where=sa.text("deleted_at IS NULL AND city IS NOT NULL")),
         # The Trash list (migration b3_trash_badges_speakers).
         sa.Index("ix_speaker_profiles_trash", sa.text("deleted_at DESC"), sa.text("id DESC"), postgresql_where=sa.text("deleted_at IS NOT NULL")),
         # The picker's and the admin's name search (pg_trgm: LIKE '%…%' and `%`), on the matching key.

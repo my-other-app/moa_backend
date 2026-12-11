@@ -41,13 +41,21 @@ def _say(line: str) -> None:
     print(offsite.scrub(line), flush=True)
 
 
-def prune(keep: int) -> list[str]:
-    """Delete all but the newest `keep` dumps in BACKUP_DIR; the names gone."""
-    if keep <= 0:
+def prune(keep: int, keep_days: int | None = None) -> list[str]:
+    """Delete all but the newest `keep` dumps in BACKUP_DIR, and (batch 22)
+    any older than `keep_days` (APP_BACKUP_KEEP_DAYS); the names gone. The
+    newest dump and pinned ones always stay."""
+    from datetime import datetime, timedelta, timezone
+
+    keep_days = (settings.BACKUP_KEEP_DAYS if keep_days is None else keep_days) or 0
+    if keep <= 0 and keep_days <= 0:
         return []
+    cutoff = datetime.now(timezone.utc) - timedelta(days=keep_days) if keep_days > 0 else None
     gone = []
-    for backup in service.list_backups()[keep:]:
-        if backup.pinned:
+    for i, backup in enumerate(service.list_backups()):
+        over_count = keep > 0 and i >= keep
+        too_old = cutoff is not None and i > 0 and backup.created_at < cutoff
+        if backup.pinned or not (over_count or too_old):
             continue
         try:
             (service.backup_dir() / backup.name).unlink()

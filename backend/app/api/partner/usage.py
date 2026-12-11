@@ -81,6 +81,16 @@ async def by_day(session, *, club_id: Optional[int] = None, days: int = 30) -> l
     return out
 
 
+async def previous_requests(session, *, club_id: Optional[int] = None, days: int = 30) -> int:
+    """Batch 22 (S6): the requests of the `days` days before the window."""
+    end = today() - timedelta(days=days - 1)
+    U = PartnerUsageDaily
+    q = select(func.coalesce(func.sum(U.requests), 0)).where(U.day >= end - timedelta(days=days), U.day < end)
+    if club_id is not None:
+        q = q.where(U.club_id == club_id)
+    return int(await session.scalar(q) or 0)
+
+
 async def by_client(session, *, club_id: Optional[int] = None, days: int = 30) -> list[dict]:
     since = today() - timedelta(days=days - 1)
     U = PartnerUsageDaily

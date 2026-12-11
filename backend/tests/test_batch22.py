@@ -136,3 +136,148 @@ async def test_the_ledger_mrr_at_a_moment(session, make_club):
     assert await revenue.ledger_mrr_at(session, at - timedelta(days=400)) == 0
     series = {row["month"]: row for row in await revenue.series(session, 3, datetime(2026, 12, 1, tzinfo=timezone.utc))}
     assert series["2026-11"]["credits_paise"] == 40000 and series["2026-12"]["credits_paise"] == 0
+
+
+# ─── 3. Admin additions ──────────────────────────────────────────────────
+
+
+async def test_a_settings_change_keeps_its_note(client, make_admin, mint_token):
+    from tests.conftest import auth_header
+
+    owner = await make_admin(email=f"set-note-{uuid.uuid4().hex[:6]}@example.com", role="owner")
+    h = auth_header(await mint_token(owner))
+    body = (await client.get(f"{API}/admin/settings", headers=h)).json()
+    spec = next(s for s in body["settings"] if s["kind"] == "bool")
+    r = await client.put(f"{API}/admin/settings/{spec['key']}", json={"value": not spec["value"], "note": "  Starter   now supports tickets "},
+                         headers=h)
+    assert r.status_code == 200, r.text
+    r = await client.delete(f"{API}/admin/settings/{spec['key']}", params={"note": "Back to normal"}, headers=h)
+    assert r.status_code == 200, r.text
+    history = (await client.get(f"{API}/admin/settings", headers=h)).json()["history"]
+    assert [x["note"] for x in history[:2]] == ["Back to normal", "Starter now supports tickets"]
+
+
+async def test_trash_how_reason_and_delete_for_good(client, session, make_admin, mint_token, make_club, make_event):
+    from app.api.clubs.models import Clubs
+    from tests.conftest import auth_header
+
+    owner = await make_admin(email=f"purge-owner-{uuid.uuid4().hex[:6]}@example.com", role="owner")
+    h = auth_header(await mint_token(owner))
+    _, applied = await make_club(name="Rejected Applicant", email=f"rej-{uuid.uuid4().hex[:6]}@example.com", is_verified=False)
+    user_b, busy = await make_club(name="Busy Club", email=f"busy-{uuid.uuid4().hex[:6]}@example.com")
+    await make_event(club=busy, created_by=user_b)
+    await session.commit()
+    r = await client.post(f"{API}/clubs/{applied.id}/reject", json={"reason": "not a student club"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert (await client.delete(f"{API}/clubs/admin/{busy.id}", headers=h)).status_code == 200
+
+    got = (await client.get(f"{API}/admin/trash/deleted-by", params={"kind": "club", "ids": f"{applied.id},{busy.id}"},
+                            headers=h)).json()["items"]
+    by_id = {x["id"]: x for x in got}
+    assert by_id[applied.id]["how"] == "rejected" and by_id[applied.id]["reason"] == "not a student club"
+    assert by_id[busy.id]["how"] == "deleted" and by_id[busy.id]["reason"] is None
+
+    # A reason is required; a non-owner is refused; a live club isn't in the Trash.
+    assert (await client.delete(f"{API}/admin/trash/club/{busy.id}", headers=h)).status_code == 422
+    viewer = await make_admin(email=f"purge-viewer-{uuid.uuid4().hex[:6]}@example.com", role="support")
+    assert (await client.delete(f"{API}/admin/trash/club/{busy.id}", params={"reason": "spam"},
+                                headers=auth_header(await mint_token(viewer)))).status_code == 403
+    assert (await client.delete(f"{API}/admin/trash/planet/1", params={"reason": "spam"}, headers=h)).status_code == 404
+    # The busy club still has its event: refused, nothing removed.
+    r = await client.delete(f"{API}/admin/trash/club/{busy.id}", params={"reason": "duplicate account"}, headers=h)
+    assert r.status_code == 409 and r.json()["error_code"] == "STILL_REFERENCED", r.text
+    assert "events" in r.json()["errors"]["tables"]
+    # The applicant had nothing: gone for good, and logged with the reason.
+    r = await client.request("DELETE", f"{API}/admin/trash/club/{applied.id}", json={"reason": "spam application"}, headers=h)
+    assert r.status_code == 200, r.text
+    assert r.json()["removed_for_good_at"]
+    assert await session.scalar(select(Clubs.id).where(Clubs.id == applied.id).execution_options(include_deleted=True)) is None
+    again = (await client.get(f"{API}/admin/trash/deleted-by", params={"kind": "club", "ids": f"{applied.id}"}, headers=h)).json()
+    assert again["items"][0]["removed_for_good_at"]
+    assert (await client.delete(f"{API}/admin/trash/club/{applied.id}", params={"reason": "again"}, headers=h)).status_code == 404
+
+
+async def test_integrations_figures(client, session, make_admin, mint_token, make_club):
+    from app.api.partner import usage
+    from app.api.partner.models import PartnerAllocations, PartnerUsageDaily
+    from app.api.webhooks_out.models import WebhookEndpoints
+    from tests.conftest import auth_header
+
+    _, club = await make_club(name="API Club", email=f"api-{uuid.uuid4().hex[:6]}@example.com")
+    session.add(PartnerAllocations(club_id=club.id, enabled=True))
+    today = usage.today()
+    for ago, n in ((0, 600), (5, 1000), (40, 700), (59, 300), (61, 5000)):
+        session.add(PartnerUsageDaily(day=today - timedelta(days=ago), client_id=f"k{ago}", club_id=club.id, client_type="key",
+                                      requests=n))
+    session.add(WebhookEndpoints(club_id=club.id, url="https://hooks.example.com/x", secret_enc="x", enabled=True,
+                                 failing_since=datetime.now(timezone.utc) - timedelta(hours=3)))
+    await session.commit()
+    h = auth_header(await mint_token(await make_admin(email=f"int-{uuid.uuid4().hex[:6]}@example.com", role="owner")))
+    row = next(c for c in (await client.get(f"{API}/admin/integrations/clubs", headers=h)).json()["clubs"] if c["club"]["id"] == club.id)
+    assert row["since"] and row["requests_30d"] == 1600 and row["webhook_failing"] is True
+    assert row["requests_per_min"] > 0
+    used = (await client.get(f"{API}/admin/integrations/usage", params={"days": 30}, headers=h)).json()
+    assert used["previous_requests"] == 1000
+
+
+async def test_backups_label_author_and_expiry(client, make_admin, mint_token, tmp_path, monkeypatch):
+    from app.api.backups import service
+    from tests.conftest import auth_header
+
+    monkeypatch.setattr(service.settings, "BACKUP_DIR", str(tmp_path), raising=False)
+    monkeypatch.setattr(service.settings, "BACKUP_KEEP_DAYS", 30, raising=False)
+    name = "backup-20261201-182000.dump"
+
+    async def fake_create():
+        (tmp_path / name).write_bytes(b"x" * 10)
+        return service.Backup(name=name, size_bytes=10, created_at=datetime.now(timezone.utc))
+
+    async def no_copy(backup, **_):
+        return None
+
+    monkeypatch.setattr(service, "create_backup", fake_create)
+    monkeypatch.setattr(service, "copy_offsite", no_copy)
+    owner = await make_admin(email=f"bk-{uuid.uuid4().hex[:6]}@example.com", role="owner")
+    h = auth_header(await mint_token(owner))
+    made = await client.post(f"{API}/admin/backups", json={"label": "Before plan price change"}, headers=h)
+    assert made.status_code == 200, made.text
+    assert made.json()["label"] == "Before plan price change" and made.json()["created_by"]["id"] == owner.id
+    listed = (await client.get(f"{API}/admin/backups", headers=h)).json()
+    assert listed["keep_days"] == 30
+    item = listed["items"][0]
+    assert item["label"] == "Before plan price change" and item["expires_at"]
+    assert (await client.post(f"{API}/admin/backups/{name}/pin", headers=h)).json()["expires_at"] is None
+
+
+async def test_backup_prune_by_age_keeps_the_newest_and_pinned(tmp_path, monkeypatch):
+    import os
+
+    from app.api.backups import service
+    from scripts import backup as script
+
+    monkeypatch.setattr(service.settings, "BACKUP_DIR", str(tmp_path), raising=False)
+    now = time.time()
+    names = []
+    for i, days in enumerate((50, 40, 35)):
+        name = f"backup-2026010{i + 1}-000000.dump"
+        (tmp_path / name).write_bytes(b"x")
+        os.utime(tmp_path / name, (now - days * 86400, now - days * 86400))
+        names.append(name)
+    (tmp_path / f".{names[1]}.pin").touch()
+    gone = script.prune(0, keep_days=30)
+    assert gone == [names[0]]
+
+
+async def test_speaker_list_cities(client, session, make_admin, mint_token):
+    from app.api.speakers.models import SpeakerProfiles
+    from tests.conftest import auth_header
+
+    for i, city in enumerate(("Kochi", "Kochi", " Trivandrum ", "Kozhikode", None)):
+        session.add(SpeakerProfiles(slug=f"cities-{uuid.uuid4().hex[:6]}", name=f"Speaker {i}", name_key=f"speaker {i}", city=city))
+    session.add(SpeakerProfiles(slug=f"cities-{uuid.uuid4().hex[:6]}", name="Gone", name_key="gone", city="Mumbai",
+                                deleted_at=datetime.now(timezone.utc)))
+    await session.commit()
+    h = auth_header(await mint_token(await make_admin(email=f"spk-{uuid.uuid4().hex[:6]}@example.com", role="owner")))
+    first = (await client.get(f"{API}/admin/speakers", params={"page_size": 2}, headers=h)).json()
+    assert first["cities"] == ["Kochi", "Kozhikode", "Trivandrum"]
+    assert "cities" not in (await client.get(f"{API}/admin/speakers", params={"page": 2, "page_size": 2}, headers=h)).json()

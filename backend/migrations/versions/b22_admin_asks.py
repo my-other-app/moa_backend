@@ -1,6 +1,7 @@
 """Batch 22: the columns behind the last admin, app and club asks.
 
 - payment_disputes.card_last4 (nullable): M5's card, from the webhook.
+- ix_speaker_profiles_city (CONCURRENTLY): SPL1's "Any city" choices.
 
 Every new column is nullable or has a constant default: a catalogue change
 only (PostgreSQL 11+), no rewrite. Foreign keys are added NOT VALID, then
@@ -25,7 +26,9 @@ COLUMNS = (
 FKS = ()
 
 #: (name, CREATE INDEX body after "ON")
-INDEXES = ()
+INDEXES = (
+    ("ix_speaker_profiles_city", "speaker_profiles (city) WHERE deleted_at IS NULL AND city IS NOT NULL"),
+)
 
 
 def upgrade() -> None:

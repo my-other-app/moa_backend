@@ -4,10 +4,10 @@ the owner-only capability); every admin may read them."""
 from __future__ import annotations
 
 from datetime import datetime, timezone
-from typing import Any
+from typing import Any, Optional
 
-from fastapi import APIRouter, Request, Response
-from pydantic import BaseModel
+from fastapi import APIRouter, Query, Request, Response
+from pydantic import BaseModel, Field
 from sqlalchemy import select
 
 from app.api.admin_ops import runtime, two_factor
@@ -33,6 +33,21 @@ HISTORY = 30
 
 class SettingIn(BaseModel):
     value: Any = None
+    #: Batch 22 (S4): why it changed ("Starter now supports tickets"), kept
+    #: in the audit entry and shown in the recent changes.
+    note: Optional[str] = Field(None, max_length=200)
+
+
+def _note(raw: Optional[str]) -> Optional[str]:
+    text = " ".join((raw or "").split())
+    return text[:200] or None
+
+
+def _details(before, after, note: Optional[str]) -> dict:
+    out = {"from": before, "to": after}
+    if _note(note):
+        out["note"] = _note(note)
+    return out
 
 
 def _iso(at: datetime | None) -> str | None:
@@ -95,6 +110,7 @@ async def _history(session) -> list[dict]:
         "actor": r.actor_name or r.actor_email,
         "from": (r.details or {}).get("from"),
         "to": (r.details or {}).get("to"),
+        "note": (r.details or {}).get("note"),
     } for r in rows]
 
 
@@ -142,7 +158,8 @@ async def update_setting(key: str, body: SettingIn, session: SessionDep, user: M
         await runtime.write(session, runtime.GRACE_STARTED_AT, datetime.now(timezone.utc).isoformat(), actor_id=user.id)
     await audit.record(
         session, actor=user, action="platform_setting.update", entity_type="platform_setting", entity_id=key,
-        summary=f"Set {spec.label} to {value!r}"[:255], details={"from": before, "to": value}, request=request,
+        summary=f"Set {spec.label} to {value!r}"[:255], details=_details(before, value, body.note),
+        request=request,
     )
     await session.commit()
     await runtime.load(session)
@@ -152,7 +169,8 @@ async def update_setting(key: str, body: SettingIn, session: SessionDep, user: M
 
 
 @router.delete("/{key}", summary="Put a runtime setting back to the server's own value (owner)")
-async def reset_setting(key: str, session: SessionDep, user: ManageAdminsAuth, request: Request) -> dict:
+async def reset_setting(key: str, session: SessionDep, user: ManageAdminsAuth, request: Request,
+                        note: Optional[str] = Query(None, max_length=200, description="Batch 22 (S4): why")) -> dict:
     spec = _spec(key)
     before = await _current(session, spec)
     await runtime.remove(session, key)
@@ -161,7 +179,7 @@ async def reset_setting(key: str, session: SessionDep, user: ManageAdminsAuth, r
         await runtime.write(session, runtime.GRACE_STARTED_AT, datetime.now(timezone.utc).isoformat(), actor_id=user.id)
     await audit.record(
         session, actor=user, action="platform_setting.reset", entity_type="platform_setting", entity_id=key,
-        summary=f"Put {spec.label} back to the server's value"[:255], details={"from": before, "to": after}, request=request,
+        summary=f"Put {spec.label} back to the server's value"[:255], details=_details(before, after, note), request=request,
     )
     await session.commit()
     await runtime.load(session)

@@ -345,20 +345,65 @@ async def trash_deleted_by(session: SessionDep, user: AdminAuth,
         from app.response import CustomHTTPException
 
         raise CustomHTTPException(422, message="ids is a comma list of numbers", error_code="BAD_IDS")
-    action = {"club": "club.delete", "event": "event.delete", "org": "org.delete"}[kind]
+    # Batch 22: a club turned down (club.reject) is in the Trash too: `how`
+    # says which, and `reason` is the reason the admin gave.
+    actions = {"club": ("club.delete", "club.reject"), "event": ("event.delete",), "org": ("org.delete",)}[kind]
+    how_of = {"club.delete": "deleted", "club.reject": "rejected", "event.delete": "deleted", "org.delete": "deleted"}
+    keys = [str(i) for i in wanted]
     rows = (await session.execute(
-        sa.select(A.entity_id, A.actor_id, A.actor_name, A.actor_email, A.created_at)
-        .where(A.entity_type == kind, A.entity_id.in_([str(i) for i in wanted]), A.action == action)
+        sa.select(A.entity_id, A.actor_id, A.actor_name, A.actor_email, A.created_at, A.action, A.details)
+        .where(A.entity_type == kind, A.entity_id.in_(keys), A.action.in_(actions))
         .distinct(A.entity_id).order_by(A.entity_id, A.created_at.desc())
     )).all() if wanted else []
     found = {r.entity_id: r for r in rows}
-    return {"kind": kind, "items": [{
-        "id": i,
-        "deleted_by": ({"id": found[str(i)].actor_id, "name": found[str(i)].actor_name or found[str(i)].actor_email}
-                       if str(i) in found else None),
-        "deleted_at": found[str(i)].created_at.isoformat() if str(i) in found and found[str(i)].created_at else None,
-        "removed_for_good_at": None,
-    } for i in wanted]}
+    purged = dict((await session.execute(
+        sa.select(A.entity_id, A.created_at)
+        .where(A.entity_type == kind, A.entity_id.in_(keys), A.action == f"{kind}.purge")
+        .distinct(A.entity_id).order_by(A.entity_id, A.created_at.desc())
+    )).all()) if wanted else {}
+
+    def one(i: int) -> dict:
+        r = found.get(str(i))
+        gone = purged.get(str(i))
+        return {
+            "id": i,
+            "deleted_by": {"id": r.actor_id, "name": r.actor_name or r.actor_email} if r else None,
+            "deleted_at": r.created_at.isoformat() if r and r.created_at else None,
+            # When it was deleted for good (DELETE /admin/trash/{kind}/{id}); null while it is in the Trash.
+            "removed_for_good_at": gone.isoformat() if gone else None,
+            "how": how_of.get(r.action) if r else None,
+            "reason": ((r.details or {}).get("reason") if r else None),
+        }
+
+    return {"kind": kind, "items": [one(i) for i in wanted]}
+
+
+class PurgeIn(BaseModel):
+    reason: str = Field(..., min_length=3, max_length=300)
+
+
+@router.delete("/trash/{kind}/{item_id}", summary="Delete a Trash item for good (owner; a reason; refused while referenced)")
+async def trash_purge(kind: str, item_id: int, request: Request, session: SessionDep, user: DestroyAuth,
+                      body: Optional[PurgeIn] = None,
+                      reason: Optional[str] = Query(None, min_length=3, max_length=300)) -> dict:
+    """Batch 22 (S5). `kind` is club, event, org or speaker. The reason may
+    come in the body (`{"reason": …}`) or as `?reason=`. 404 NOT_IN_TRASH
+    for a live item; 409 STILL_REFERENCED, naming the tables, while other
+    records point at it. Logged as `{kind}.purge` with the reason."""
+    from app.api.admin_console import trash
+    from app.core.auth.permissions import MANAGE_ADMINS, can
+    from app.response import CustomHTTPException
+
+    if kind not in trash.PURGE_KINDS:
+        raise CustomHTTPException(404, message="Nothing of that kind is in the Trash.", error_code="UNKNOWN_KIND")
+    if not can(user, MANAGE_ADMINS):
+        raise CustomHTTPException(403, message="Only an owner can delete for good.", error_code="OWNER_ONLY")
+    why = " ".join(((body.reason if body else None) or reason or "").split())
+    if len(why) < 3:
+        raise CustomHTTPException(422, message="Say why it is being deleted for good.", error_code="REASON_REQUIRED")
+    out = await trash.purge(session, user, kind, item_id, why, request)
+    await session.commit()
+    return out
 
 
 @router.get("/trash/badges", summary="Badges in the Trash, newest first, with who deleted them (keyset)")

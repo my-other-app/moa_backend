@@ -158,6 +158,9 @@ class AppConfig(BaseSettings):
     # How many dumps scripts/backup.py leaves in BACKUP_DIR (the newest),
     # deleting older ones only after a good off-site upload. 0 keeps every one.
     BACKUP_KEEP_LOCAL: int = 0
+    # Batch 22 (S7): also delete local dumps older than this many days (the
+    # newest is always kept; pinned ones too). 0: no age limit.
+    BACKUP_KEEP_DAYS: int = 0
 
     # The media bucket: posters, logos, photos, tickets, certificates, the
     # designer's uploads, mailbox files (app/core/storage/clients.py).

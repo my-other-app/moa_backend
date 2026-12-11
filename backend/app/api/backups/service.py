@@ -42,6 +42,9 @@ class Backup:
     size_bytes: int
     created_at: datetime
     pinned: bool = False
+    #: Batch 22 (S7): the admin's words for it, and who took it (None: the nightly run).
+    label: Optional[str] = None
+    created_by: Optional[dict] = None
 
 
 def backup_dir() -> Path:
@@ -83,6 +86,7 @@ def list_backups() -> list[Backup]:
                 size_bytes=stat.st_size,
                 created_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
                 pinned=_pin_path(path.name).exists(),
+                **read_meta(path.name),
             )
         )
     # Newest first: the one you just took is the one you want.
@@ -186,6 +190,59 @@ def delete_backup(name: str) -> None:
             error_code="BACKUP_PINNED",
         )
     path.unlink()
+    _meta_path(name).unlink(missing_ok=True)
+
+
+# --- Label and author (batch 22, S7) ------------------------------------------
+# Kept the way the pin is: a hidden sidecar (".{name}.meta.json") beside the
+# dump, so it needs no table and survives a restore of the database it copies.
+
+
+def _meta_path(name: str) -> Path:
+    return backup_dir() / f".{name}.meta.json"
+
+
+def write_meta(name: str, *, label: Optional[str], created_by: Optional[dict]) -> None:
+    import json
+
+    data = {"label": label or None, "created_by": created_by or None}
+    try:
+        _meta_path(name).write_text(json.dumps(data))
+    except OSError as error:  # never fails the snapshot itself
+        logger.warning("backup meta for %s not written: %s", name, error)
+
+
+def read_meta(name: str) -> dict:
+    import json
+
+    try:
+        data = json.loads(_meta_path(name).read_text())
+    except (OSError, ValueError):
+        return {}
+    if not isinstance(data, dict):
+        return {}
+    label = data.get("label")
+    by = data.get("created_by")
+    return {"label": str(label)[:120] if label else None,
+            "created_by": {"id": by.get("id"), "name": by.get("name")} if isinstance(by, dict) else None}
+
+
+def keep_days() -> Optional[int]:
+    """Batch 22 (S7): how many days a snapshot is kept (APP_BACKUP_KEEP_DAYS);
+    None when snapshots are not pruned by age."""
+    days = int(getattr(settings, "BACKUP_KEEP_DAYS", 0) or 0)
+    return days if days > 0 else None
+
+
+def expires_at(backup: "Backup") -> Optional[datetime]:
+    """When the nightly prune will remove it: never while pinned or with no
+    age limit."""
+    from datetime import timedelta
+
+    days = keep_days()
+    if days is None or backup.pinned:
+        return None
+    return backup.created_at + timedelta(days=days)
 
 
 # --- Pins -------------------------------------------------------------------
@@ -212,6 +269,7 @@ def set_pin(name: str, pinned: bool) -> Backup:
         size_bytes=stat.st_size,
         created_at=datetime.fromtimestamp(stat.st_mtime, tz=timezone.utc),
         pinned=pinned,
+        **read_meta(name),
     )
 
 

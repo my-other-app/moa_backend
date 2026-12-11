@@ -27,6 +27,7 @@ The webhook health routes are app/api/webhooks_out's, under /admin/integrations/
 """
 from __future__ import annotations
 
+from datetime import timedelta
 from typing import Optional
 
 from fastapi import APIRouter, Query, Request
@@ -85,7 +86,8 @@ class DocsLinkIn(BaseModel):
     label: Optional[str] = Field(None, max_length=docs_links.MAX_LABEL)
 
 
-def _alloc_out(club, alloc_row, *, live_keys: int = 0) -> dict:
+def _alloc_out(club, alloc_row, *, live_keys: int = 0, extra: Optional[dict] = None) -> dict:
+    extra = extra or {}
     return {
         "club": {"id": club.id, "name": club.name, "slug": club.slug, "verified": bool(club.is_verified)},
         "enabled": bool(alloc_row.enabled) if alloc_row else False,
@@ -96,7 +98,41 @@ def _alloc_out(club, alloc_row, *, live_keys: int = 0) -> dict:
         "source": alloc_row.source if alloc_row else None,
         "updated_at": alloc_row.updated_at.isoformat() if alloc_row and alloc_row.updated_at else None,
         "live_keys": live_keys,
+        # Batch 22 (S6): when access was first allocated; the API's pace today
+        # (requests today over the minutes since midnight in India); the last
+        # 30 days' requests; whether a webhook endpoint of the club's is failing.
+        "since": alloc_row.created_at.isoformat() if alloc_row and alloc_row.created_at else None,
+        "requests_per_min": extra.get("requests_per_min", 0),
+        "requests_30d": extra.get("requests_30d", 0),
+        "webhook_failing": bool(extra.get("webhook_failing", False)),
     }
+
+
+async def _alloc_extras(session, club_ids: list[int]) -> dict[int, dict]:
+    """Batch 22 (S6): the list's usage and webhook figures for its clubs, in
+    two reads: one grouped sum on ix_partner_usage_daily_club, one on the
+    failing endpoints' partial index."""
+    from app.api.partner.common import IST, now as _now
+    from app.api.partner.models import PartnerUsageDaily as U
+    from app.api.webhooks_out.models import WebhookEndpoints as W
+
+    if not club_ids:
+        return {}
+    today = usage.today()
+    out = {cid: {"requests_30d": 0, "requests_per_min": 0, "webhook_failing": False} for cid in club_ids}
+    for cid, month, day in (await session.execute(
+        select(U.club_id, func.sum(U.requests), func.sum(U.requests).filter(U.day == today))
+        .where(U.club_id.in_(club_ids), U.day >= today - timedelta(days=29)).group_by(U.club_id)
+    )).all():
+        local = _now().astimezone(IST)
+        minutes = max(1, local.hour * 60 + local.minute)
+        out[cid]["requests_30d"] = int(month or 0)
+        out[cid]["requests_per_min"] = round(int(day or 0) / minutes, 1)
+    for (cid,) in (await session.execute(
+        select(W.club_id).where(W.failing_since.isnot(None), W.enabled == True, W.club_id.in_(club_ids)).distinct()  # noqa: E712
+    )).all():
+        out[cid]["webhook_failing"] = True
+    return out
 
 
 async def _record(session, request, user, action: str, entity_type: str, entity_id, summary: str, **details) -> None:
@@ -113,7 +149,8 @@ async def list_allocations(session: SessionDep, user: AdminAuth, enabled: Option
     counts = dict((await session.execute(
         select(PartnerApiKeys.club_id, func.count()).where(PartnerApiKeys.revoked_at.is_(None)).group_by(PartnerApiKeys.club_id)
     )).all())
-    return {"clubs": [_alloc_out(c, a, live_keys=counts.get(c.id, 0)) for a, c in rows]}
+    extras = await _alloc_extras(session, [c.id for _, c in rows])
+    return {"clubs": [_alloc_out(c, a, live_keys=counts.get(c.id, 0), extra=extras.get(c.id)) for a, c in rows]}
 
 
 async def _club(session, club_id: int):
@@ -245,7 +282,9 @@ async def admin_disconnect(request: Request, app_id: str, connection_id: str, se
 
 @router.get("/usage", summary="The platform's API requests a day, and the busiest clients")
 async def platform_usage(session: SessionDep, user: AdminAuth, days: int = Query(30, ge=1, le=90)) -> dict:
-    return {"days": await usage.by_day(session, days=days), "clients": await usage.by_client(session, days=days)}
+    return {"days": await usage.by_day(session, days=days), "clients": await usage.by_client(session, days=days),
+            # Batch 22 (S6): the same many days just before, for "+12%".
+            "previous_requests": await usage.previous_requests(session, days=days)}
 
 
 # ─── Developer docs links ────────────────────────────────────────────────

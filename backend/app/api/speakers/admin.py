@@ -147,7 +147,26 @@ async def list_profiles(
         }
         for p, talks, last in rows
     ]
-    return {"items": items, "total": total, "page": page, "page_size": page_size}
+    out = {"items": items, "total": total, "page": page, "page_size": page_size}
+    if page == 1 and not every:
+        out["cities"] = await speaker_cities(session)
+    return out
+
+
+CITIES_MAX = 50
+
+
+async def speaker_cities(session) -> list[str]:
+    """Batch 22 (SPL1): the "Any city" choices: the cities of the speakers
+    the list can show (not merged, not in the Trash), most speakers first,
+    at most 50. One grouped read on ix_speaker_profiles_city."""
+    city = func.btrim(SpeakerProfiles.city)
+    rows = (await session.execute(
+        select(city, func.count()).where(
+            SpeakerProfiles.city.isnot(None), SpeakerProfiles.deleted_at.is_(None), SpeakerProfiles.status != MERGED,
+        ).group_by(city).order_by(func.count().desc(), city).limit(CITIES_MAX)
+    )).all()
+    return [c for c, _ in rows if c]
 
 
 EXPORT_HEADERS = (
