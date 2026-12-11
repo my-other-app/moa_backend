@@ -568,6 +568,8 @@ shared = TTLCache(shared_as="discover", families={
     "calendar": 1024, "near": 4096, "home-clubs": 4096,
     "for-you-popular": 2048, "for-you-online": 4,
     "sitemap": 4, "sitemap-json": 4, "sitemap-bounds": 8,
+    # Batch 22: the place sheet's counts, and each topic's followers.
+    "places": 2, "topic-followers": 256,
 })
 #: Per person: For You's ranked ids (events.recommendations), five minutes.
 personal = TTLCache(ttl=300.0, maxsize=10000)

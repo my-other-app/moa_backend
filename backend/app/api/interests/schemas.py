@@ -180,6 +180,11 @@ class TopicOut(BaseModel):
     upcoming_events: int
     clubs: int
     interests: list[TopicInterestCount]
+    #: Batch 22 (app D4), on /interests/topics/{slug} only: people who picked
+    #: any of its interests (kept ten minutes), and whether the signed-in
+    #: reader is one of them (null signed out).
+    followers: Optional[int] = None
+    following: Optional[bool] = None
 
 
 class TopicDeleteResponse(BaseModel):

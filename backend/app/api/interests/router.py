@@ -18,6 +18,7 @@ from app.api.interests.schemas import (
 )
 
 from app.core import site_revalidate
+from app.core.auth.dependencies import OptionalAuth
 from app.core.auth.permissions import ContentAuth, DestroyAuth
 from app.core.rate_limit import limiter
 from app.response import CustomHTTPException
@@ -75,7 +76,7 @@ async def list_topics(request: Request, response: Response, session: SessionDep)
 @router.get("/topics/{slug}", summary="One topic with what is on in it (public)")
 @limiter.limit("120/minute", key_func=_caller)
 async def get_topic(
-    request: Request, response: Response, session: SessionDep,
+    request: Request, response: Response, session: SessionDep, user: OptionalAuth,
     slug: str = Path(..., max_length=80, description="The topic's slug (its id works too)"),
 ) -> TopicOut:
     """As one entry of /interests/topics. 404 TOPIC_NOT_FOUND for a slug no live topic has."""
@@ -91,7 +92,17 @@ async def get_topic(
         found = topics.find(every, str(old)) if old is not None else None
     if found is None:
         raise CustomHTTPException(404, "Topic not found", error_code=service.TOPIC_NOT_FOUND)
-    response.headers["Cache-Control"] = PUBLIC_CACHE
+    # Batch 22 (app D4): the topic page's followers, and the reader's own.
+    from app.api.discover import explore_counts
+
+    found = dict(found)
+    found["followers"] = await explore_counts.topic_followers(session, found["id"])
+    viewer = getattr(user, "id", None)
+    if viewer is not None:
+        found["following"] = await explore_counts.topic_following(session, found["id"], viewer)
+        response.headers["Cache-Control"] = "private, max-age=60"
+    else:
+        response.headers["Cache-Control"] = PUBLIC_CACHE
     return found
 
 

@@ -534,6 +534,8 @@ async def test_clubs_search(client, world):
         "location_name": "Bengaluru", "followers": 1, "upcoming_events": 3, "interests": ["Robotics", "AI", "IoT"],
         "distance_km": None, "website_url": None,
         "topics": [{"id": world["interests"]["AI"].category_id, "slug": "discover-interests", "name": "Discover interests", "color": None}],
+        # Batch 22 (D5): signed out with no place: no group.
+        "group": None, "group_kind": None,
     }
     assert cards[b.id]["followers"] == 3 and cards[b.id]["upcoming_events"] == 2 and sorted(cards[b.id]["interests"]) == ["AI", "Music"]
     top = {i["name"]: i["clubs"] for i in body["interests"]}

@@ -281,3 +281,88 @@ async def test_speaker_list_cities(client, session, make_admin, mint_token):
     first = (await client.get(f"{API}/admin/speakers", params={"page_size": 2}, headers=h)).json()
     assert first["cities"] == ["Kochi", "Kozhikode", "Trivandrum"]
     assert "cities" not in (await client.get(f"{API}/admin/speakers", params={"page": 2, "page_size": 2}, headers=h)).json()
+
+
+# ─── 4. App Explore D2-D5 ────────────────────────────────────────────────
+
+from tests.test_discover import background, net, world  # noqa: E402,F401  (fixtures)
+
+DISCOVER = "/api/v1/discover"
+_BLR = (12.9716, 77.5946)
+
+
+async def test_place_counts_and_online(client, session, world):
+    from app.api.discover import cache
+
+    cache.shared.forget(("places",))
+    r = await client.get(f"{DISCOVER}/places")
+    assert r.status_code == 200, r.text
+    body = r.json()
+    by = {p["slug"]: p for p in body["places"]}
+    assert by["kochi"]["state"] == "Kerala" and list(by)[0] == "kochi"
+    # Hack Night is in Koramangala; Mysuru Jam is too far from any city here.
+    assert by["bengaluru"]["upcoming"] == 1 and by["kochi"]["upcoming"] == 0
+    assert body["online"] == 1
+
+
+async def test_no_results_say_what_taking_a_filter_off_finds(client, session, world):
+    r = await client.get(f"{DISCOVER}/events", params={"q": "Hack", "price": "paid", "lat": _BLR[0], "lng": _BLR[1], "radius_km": 25})
+    body = r.json()
+    assert r.status_code == 200 and body["total"] == 0, r.text
+    relax = {x["drop"]: x["total"] for x in body["relax"]}
+    assert set(relax) == {"q", "price", "radius"}
+    assert relax["price"] == 1 and relax["radius"] == 0
+    found = (await client.get(f"{DISCOVER}/events", params={"q": "Hack"})).json()
+    assert found["total"] == 1 and found["relax"] is None
+
+
+async def test_club_groups_college_then_around(client, session, world, make_user, mint_token):
+    from app.api.clubs.models import Clubs
+    from app.api.orgs.models import Organizations, OrgTypes
+    from app.api.users.models import UserProfiles
+    from tests.conftest import auth_header
+
+    org = Organizations(name="College of Engineering Trivandrum", short_name="CET", type=OrgTypes.college)
+    session.add(org)
+    await session.flush()
+    circuit = await session.scalar(select(Clubs).where(Clubs.name == "Circuit Society"))
+    circuit.org_id = org.id
+    reader = await make_user(email=f"grp-{uuid.uuid4().hex[:6]}@example.com")
+    session.add(UserProfiles(user_id=reader.id, full_name="Reader", org_id=org.id))
+    await session.commit()
+    signed_in = (await client.get(f"{DISCOVER}/clubs", params={"radius_km": 0, "lat": _BLR[0], "lng": _BLR[1]},
+                                  headers=auth_header(await mint_token(reader)))).json()
+    groups = {i["name"]: (i["group"], i["group_kind"]) for i in signed_in["items"]}
+    assert groups["Circuit Society"] == ("At CET", "college")
+    city = signed_in["where"]["city"]
+    assert groups["Rhythm Collective"] == ((f"Around {city}", "around") if city else (None, None))
+    signed_out = (await client.get(f"{DISCOVER}/clubs", params={"radius_km": 0})).json()
+    assert all(i["group_kind"] != "college" for i in signed_out["items"])
+
+
+async def test_topic_followers_and_following(client, session, make_user, mint_token):
+    from app.api.interests import topics
+    from app.api.interests.models import InterestCategory, Interests
+    from app.api.users.models import UserInterests
+    from tests.conftest import auth_header
+
+    topic = InterestCategory(name="Robotics B22", slug=f"robotics-{uuid.uuid4().hex[:4]}", sort_order=1)
+    session.add(topic)
+    await session.flush()
+    a = Interests(name="Drones B22", slug=f"drones-{uuid.uuid4().hex[:4]}", category_id=topic.id, sort_order=1)
+    b = Interests(name="Arduino B22", slug=f"arduino-{uuid.uuid4().hex[:4]}", category_id=topic.id, sort_order=2)
+    session.add_all([a, b])
+    await session.flush()
+    fan = await make_user(email=f"fan-{uuid.uuid4().hex[:6]}@example.com")
+    other = await make_user(email=f"oth-{uuid.uuid4().hex[:6]}@example.com")
+    stranger = await make_user(email=f"str-{uuid.uuid4().hex[:6]}@example.com")
+    session.add_all([UserInterests(user_id=fan.id, interest_id=a.id), UserInterests(user_id=fan.id, interest_id=b.id),
+                     UserInterests(user_id=other.id, interest_id=b.id)])
+    await session.commit()
+    topics.forget()
+    out = (await client.get(f"/api/v1/interests/topics/{topic.slug}")).json()
+    assert out["followers"] == 2 and out["following"] is None, out
+    mine = (await client.get(f"/api/v1/interests/topics/{topic.slug}", headers=auth_header(await mint_token(fan)))).json()
+    assert mine["following"] is True
+    theirs = await client.get(f"/api/v1/interests/topics/{topic.slug}", headers=auth_header(await mint_token(stranger)))
+    assert theirs.json()["following"] is False and "private" in theirs.headers["cache-control"]

@@ -10,7 +10,7 @@ from fastapi import APIRouter, BackgroundTasks, Path, Query, Request, Response
 from app.api.discover import counters, geo, places, service, stats
 from app.api.discover.schemas import (
     BackfillResult, CalendarMonth, CategoryCount, ClubEvents, ClubPage, ClubPlaceFixes, ClubSearch, CounterFixes, EventPage,
-    EventSearch, EventViewer, GeocodeBackfillResult, Home, Sitemap, SitemapIndex, SitemapPage, Where,
+    EventSearch, EventViewer, GeocodeBackfillResult, Home, PlaceCounts, Sitemap, SitemapIndex, SitemapPage, Where,
 )
 from app.api.threads.schemas import ThreadPage
 from app.core.auth.dependencies import OptionalAuth
@@ -129,7 +129,27 @@ async def events(
     )
     # The numbered pager (batch 5): "Showing 1–12 of 124", pages 1 … n.
     found.update(service.pager(found["total"], found.get("total_capped", False), found["offset"], found["limit"], by_cursor=bool(after)))
+    if found["total"] == 0 and not after and offset == 0:
+        # Batch 22 (app D3): the no-results screen's "take a filter off" counts.
+        from app.api.discover import explore_counts
+
+        found["relax"] = await explore_counts.relax(
+            session, where, q=q, when=when, category=category, type_=type_, price=price, radius_km=radius_km,
+            from_=from_, to=to, topic=topic, interest=interest,
+        )
     return EventSearch(**found)
+
+
+@router.get("/places", summary="The place sheet's cities, each with how many events are on near it")
+@limiter.limit(LIMIT, key_func=_visitor)
+async def place_counts(request: Request, response: Response, session: SessionDep, user: OptionalAuth) -> PlaceCounts:
+    """Batch 22 (app D2). The cities the website has pages for, Kerala's
+    first, each with its upcoming events within its own radius (capped at
+    1,000, `upcoming_capped`), and the online ones. Kept five minutes."""
+    from app.api.discover import explore_counts
+
+    response.headers["Cache-Control"] = "public, max-age=300"
+    return PlaceCounts(**await explore_counts.places(session))
 
 
 @router.get("/calendar", summary="How many events each day of a month has, with the search's filters")
@@ -199,10 +219,15 @@ async def clubs(
     after: Optional[str] = After,
 ) -> ClubSearch:
     where = await geo.where(request, lat, lng)
-    return ClubSearch(**await service.search_clubs(
+    found = await service.search_clubs(
         session, where, q=q, interest=interest, radius_km=radius_km, sort=sort, offset=offset, limit=limit, after=after,
         topic=topic,
-    ))
+    )
+    # Batch 22 (app D5): "At CET" / "Around Kochi" on each card.
+    from app.api.discover import explore_counts
+
+    await explore_counts.club_groups(session, found["items"], found.get("where") or where, _viewer(user))
+    return ClubSearch(**found)
 
 
 @router.get("/clubs/{slug}/events", summary="A club's events, a page at a time: past (newest first) or upcoming (soonest first)")

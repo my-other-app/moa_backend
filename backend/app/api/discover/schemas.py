@@ -112,6 +112,10 @@ class ClubCard(BaseModel):
     website_url: Optional[str] = None
     # The distinct topics of all the club's interests, in topic order.
     topics: list[TopicRef] = []
+    #: Batch 22 (app D5), on /discover/clubs: "At CET" (the reader's college's
+    #: club) or "Around Kochi" (the list's place); `group_kind` college / around.
+    group: Optional[str] = None
+    group_kind: Optional[Literal["college", "around"]] = None
 
 
 class CategoryCount(BaseModel):
@@ -170,6 +174,31 @@ class Home(BaseModel):
     stats: Stats
 
 
+class RelaxCount(BaseModel):
+    #: q, when, category, topic, type, price or radius (anywhere).
+    drop: str
+    total: int
+    total_capped: bool = False
+
+
+class PlaceCount(BaseModel):
+    slug: str
+    name: str
+    state: str
+    lat: float
+    lng: float
+    radius_km: float
+    upcoming: int
+    upcoming_capped: bool = False
+
+
+class PlaceCounts(BaseModel):
+    """Batch 22 (app D2): the place sheet's cities with what is on near each."""
+    places: list[PlaceCount]
+    online: int
+    online_capped: bool = False
+
+
 class EventSearch(BaseModel):
     items: list[EventCard]
     # Exact up to 1,000; past that 1,000 with total_capped ("1,000+"), and
@@ -195,6 +224,9 @@ class EventSearch(BaseModel):
     pages: int = 0
     pages_capped: bool = False
     max_page: int = 0
+    #: Batch 22 (app D3): on a first page that found nothing, what taking each
+    #: filter that is on off would find. Null otherwise.
+    relax: Optional[list[RelaxCount]] = None
 
 
 class ClubEvents(BaseModel):
