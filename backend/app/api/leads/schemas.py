@@ -42,6 +42,8 @@ class LeadIn(_In):
     website: Optional[str] = Field(None, max_length=300)
     source: Optional[Source] = None
     value_inr: Optional[int] = Field(None, ge=0, le=10_000_000_000)
+    #: Batch 25: what value_inr is per: year (default), month or once.
+    value_period: Optional[Literal["year", "month", "once"]] = None
     expected_close: Optional[date] = None
     tags: Optional[list[str]] = Field(None, max_length=20)
     contacts: Optional[list[ContactIn]] = Field(None, max_length=50)
@@ -58,6 +60,8 @@ class LeadPatch(_In):
     city: Optional[str] = Field(None, max_length=120)
     website: Optional[str] = Field(None, max_length=300)
     value_inr: Optional[int] = Field(None, ge=0, le=10_000_000_000)
+    #: Batch 25: what value_inr is per: year (default), month or once.
+    value_period: Optional[Literal["year", "month", "once"]] = None
     expected_close: Optional[date] = None
     tags: Optional[list[str]] = Field(None, max_length=20)
     club_id: Optional[int] = None

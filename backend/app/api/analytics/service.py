@@ -491,7 +491,9 @@ async def _summary(session, event: Events, now: Optional[datetime]) -> dict:
         # Batch 13 (club F1.6): a test event (app/api/events/test_events.py).
         "is_test": bool(event.is_test), "test_source": event.test_source,
         # Batch 13 (club F2.x): the phones with the door console open, and kiosks.
-        "door_devices": await door_devices.counts(session, event.id, now),
+        "door_devices": (gates := await door_devices.counts(session, event.id, now)),
+        # Batch 25: phones in door mode in the last 10 minutes.
+        "door_phones": gates["phones_recent"],
         # Batch 14: the door's test-mode scans, left out of every figure.
         "test_scans": await _test_scans(session, event.id),
         "generated_at": _iso(now),

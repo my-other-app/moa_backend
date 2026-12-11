@@ -430,6 +430,8 @@ class SubmitIn(BaseModel):
 class UpdateIn(BaseModel):
     kind: Literal["schedule", "room", "general", "food"] = "general"
     text: str = Field(..., min_length=3, max_length=500)
+    #: Batch 25: an optional heading, shown above the text and as the push's title.
+    title: Optional[str] = Field(None, max_length=80)
     audience: Literal["checked_in", "registered", "not_checked_in"] = "checked_in"
     #: Batch 13: who the push misses may be reached by WhatsApp or email
     #: instead (live/update_channels.py). None = the push alone, as before.
@@ -439,6 +441,7 @@ class UpdateIn(BaseModel):
 class UpdateOut(BaseModel):
     id: UUID
     kind: str
+    title: Optional[str] = None
     text: str
     audience: str
     recipients: int

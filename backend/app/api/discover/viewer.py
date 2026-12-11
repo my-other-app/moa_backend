@@ -32,7 +32,7 @@ COUNT_TTL = 300.0
 
 
 def nobody() -> dict:
-    return {"signed_in": False, "from_your_college": None, "following_club": None}
+    return {"signed_in": False, "from_your_college": None, "following_club": None, "certificate_url": None}
 
 
 async def _org_of(session, user_id: int) -> Optional[tuple[int, str]]:
@@ -74,7 +74,17 @@ async def for_event(session, ref: str, user) -> dict:
     if user is None:
         return nobody()
     event_id, club_id = found
-    out = {"signed_in": True, "from_your_college": None, "following_club": False}
+    out = {"signed_in": True, "from_your_college": None, "following_club": False, "certificate_url": None}
+    # Batch 25: the reader's own certificate, once issued and not revoked (ix_registrations_user_certificates).
+    from app.api.events.certificates import public_url_of
+
+    issued = await session.scalar(select(EventRegistrationsLink).where(
+        EventRegistrationsLink.event_id == event_id, EventRegistrationsLink.user_id == user.id,
+        EventRegistrationsLink.is_deleted == False,  # noqa: E712
+        EventRegistrationsLink.certificate_issued_at.isnot(None), EventRegistrationsLink.certificate_revoked_at.is_(None),
+    ).limit(1))
+    if issued is not None:
+        out["certificate_url"] = public_url_of(issued)
     org = await _org_of(session, user.id)
     if org is not None:
         n = await college_count(session, event_id, org[0])

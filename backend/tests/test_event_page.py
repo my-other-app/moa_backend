@@ -43,6 +43,8 @@ EVENT_KEYS = {
     "share_image_url",
     # Batch 5: the breadcrumb's city (app/core/cities.py), the venue's address and note.
     "city", "venue_address", "venue_notes", "rescheduled",
+    # Batch 25: where to walk in, and the recap once it has ended.
+    "entry_point", "recap",
 }
 
 

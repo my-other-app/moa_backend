@@ -91,6 +91,8 @@ async def public(
             "enabled": wl_on,
             "offer_hours": settings_row.offer_hours if settings_row is not None else DEFAULT_OFFER_HOURS,
             "waiting": sum(waiting.get(s["id"], 0) for s in shown),
+            # Batch 25: how many places usually open up before the day.
+            "typical_openings": await typical_openings(session, event) if wl_on else None,
         },
         "viewer_waitlist": [],
         "requires_approval": bool(getattr(event, "requires_approval", False)),
@@ -257,3 +259,48 @@ async def sales(session, event) -> dict:
         "waitlist_enabled": await waitlist.enabled(session, event),
         "currency": "INR",
     }
+
+
+#: Past events looked at, and how many with a waiting list it takes to say anything.
+OPENINGS_LOOKBACK, OPENINGS_MIN = 10, 3
+OPENINGS_SECONDS = 600
+
+
+async def typical_openings(session, event) -> Optional[dict]:
+    """Batch 25: {low, high}: the places that usually opened to the waiting
+    list before the day (India), from the club's last OPENINGS_LOOKBACK past
+    events that had a waiting list -- their lower and upper quartile. None
+    with fewer than OPENINGS_MIN such events. One grouped read, kept 10
+    minutes per club."""
+    if not getattr(event, "club_id", None):
+        return None
+    from app.api import hot_reads
+
+    async def build():
+        from sqlalchemy import text
+
+        rows = (await session.execute(text("""
+            SELECT count(w.id) FILTER (
+                       WHERE w.offered_at IS NOT NULL
+                         AND w.offered_at < (date_trunc('day', e.event_datetime AT TIME ZONE 'Asia/Kolkata') AT TIME ZONE 'Asia/Kolkata')
+                   ) AS opened
+            FROM (SELECT id, event_datetime FROM events
+                  WHERE club_id = :club AND NOT is_deleted AND event_datetime < now() AND id <> :event
+                  ORDER BY event_datetime DESC LIMIT 30) e
+            JOIN waitlist_entries w ON w.event_id = e.id
+            GROUP BY e.id, e.event_datetime
+            ORDER BY e.event_datetime DESC
+            LIMIT :n
+        """), {"club": event.club_id, "event": event.id, "n": OPENINGS_LOOKBACK})).all()
+        counts = sorted(int(r[0] or 0) for r in rows)
+        if len(counts) < OPENINGS_MIN:
+            return None
+
+        def q(p: float) -> int:
+            k = (len(counts) - 1) * p
+            lo, hi = int(k), min(int(k) + 1, len(counts) - 1)
+            return int(round(counts[lo] + (counts[hi] - counts[lo]) * (k - lo)))
+
+        return {"low": q(0.25), "high": q(0.75), "events": len(counts)}
+
+    return await hot_reads.kept(("typical_openings", event.club_id, event.id), OPENINGS_SECONDS, build)

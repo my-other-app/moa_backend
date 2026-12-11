@@ -1535,6 +1535,34 @@ def _log_after(s, asc: bool, start):
     return or_(past, and_(s.c.sent_at == sent, tail), s.c.sent_at.is_(None))
 
 
+async def _app_lines(session, event_id: int, user_ids: list) -> dict:
+    """Batch 25: {user id: [(created_at, read)]}: the in-app lines about this
+    event of the page's guests. One read on ix_notifications_user_created."""
+    from app.api.notifications.models import NotificationStatus, Notifications
+
+    ids = sorted({u for u in user_ids if u})
+    if not ids:
+        return {}
+    rows = (await session.execute(
+        select(Notifications.user_id, Notifications.created_at, Notifications.status).where(
+            Notifications.user_id.in_(ids), Notifications.event_id == event_id, Notifications.is_deleted == False,  # noqa: E712
+        ).order_by(Notifications.user_id, Notifications.created_at.desc()).limit(50 * len(ids))
+    )).all()
+    out: dict = {}
+    for uid, at, status in rows:
+        out.setdefault(uid, []).append((at, status == NotificationStatus.read))
+    return out
+
+
+def _read_in_app(lines, sent_at) -> Optional[bool]:
+    if not lines or sent_at is None:
+        return None
+    after = [read for at, read in lines if at is not None and at >= sent_at - timedelta(minutes=1)]
+    if not after:
+        return None
+    return any(after)
+
+
 async def log(
     session,
     event: Events,
@@ -1583,10 +1611,12 @@ async def log(
             ("deliveries-total", event.id, kind, getattr(channel, "value", channel), bool(problem), search or None),
             hot_reads.DELIVERIES_SECONDS, count,
         )
+    seen = await _app_lines(session, event.id, [r.EventRegistrationsLink.user_id for r in rows])
     items = []
     for row in rows:
         reg = row.EventRegistrationsLink
         items.append({
+            "read_in_app": _read_in_app(seen.get(reg.user_id), row.sent_at),
             "id": row.id,
             "registration_id": reg.id,
             "ticket_id": reg.ticket_id,

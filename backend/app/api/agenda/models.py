@@ -33,6 +33,9 @@ class AgendaItems(AbstractSQLModel, TimestampsMixin):
     speaker_photo_key = Column(String(300), nullable=True)
     location = Column(String(120), nullable=True)
     sort_order = Column(Integer, nullable=False, default=0)
+    #: Batch 25: the talk's slides and its recording, set by the club (https links).
+    slides_url = Column(String(500), nullable=True)
+    recording_url = Column(String(500), nullable=True)
 
     event = relationship("Events")
 

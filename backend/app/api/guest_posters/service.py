@@ -325,7 +325,9 @@ async def _referral_out(session, g: Guest) -> Optional[dict]:
 
 def _event_out(event) -> dict:
     return {"id": event.id, "name": event.name, "slug": event.slug, "starts_at": _iso(event.event_datetime),
-            "ends_at": _iso(mom.ends_at(event)), "url": public_urls.event_url(event.slug or event.id)}
+            "ends_at": _iso(mom.ends_at(event)), "url": public_urls.event_url(event.slug or event.id),
+            # Batch 25: the venue's short name; null online.
+            "venue": None if event.is_online else (event.location_name or None)}
 
 
 def _guest_out(registration, values: Optional[dict]) -> dict:

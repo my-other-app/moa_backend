@@ -158,6 +158,8 @@ class CancelNotice(BaseModel):
     #: confirmed (delivered or opened) and those that bounced or complained.
     email_delivered: int = 0
     email_bounced: int = 0
+    #: Batch 25: the cancel emails sent (handed to the provider).
+    email_sent: int = 0
 
 
 class CancelState(BaseModel):

@@ -155,13 +155,17 @@ async def reports(session, start: Optional[date] = None, end: Optional[date] = N
         .where(C.survey_at >= lo, C.survey_at < hi)
     )).one()
     open_now = await session.scalar(select(func.count()).select_from(C).where(C.status.in_(UNFINISHED), ~C.tags.contains([SPAM_TAG])))
+    # Batch 25: cases resolved in the range, whenever they came in.
+    resolved = await session.scalar(select(func.count()).select_from(C).where(
+        C.resolved_at >= lo, C.resolved_at < hi, ~C.tags.contains([SPAM_TAG]), C.merged_into_id.is_(None)))
 
     L = Leads
     live = L.merged_into_id.is_(None)
     pipeline: dict = {t: {s: 0 for s in STAGES} for t in TYPES}
     for t, s, n in (await session.execute(select(L.type, L.stage, func.count()).where(live).group_by(L.type, L.stage))).all():
         pipeline.setdefault(t, {})[s] = int(n)
-    won = await session.scalar(select(func.count()).select_from(L).where(live, L.won_at >= lo, L.won_at < hi))
+    won, won_value = (await session.execute(select(func.count(), func.coalesce(func.sum(L.value_inr), 0)).where(
+        live, L.won_at >= lo, L.won_at < hi))).one()
     lost = await session.scalar(select(func.count()).select_from(L).where(live, L.lost_at >= lo, L.lost_at < hi))
     by_reason = {k or "unknown": int(n) for k, n in (await session.execute(
         select(L.lost_reason, func.count()).where(live, L.lost_at >= lo, L.lost_at < hi, L.stage == "lost").group_by(L.lost_reason)
@@ -187,7 +191,7 @@ async def reports(session, start: Optional[date] = None, end: Optional[date] = N
     return {
         "from": lo, "to": hi,
         "support": {
-            "cases": int(row[2] or 0), "open_now": int(open_now or 0),
+            "cases": int(row[2] or 0), "open_now": int(open_now or 0), "resolved": int(resolved or 0),
             "first_reply_median_h": _hours(row[0]), "resolution_median_h": _hours(row[1]),
             "first_reply_on_target": {"on_target": int(row[3] or 0), "of": int(row[4] or 0)},
             "resolution_on_target": {"on_target": int(row[5] or 0), "of": int(row[6] or 0)},
@@ -202,6 +206,8 @@ async def reports(session, start: Optional[date] = None, end: Optional[date] = N
         "leads": {
             "pipeline": pipeline,
             "won_lost": {"won": int(won or 0), "lost": int(lost or 0), "by_reason": by_reason},
+            # Batch 25: the value of the leads won in the range.
+            "won_value_inr": int(won_value or 0),
             "value_by_stage": value_by_stage,
             "follow_ups": {"done_on_time": int(fu[0] or 0), "done": int(fu[1] or 0), "overdue": int(fu[2] or 0)},
             "open_with_next_step": {"with": int(with_next or 0), "of": int(open_leads or 0)},

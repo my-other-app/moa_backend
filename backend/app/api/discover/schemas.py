@@ -177,10 +177,13 @@ class Home(BaseModel):
 
 
 class RelaxCount(BaseModel):
-    #: q, when, category, topic, type, price or radius (anywhere).
+    #: q, when, category, topic, type, price or radius (anywhere); batch 25:
+    #: when_month (any date this month) and interest_to_topic (the interest
+    #: widened to its topic, `topic_id`).
     drop: str
     total: int
     total_capped: bool = False
+    topic_id: Optional[int] = None
 
 
 class PlaceCount(BaseModel):
@@ -199,6 +202,9 @@ class PlaceCounts(BaseModel):
     places: list[PlaceCount]
     online: int
     online_capped: bool = False
+    #: Batch 25: every upcoming event, anywhere (capped at 1,000).
+    everywhere: int = 0
+    everywhere_capped: bool = False
 
 
 class EventSearch(BaseModel):
@@ -317,6 +323,24 @@ class Rescheduled(BaseModel):
     at: Optional[str] = None
 
 
+class RecapWinner(BaseModel):
+    place: int
+    #: First name and last initial ("Ananya R.").
+    name: str
+    team: Optional[str] = None
+
+
+class EventRecap(BaseModel):
+    attended_count: int
+    #: Complete competition submissions; null when the event has no competition.
+    demos_count: Optional[int] = None
+    rating_avg: Optional[float] = None
+    rating_count: int = 0
+    winners: list[RecapWinner] = []
+    #: Pictures from the club's own public posts around the event.
+    photos: list[str] = []
+
+
 class PageEvent(BaseModel):
     """The event itself. Never the online joining link: that goes to those registered."""
     id: int
@@ -344,6 +368,8 @@ class PageEvent(BaseModel):
     #: The venue's street address and getting-there note, under the map (batch 5); null online.
     venue_address: Optional[str] = None
     venue_notes: Optional[str] = None
+    #: Batch 25: which way in ("Gate 2"), set by the club; null online or unset.
+    entry_point: Optional[str] = None
     #: Moved to a new date after publishing (batch 5): {"from": the first
     #: date, "at": when it moved}; null otherwise.
     rescheduled: Optional[Rescheduled] = None
@@ -375,6 +401,9 @@ class PageEvent(BaseModel):
     team_max: Optional[int] = None
     questions_count: int = 0
     cancellation: Optional[dict] = None
+    #: Batch 25 (W10.07): once the event has ended, what the public may see of
+    #: it (app/api/discover/recap.py); null before, and when cancelled.
+    recap: Optional[EventRecap] = None
     category: Optional[CategoryRef] = None
     interests: list[str]
     topics: list[TopicRef] = []
@@ -549,3 +578,6 @@ class EventViewer(BaseModel):
     from_your_college: Optional[FromYourCollege] = None
     #: Whether the reader follows the hosting club (null signed out).
     following_club: Optional[bool] = None
+    #: Batch 25: the reader's own certificate page for this event, once issued
+    #: and not revoked; null otherwise (and signed out).
+    certificate_url: Optional[str] = None

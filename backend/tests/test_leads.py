@@ -46,7 +46,7 @@ async def test_who_may_add_a_lead(client, session, desk):
     assert r.status_code == 201, r.text
     out = r.json()
     assert out["owner"]["id"] == desk.sales.id and out["stage"] == "new" and out["contacts_count"] == 1
-    assert out["timeline"][0]["kind"] == "system"
+    assert out["timeline"][0]["kind"] == "created"
     other = await make(client, desk.h["sales"], name="Chess Circle", owner_id=desk.sales2.id, contacts=[])
     assert other.status_code == 403 and other.json()["error_code"] == "OWNER_REQUIRED"
     by_owner = await make(client, desk.h["owner"], name="Chess Circle", owner_id=desk.sales2.id, contacts=[])

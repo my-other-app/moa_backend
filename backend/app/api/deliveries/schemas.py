@@ -113,6 +113,10 @@ class DeliveryLogRow(BaseModel):
     via: Optional[str] = None
     fallback_code: Optional[str] = None
     fallback_reason: Optional[str] = None
+    #: Batch 25: the guest read an in-app line about this event written at or
+    #: after this send (true), has one unread (false); null: none (not on the
+    #: app, or nothing reached the app with it).
+    read_in_app: Optional[bool] = None
 
 
 class DeliveryTally(BaseModel):

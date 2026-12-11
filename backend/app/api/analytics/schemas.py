@@ -153,6 +153,8 @@ class EventSummary(BaseModel):
     #: Batch 22 (F8.5): when it really ended (scheduled end, or the last
     #: admission after it within the door's window); null before the end.
     ended_at: Optional[str] = None
+    #: Batch 25: phones with the door console open in the last 10 minutes.
+    door_phones: int = 0
     timezone: str
     capacity: Optional[int]
     registered: int

@@ -180,6 +180,9 @@ class WaitlistBrief(CustomBaseModel):
     offer_hours: int = 24
     #: Everyone waiting, over the types shown (batch 5).
     waiting: int = 0
+    #: Batch 25: places that usually opened to the waiting list before the
+    #: day at this club's past events, {low, high, events}; null with fewer than 3.
+    typical_openings: Optional[dict] = None
 
 
 class WaitlistEntryPublic(CustomBaseModel):

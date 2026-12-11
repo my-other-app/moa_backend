@@ -44,7 +44,10 @@ async def _places(session, now: datetime) -> dict:
                     "radius_km": c["radius_km"], "upcoming": total, "upcoming_capped": capped})
     online, online_capped = await service.capped_count(
         session, service._event_ids(service._conditions(now, since, type_="online")))
-    return {"places": out, "online": online, "online_capped": online_capped}
+    # Batch 25: everything upcoming, wherever it is (the sheet's "Everywhere").
+    everywhere, everywhere_capped = await service.capped_count(session, service._event_ids(service._conditions(now, since)))
+    return {"places": out, "online": online, "online_capped": online_capped,
+            "everywhere": everywhere, "everywhere_capped": everywhere_capped}
 
 
 async def places(session, now: Optional[datetime] = None) -> dict:
@@ -103,6 +106,31 @@ async def relax(
             conds.append(service._event_words(q))
         total, capped = await service.capped_count(session, service._event_ids(conds))
         out.append({"drop": drop, "total": total, "total_capped": capped})
+
+    def kept(**change) -> list:
+        """Every filter that is on, with `change` in place of its own."""
+        args = dict(when=when, days=days, category=category, type_=type_, price=price, topic=topic, interest=interest)
+        args.update(change)
+        conds = service._conditions(now, since, **args)
+        if on["radius"]:
+            conds.append(service._within(here, radius_km))
+        if on["q"]:
+            conds.append(service._event_words(q))
+        return conds
+
+    # Batch 25: "any date this month" in place of the day or dates picked.
+    if on["when"] and not (when == "this_month" and days is None):
+        total, capped = await service.capped_count(session, service._event_ids(kept(when="this_month", days=None)))
+        out.append({"drop": "when_month", "total": total, "total_capped": capped})
+    # Batch 25: the interest widened to its topic.
+    if interest is not None:
+        from app.api.interests.models import Interests
+
+        topic_id = await session.scalar(select(Interests.category_id).where(Interests.id == interest))
+        if topic_id is not None:
+            total, capped = await service.capped_count(
+                session, service._event_ids(kept(interest=None, topic=str(topic_id))))
+            out.append({"drop": "interest_to_topic", "total": total, "total_capped": capped, "topic_id": int(topic_id)})
     return out
 
 

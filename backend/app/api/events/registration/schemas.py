@@ -198,6 +198,8 @@ class EventRegistrationPublicMin(CustomBaseModel):
     actual_amount: float = Field(...)
     paid_amount: float = Field(...)
     is_attended: bool = Field(...)
+    #: Batch 25: when they were checked in (null: not yet).
+    attended_on: datetime | None = Field(None)
     is_won: bool = Field(...)
     position: int | None = Field(None)
     role: RegistrationRole = Field(RegistrationRole.attendee)

@@ -113,7 +113,7 @@ async def test_from_your_college_counts_confirmed_guests_of_the_readers_college_
     await session.commit()
 
     anon = await client.get(f"{API}/events/{e.slug}/viewer")
-    assert anon.status_code == 200 and anon.json() == {"signed_in": False, "from_your_college": None, "following_club": None}
+    assert anon.status_code == 200 and anon.json() == {"signed_in": False, "from_your_college": None, "following_club": None, "certificate_url": None}
     r = await client.get(f"{API}/events/{e.slug}/viewer", headers=auth_header(await mint_token(me)))
     assert r.status_code == 200, r.text
     assert r.json()["from_your_college"] == {"count": 2, "org_id": cet.id, "org_name": "CET"}

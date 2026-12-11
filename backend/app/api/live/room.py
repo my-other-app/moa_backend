@@ -371,7 +371,7 @@ class Room:
 
 
 def update_out(u: LiveUpdates) -> dict:
-    return {"id": u.id, "kind": u.kind.value, "text": u.text, "audience": u.audience.value, "recipients": u.recipients, "pushed": u.pushed, "sent_at": u.sent_at}
+    return {"id": u.id, "kind": u.kind.value, "title": u.title, "text": u.text, "audience": u.audience.value, "recipients": u.recipients, "pushed": u.pushed, "sent_at": u.sent_at}
 
 
 def question_out(r, voted: bool = False, mine: bool = False) -> dict:

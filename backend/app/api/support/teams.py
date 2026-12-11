@@ -20,7 +20,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from typing import Iterable, Optional
 
-from sqlalchemy import and_, or_, select, update
+from sqlalchemy import and_, func, or_, select, update
 
 from app.api.support.models import SALES, SUPPORT, TEAMS, UNFINISHED, AdminTeamMembers, AdminTeams, SupportCases
 from app.api.users.models import UserTypes, Users
@@ -88,6 +88,31 @@ async def next_member(session, team: str, now: Optional[datetime] = None) -> Opt
         select(M).join(Users, Users.id == M.user_id)
         .where(M.team == team, available(now), _live_admin())
         .order_by(M.last_assigned_at.asc().nullsfirst(), M.id)
+        .limit(1).with_for_update(of=M, skip_locked=True)
+    )
+    if row is None:
+        return None
+    row.last_assigned_at = now
+    return row.user_id
+
+
+async def fewest_open(session, team: str, now: Optional[datetime] = None) -> Optional[int]:
+    """Batch 25: the available member with the fewest unfinished cases (ties:
+    given work longest ago, or never), marked as given it now. None when
+    nobody is available. One read: a count per member on the cases' assignee."""
+    from app.api.support.models import UNFINISHED, SupportCases
+
+    now = now or _now()
+    M = AdminTeamMembers
+    load = (
+        select(func.count()).select_from(SupportCases)
+        .where(SupportCases.assignee_id == M.user_id, SupportCases.status.in_(UNFINISHED))
+        .correlate(M).scalar_subquery()
+    )
+    row = await session.scalar(
+        select(M).join(Users, Users.id == M.user_id)
+        .where(M.team == team, available(now), _live_admin())
+        .order_by(load.asc(), M.last_assigned_at.asc().nullsfirst(), M.id)
         .limit(1).with_for_update(of=M, skip_locked=True)
     )
     if row is None:

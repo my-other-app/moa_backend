@@ -129,6 +129,8 @@ class Events(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     # breadcrumb's city otherwise comes from the venue: app/core/cities.py).
     venue_address = Column(String(300), nullable=True)
     venue_notes = Column(String(500), nullable=True)
+    #: Batch 25: which way in, e.g. "Gate 2" (the ticket page's "Entry" line).
+    entry_point = Column(String(80), nullable=True)
     city_name = Column(String(80), nullable=True)
     # Moved to a new date after it was published (batch 5, item 10): the
     # first date it had ("Was: Sat 23 Jan") and when it moved. Set by

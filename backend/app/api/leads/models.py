@@ -23,7 +23,9 @@ STAGES = ("new", "contacted", "meeting", "proposal", "negotiation", "won", "lost
 OPEN_STAGES = ("new", "contacted", "meeting", "proposal", "negotiation")
 WON, LOST = "won", "lost"
 SOURCES = ("for_clubs", "referral", "event", "outreach", "inbound_email", "import", "signup", "speaker", "other")
-ACTIVITY_KINDS = ("call", "meeting", "email", "whatsapp", "note", "file", "stage_change", "system")
+ACTIVITY_KINDS = ("call", "meeting", "email", "whatsapp", "note", "file", "stage_change", "system", "created")
+#: Batch 25: what `value_inr` is per (null reads "year").
+VALUE_PERIODS = ("year", "month", "once")
 FOLLOW_UP_KINDS = ("call", "meeting", "email", "whatsapp", "visit", "other")
 CHANNELS = ("email", "phone", "whatsapp", "meeting", "other")
 
@@ -55,6 +57,8 @@ class Leads(AbstractSQLModel):
     email_domain = Column(String(200), nullable=True)
     # Rupees a year, for clubs and sponsors.
     value_inr = Column(Integer, nullable=True)
+    #: Batch 25: year (null), month or once.
+    value_period = Column(String(6), nullable=True)
     expected_close = Column(Date, nullable=True)
     tags = Column(JSONB, nullable=False, default=list, server_default=sa.text("'[]'::jsonb"))
     club_id = Column(Integer, ForeignKey("clubs.id", ondelete="SET NULL"), nullable=True, index=True)
@@ -78,6 +82,7 @@ class Leads(AbstractSQLModel):
         sa.CheckConstraint(_in("type", TYPES), name="ck_leads_type"),
         sa.CheckConstraint(_in("stage", STAGES), name="ck_leads_stage"),
         sa.CheckConstraint(_in("source", SOURCES), name="ck_leads_source"),
+        sa.CheckConstraint("value_period IS NULL OR " + _in("value_period", VALUE_PERIODS), name="ck_leads_value_period"),
         sa.Index("ix_leads_stage", "stage", "updated_at", postgresql_where=sa.text("merged_into_id IS NULL")),
         # The duplicate check: the name (and city), and the mail domain.
         sa.Index("ix_leads_name_key", "name_key", postgresql_where=sa.text("merged_into_id IS NULL")),

@@ -255,6 +255,7 @@ async def create_event(
         external_payments_allowed=bool(kwargs.get("external_payments_allowed")),
         venue_address=_venue_text(kwargs.get("venue_address"), 300),
         venue_notes=_venue_text(kwargs.get("venue_notes"), 500),
+        entry_point=_venue_text(kwargs.get("entry_point"), 80),
         city_name=_venue_text(kwargs.get("city_name"), 80),
     )
     if status:
@@ -546,7 +547,7 @@ async def update_event(
         db_event.decide_by = None
     elif getattr(event, "decide_by", None) is not None:
         db_event.decide_by = event.decide_by
-    for field, most in (("venue_address", 300), ("venue_notes", 500), ("city_name", 80)):
+    for field, most in (("venue_address", 300), ("venue_notes", 500), ("city_name", 80), ("entry_point", 80)):
         if field in cleared:
             setattr(db_event, field, None)
         elif getattr(event, field, None) is not None:

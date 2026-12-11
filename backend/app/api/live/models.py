@@ -421,6 +421,8 @@ class LiveUpdates(AbstractSQLModel):
     event_id = Column(Integer, ForeignKey("events.id"), nullable=False, index=True)
     kind = Column(Enum(UpdateKind), nullable=False, default=UpdateKind.general)
     text = Column(String(500), nullable=False)
+    #: Batch 25: an optional heading ("Lunch is served"), shown above the text.
+    title = Column(String(80), nullable=True)
     audience = Column(Enum(Audience), nullable=False, default=Audience.checked_in)
     recipients = Column(Integer, nullable=False, default=0)
     pushed = Column(Integer, nullable=False, default=0)

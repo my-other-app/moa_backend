@@ -26,7 +26,11 @@ DEFAULTS: dict = {
     "retention_days": 365,
     "first_reply_target_hours": 4,
     "resolution_target_hours": 18,
+    # Batch 25: how a new case finds its person (a topic's named person first):
+    # the available member with the fewest unfinished cases, or round robin.
+    "assign": "fewest_open",
 }
+ASSIGN_MODES = ("fewest_open", "round_robin")
 _TIME = re.compile(r"^([01]\d|2[0-3]):([0-5]\d)$")
 RETENTION_RANGE = (30, 3650)
 TARGET_RANGE = (1, 400)
@@ -74,6 +78,8 @@ def validate(body: dict) -> dict:
         value = out.get(key)
         if not isinstance(value, (int, float)) or isinstance(value, bool) or not (low <= value <= high):
             raise _refuse(f"{key.replace('_', ' ').capitalize()} must be between {low} and {high}.", key)
+    if out.get("assign") not in ASSIGN_MODES:
+        raise _refuse("Assign is fewest_open or round_robin.", "assign")
     if out["resolution_target_hours"] < out["first_reply_target_hours"]:
         raise _refuse("The resolution target can't be shorter than the first reply's.", "resolution_target_hours")
     return {k: out[k] for k in DEFAULTS}

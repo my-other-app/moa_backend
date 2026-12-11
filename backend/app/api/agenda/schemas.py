@@ -15,6 +15,16 @@ def _blank_to_none(v):
     return v
 
 
+def _link(v):
+    """Batch 25: a slides or recording link: blank clears it; else an https link."""
+    v = _blank_to_none(v)
+    if v is None:
+        return None
+    if not isinstance(v, str) or not v.lower().startswith("https://") or len(v) <= len("https://") or any(c.isspace() for c in v):
+        raise ValueError("Give an https:// link.")
+    return v
+
+
 class AgendaItemIn(BaseModel):
     starts_at: datetime
     ends_at: Optional[datetime] = None
@@ -23,6 +33,9 @@ class AgendaItemIn(BaseModel):
     speaker: Optional[str] = Field(default=None, max_length=120)
     speaker_photo_key: Optional[str] = Field(default=None, max_length=300)
     location: Optional[str] = Field(default=None, max_length=120)
+    #: Batch 25: links to the talk's slides and recording (https; blank clears).
+    slides_url: Optional[str] = Field(default=None, max_length=500)
+    recording_url: Optional[str] = Field(default=None, max_length=500)
     # The session's speakers, picked from this event's speakers (their ids);
     # `speaker` stays for free text and for older clients.
     event_speaker_ids: Optional[list[int]] = Field(default=None, max_length=MAX_SESSION_SPEAKERS)
@@ -40,6 +53,11 @@ class AgendaItemIn(BaseModel):
     def _blank(cls, v):
         return _blank_to_none(v)
 
+    @field_validator("slides_url", "recording_url", mode="before")
+    @classmethod
+    def _links(cls, v):
+        return _link(v)
+
     @model_validator(mode="after")
     def _ends_after(self):
         if self.ends_at is not None and self.ends_at <= self.starts_at:
@@ -55,6 +73,8 @@ class AgendaItemPatch(BaseModel):
     speaker: Optional[str] = Field(default=None, max_length=120)
     speaker_photo_key: Optional[str] = Field(default=None, max_length=300)
     location: Optional[str] = Field(default=None, max_length=120)
+    slides_url: Optional[str] = Field(default=None, max_length=500)
+    recording_url: Optional[str] = Field(default=None, max_length=500)
     # Replaces the session's speakers ([] clears them); left out, they stay.
     event_speaker_ids: Optional[list[int]] = Field(default=None, max_length=MAX_SESSION_SPEAKERS)
 
@@ -62,6 +82,11 @@ class AgendaItemPatch(BaseModel):
     @classmethod
     def _blank(cls, v):
         return _blank_to_none(v)
+
+    @field_validator("slides_url", "recording_url", mode="before")
+    @classmethod
+    def _links(cls, v):
+        return _link(v)
 
 
 class SessionSpeaker(BaseModel):
@@ -83,6 +108,8 @@ class AgendaItemOut(BaseModel):
     speaker_photo_key: Optional[str]
     speaker_photo_url: Optional[str]
     location: Optional[str]
+    slides_url: Optional[str] = None
+    recording_url: Optional[str] = None
     sort_order: int
     # Two blocks are parallel when their times overlap.
     parallel: bool

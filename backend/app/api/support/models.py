@@ -207,6 +207,9 @@ class SupportCases(AbstractSQLModel):
         sa.CheckConstraint(_in("requester_kind", REQUESTER_KINDS), name="ck_support_cases_requester_kind"),
         # The queues: by status, newest change first.
         sa.Index("ix_support_cases_status_updated", "status", "updated_at"),
+        # Batch 25: each person's unfinished cases, for "fewest open" assignment.
+        sa.Index("ix_support_cases_assignee_open", "assignee_id",
+                 postgresql_where=sa.text("status IN ('new', 'open', 'waiting')")),
         # The sweep's reads: waiting ones, resolved ones, closed ones past retention.
         sa.Index("ix_support_cases_waiting", "waiting_since", postgresql_where=sa.text("status = 'waiting'")),
         sa.Index("ix_support_cases_resolved", "resolved_at", postgresql_where=sa.text("status = 'resolved'")),

@@ -330,10 +330,13 @@ class EventCreate:
         venue_address: Optional[str] = Form(None, max_length=300),
         venue_notes: Optional[str] = Form(None, max_length=500),
         city_name: Optional[str] = Form(None, max_length=80),
+        # Batch 25: which way in ("Gate 2"). Omitted leaves it as it is; clear with clear_fields.
+        entry_point: Optional[str] = Form(None, max_length=80),
     ):
         self.venue_address = venue_address
         self.venue_notes = venue_notes
         self.city_name = city_name
+        self.entry_point = entry_point
         self.name = name
         self.requires_approval = requires_approval
         self.high_demand_label = high_demand_label
@@ -468,6 +471,7 @@ class EventEdit(EventCreate):
         venue_notes: Optional[str] = Form(None, max_length=500),
         city_name: Optional[str] = Form(None, max_length=80),
         clear_fields: Optional[str] = Form(None, max_length=200),
+        entry_point: Optional[str] = Form(None, max_length=80),
     ):
         super().__init__(
             name=name,
@@ -513,6 +517,7 @@ class EventEdit(EventCreate):
             venue_address=venue_address,
             venue_notes=venue_notes,
             city_name=city_name,
+            entry_point=entry_point,
         )
         self.clear_fields = {f.strip() for f in (clear_fields or "").split(",") if f.strip()}
         self.clear_location_link = clear_location_link
@@ -613,6 +618,8 @@ class EventCreateUpdateResponse(CustomBaseModel):
     venue_address: str | None = Field(None)
     venue_notes: str | None = Field(None)
     city_name: str | None = Field(None)
+    #: Batch 25: which way in, e.g. "Gate 2".
+    entry_point: str | None = Field(None)
     # The venue's point as it stands after the save, and where it came from:
     # 'manual' (a pin), 'link' (the map link) or 'geocoded' (the venue's
     # words). A point still to be found after the save is null here.
@@ -849,6 +856,8 @@ class EventDetailResponse(CustomBaseModel):
     venue_address: str | None = Field(None)
     venue_notes: str | None = Field(None)
     city_name: str | None = Field(None)
+    #: Batch 25: which way in, e.g. "Gate 2".
+    entry_point: str | None = Field(None)
     # The city as the breadcrumb shows it: {slug, name, state, known} (app/core/cities.py).
     city: dict | None = Field(None)
     # Moved to a new date after publishing (batch 5): the first date it had, and when it moved.

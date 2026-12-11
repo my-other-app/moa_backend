@@ -66,7 +66,7 @@ def item_out(r: AgendaItems, parallel: set, speakers: Optional[dict] = None) -> 
         "id": r.id, "event_id": r.event_id, "starts_at": r.starts_at, "ends_at": r.ends_at, "title": r.title, "description": r.description,
         "speaker": r.speaker, "speaker_photo_key": r.speaker_photo_key,
         "speaker_photo_url": _speaker_photo_url(r),
-        "location": r.location, "sort_order": r.sort_order, "parallel": r.id in parallel,
+        "location": r.location, "slides_url": r.slides_url, "recording_url": r.recording_url, "sort_order": r.sort_order, "parallel": r.id in parallel,
         "event_speaker_ids": [s["event_speaker_id"] for s in linked], "speakers": linked,
     }
 

@@ -662,7 +662,8 @@ async def list_updates(
 @limiter.limit("60/hour", key_func=account_or_address)
 async def push_update(request: Request, session: SessionDep, user: ClubAuth, event_id: int, body: UpdateIn) -> ClubUpdateOut:
     event = await deliveries.event_for_club(session, user, event_id)
-    return ClubUpdateOut(**await service.push_update(session, event, body.kind, body.text, body.audience, user, channels=body.channels))
+    return ClubUpdateOut(**await service.push_update(session, event, body.kind, body.text, body.audience, user, channels=body.channels,
+                                                            title=body.title))
 
 
 @router.get("/updates/reach", summary="Batch 13: how many people a send would reach now, per channel")

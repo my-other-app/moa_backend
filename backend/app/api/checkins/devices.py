@@ -90,6 +90,10 @@ def forget() -> None:
     _seen.clear()
 
 
+#: Batch 25: the event summary's `door_phones` window.
+RECENT_MINUTES = 10
+
+
 async def counts(session, event_id: int, now: Optional[datetime] = None) -> dict:
     """{phones, kiosks, window_seconds, last_seen_at}: the door consoles and
     the kiosks seen in the last ACTIVE_SECONDS."""
@@ -97,8 +101,10 @@ async def counts(session, event_id: int, now: Optional[datetime] = None) -> dict
 
     now = now or _now()
     since = now - timedelta(seconds=ACTIVE_SECONDS)
-    phones, last = (await session.execute(
-        select(func.count().filter(GateDevices.last_seen_at >= since), func.max(GateDevices.last_seen_at))
+    phones, recent, last = (await session.execute(
+        select(func.count().filter(GateDevices.last_seen_at >= since),
+               func.count().filter(GateDevices.last_seen_at >= now - timedelta(minutes=RECENT_MINUTES)),
+               func.max(GateDevices.last_seen_at))
         .where(GateDevices.event_id == event_id)
     )).one()
     kiosks = await session.scalar(select(func.count()).select_from(KioskDevices).where(
@@ -106,7 +112,9 @@ async def counts(session, event_id: int, now: Optional[datetime] = None) -> dict
         KioskDevices.last_seen_at >= since,
     ))
     return {"phones": int(phones or 0), "kiosks": int(kiosks or 0), "window_seconds": ACTIVE_SECONDS,
-            "last_seen_at": last.isoformat() if last else None}
+            "last_seen_at": last.isoformat() if last else None,
+            # Batch 25: the phones in door mode in the last RECENT_MINUTES.
+            "phones_recent": int(recent or 0), "recent_minutes": RECENT_MINUTES}
 
 
 async def listing(session, event_id: int, now: Optional[datetime] = None) -> list[dict]:

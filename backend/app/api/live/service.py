@@ -2620,7 +2620,7 @@ async def _within_push_limit(session, event: Events) -> None:
 
 
 async def push_update(session, event: Events, kind: str, text_: str, audience: str, by=None, channels=None,
-                      *, from_shift: bool = False) -> dict:
+                      *, from_shift: bool = False, title: Optional[str] = None) -> dict:
     """An update: the banner on the event page, a line in the inbox of
     everyone in the audience with an account, and a push to those of them
     who have not muted the club or turned clubs' pushes off (notify.py's
@@ -2641,9 +2641,15 @@ async def push_update(session, event: Events, kind: str, text_: str, audience: s
         await _within_push_limit(session, event)
     row = LiveUpdates(id=uuid4(), event_id=event.id, kind=UpdateKind(kind), text=body, audience=Audience(audience), recipients=0,
                       sent_by=getattr(by, "id", None), sent_at=now_utc(), pushed=0, status=UPDATE_SENT,
-                      channels=update_channels.clean(channels), from_shift=from_shift)
+                      channels=update_channels.clean(channels), from_shift=from_shift, title=_update_title(title))
     session.add(row)
     return await _send_update(session, event, row)
+
+
+def _update_title(title: Optional[str]) -> Optional[str]:
+    """Batch 25: an update's heading, one line, or None."""
+    text = " ".join((title or "").split())
+    return text[:80] or None
 
 
 async def _send_update(session, event: Events, row: LiveUpdates) -> dict:
@@ -2655,12 +2661,14 @@ async def _send_update(session, event: Events, row: LiveUpdates) -> dict:
     regs = await audience_regs(session, event, aud)
     user_ids = sorted({r.user_id for r in regs if r.user_id})
     row.recipients = len(regs)
+    # Batch 25: a heading, when the update has one, after the event's name.
+    heading = f"{event.name}: {row.title}"[:120] if row.title else event.name
     push_id = f"live-update:{row.id}"
     data = {"type": UPDATE_TYPE, "event_id": str(event.id), "kind": row.kind.value, "push_id": push_id}
     told: list[int] = []
     if user_ids:
         await fanout.insert_for_audience(
-            session, fanout.users_in(user_ids), title=event.name, description=body, type=UPDATE_TYPE, data=data,
+            session, fanout.users_in(user_ids), title=heading, description=body, type=UPDATE_TYPE, data=data,
             from_club_id=event.club_id, event_id=event.id, line_key=row.id,
         )
         told = await _told(session, event, aud, regs)
@@ -2671,7 +2679,7 @@ async def _send_update(session, event: Events, row: LiveUpdates) -> dict:
             told = []
         if told:
             # The update is the fan-out: its id names each person's line.
-            push = {"user_ids": told, "title": event.name, "body": body, "data": fanout.with_line(data, row.id)}
+            push = {"user_ids": told, "title": heading, "body": body, "data": fanout.with_line(data, row.id)}
             await jobs.enqueue(session, UPDATE_PUSH_JOB, push, dedupe_key=f"live:update:{row.id}")
         row.pushed = len(told)
     if row.channels:
@@ -2719,6 +2727,7 @@ async def save_draft(session, event: Events, body, by=None, draft_id: Optional[U
         row = await _draft_of(session, event, draft_id)
     row.kind = UpdateKind(body.kind)
     row.text = _update_body(body.text)
+    row.title = _update_title(getattr(body, "title", None))
     row.audience = Audience(body.audience)
     row.channels = update_channels.clean(body.channels)
     row.sent_at = now_utc()

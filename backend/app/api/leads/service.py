@@ -169,7 +169,7 @@ async def make_lead(
     session, *, name: str, type: str, actor=None, owner_id: Optional[int] = None, city: Optional[str] = None,
     website: Optional[str] = None, source: str = "other", value_inr: Optional[int] = None, expected_close: Optional[date] = None,
     tags: Iterable[str] = (), contacts: Iterable[dict] = (), club_id: Optional[int] = None, case_id: Optional[int] = None,
-    stage: str = "new", note: Optional[str] = None, now: Optional[datetime] = None,
+    stage: str = "new", note: Optional[str] = None, now: Optional[datetime] = None, value_period: Optional[str] = None,
 ) -> Leads:
     """A lead, its contacts and its first timeline line. No duplicate check
     here (the callers make it). The caller commits."""
@@ -188,6 +188,7 @@ async def make_lead(
         name=clean_name, name_key=key_of(clean_name) or clean_name.lower(), type=type, stage=stage, source=source,
         owner_id=owner_id, city=(" ".join((city or "").split())[:120] or None), city_key=key_of(city) or None,
         website=(website or None), email_domain=lead_domain(website, [c.get("email") for c in contacts]), value_inr=value_inr,
+        value_period=value_period,
         expected_close=expected_close, tags=clean_tags(tags), club_id=club_id, case_id=case_id, created_by=getattr(actor, "id", None),
         stage_changed_at=now, last_activity_at=now, created_at=now, updated_at=now,
         won_at=now if stage == WON else None, lost_at=now if stage == LOST else None,
@@ -198,7 +199,8 @@ async def make_lead(
         row = _contact_row(lead.id, c)
         row.is_primary = row.is_primary or n == 0
         session.add(row)
-    await log(session, lead, "system", note or "Lead added.", actor=actor, details={"source": source}, now=now)
+    # Batch 25: its own kind, so the timeline can draw the first line apart.
+    await log(session, lead, "created", note or "Lead added.", actor=actor, details={"source": source}, now=now)
     await session.flush()
     return lead
 
@@ -280,7 +282,7 @@ async def create(session, body, actor, rights: teams.Rights, request=None) -> Le
     lead = await make_lead(
         session, name=body.name, type=body.type, actor=actor, owner_id=owner_id, city=body.city, website=body.website,
         source=body.source or "other", value_inr=body.value_inr, expected_close=body.expected_close, tags=body.tags or [],
-        contacts=contacts, club_id=body.club_id,
+        contacts=contacts, club_id=body.club_id, value_period=body.value_period,
     )
     if body.follow_up is not None:
         fu = body.follow_up
@@ -352,7 +354,7 @@ async def update_lead(session, lead: Leads, body, actor, rights: teams.Rights, r
     rest = sent - {"owner_id"}
     if rest:
         require_edit(rights, lead)
-    for field in ("type", "city", "website", "value_inr", "expected_close", "renewal_on"):
+    for field in ("type", "city", "website", "value_inr", "value_period", "expected_close", "renewal_on"):
         if field in sent and getattr(body, field) != getattr(lead, field):
             value = getattr(body, field)
             if field == "type" and value not in TYPES:
@@ -504,14 +506,54 @@ async def contacts_counts(session, lead_ids: list[int]) -> dict[int, int]:
     )).all())
 
 
-def row_out(lead: Leads, names: dict, nxt: Optional[FollowUps], contacts: int, now: datetime) -> dict:
+def row_out(lead: Leads, names: dict, nxt: Optional[FollowUps], contacts: int, now: datetime, extra: Optional[dict] = None) -> dict:
+    extra = extra or {}
     return {
         "id": lead.id, "name": lead.name, "type": lead.type, "stage": lead.stage, "city": lead.city, "source": lead.source,
         "owner": {"id": lead.owner_id, "name": names.get(lead.owner_id)} if lead.owner_id else None,
         "value_inr": lead.value_inr, "expected_close": lead.expected_close, "tags": list(lead.tags or []), "club_id": lead.club_id,
         "next_follow_up": {"id": nxt.id, "due_at": nxt.due_at, "kind": nxt.kind, "title": nxt.title} if nxt else None,
         "overdue": bool(nxt and nxt.due_at < now), "contacts_count": int(contacts or 0), "updated_at": lead.updated_at,
+        # Batch 25.
+        "value_period": lead.value_period or "year",
+        "plan_name": extra.get("plan_name"),
+        "closed_at": lead.won_at if lead.stage == WON else (lead.lost_at if lead.stage == LOST else None),
+        "lost_reason": lead.lost_reason, "lost_note": lead.lost_note,
+        "last_inbound_at": extra.get("last_inbound_at"),
+        "last_activity_kind": extra.get("last_activity_kind"),
     }
+
+
+async def row_extras(session, leads: list) -> dict:
+    """Batch 25: {lead id: {plan_name, last_inbound_at, last_activity_kind}}
+    for a page of leads: three batched reads (the linked clubs' latest plan,
+    the latest mail in, the latest activity)."""
+    from app.api.subscriptions.models import ClubSubscriptions, Plans
+
+    ids = [x.id for x in leads]
+    if not ids:
+        return {}
+    out: dict = {i: {} for i in ids}
+    clubs = {x.club_id for x in leads if x.club_id}
+    if clubs:
+        plans = dict((await session.execute(
+            select(ClubSubscriptions.club_id, Plans.name).join(Plans, Plans.id == ClubSubscriptions.plan_id)
+            .where(ClubSubscriptions.club_id.in_(clubs))
+            .order_by(ClubSubscriptions.club_id, ClubSubscriptions.created_at.desc()).distinct(ClubSubscriptions.club_id)
+        )).all())
+        for x in leads:
+            if x.club_id:
+                out[x.id]["plan_name"] = plans.get(x.club_id)
+    A = LeadActivities
+    for lid, at in (await session.execute(
+        select(A.lead_id, func.max(A.occurred_at)).where(A.lead_id.in_(ids), A.details["direction"].astext == "in").group_by(A.lead_id)
+    )).all():
+        out[lid]["last_inbound_at"] = at
+    for lid, kind in (await session.execute(
+        select(A.lead_id, A.kind).where(A.lead_id.in_(ids)).order_by(A.lead_id, A.occurred_at.desc(), A.id.desc()).distinct(A.lead_id)
+    )).all():
+        out[lid]["last_activity_kind"] = kind
+    return out
 
 
 def list_filters(*, user_id: int, type=None, stage=None, owner=None, city=None, due=None, q=None, now=None) -> list:
@@ -577,8 +619,12 @@ async def list_leads(
     total = int(await session.scalar(select(func.count()).select_from(L).where(*where)) or 0)
     no_stage = list_filters(user_id=user_id, now=now, **{**f, "stage": None})
     by_stage = {s: 0 for s in STAGES}
-    for s, n in (await session.execute(select(L.stage, func.count()).where(*no_stage).group_by(L.stage))).all():
+    value_by_stage = {s: 0 for s in STAGES}
+    for s, n, v in (await session.execute(
+        select(L.stage, func.count(), func.coalesce(func.sum(L.value_inr), 0)).where(*no_stage).group_by(L.stage)
+    )).all():
         by_stage[s] = int(n)
+        value_by_stage[s] = int(v or 0)
     clicked = lead_order(sort, order) if view == "table" else None
     order = clicked or ((L.stage, L.updated_at.desc(), L.id.desc()) if view == "board" else (L.updated_at.desc(), L.id.desc()))
     rows = (await session.scalars(select(L).where(*where).order_by(*order).limit(page_size).offset((page - 1) * page_size))).all()
@@ -586,8 +632,11 @@ async def list_leads(
     names = await teams.names(session, [r.owner_id for r in rows])
     nxt = await next_follow_ups(session, ids)
     counts = await contacts_counts(session, ids)
-    return {"items": [row_out(r, names, nxt.get(r.id), counts.get(r.id, 0), now) for r in rows], "total": total,
-            "by_stage": by_stage, "page": page, "page_size": page_size, "view": view}
+    extras = await row_extras(session, rows)
+    return {"items": [row_out(r, names, nxt.get(r.id), counts.get(r.id, 0), now, extras.get(r.id)) for r in rows], "total": total,
+            "by_stage": by_stage, "page": page, "page_size": page_size, "view": view,
+            # Batch 25: the value per stage (same filters as by_stage), and of the open ones.
+            "value_by_stage": value_by_stage, "open_value_inr": sum(value_by_stage[s] for s in OPEN_STAGES)}
 
 
 async def export_rows(session, user_id: int, **f):
@@ -664,7 +713,35 @@ async def linked(session, lead: Leads) -> dict:
     # "Already an organisation" (D35, batch 6).
     from app.api.admin_console.lead_match import orgs_for_lead
 
-    out["organisations"] = [{**o, "path": f"/organizations/{o['id']}"} for o in await orgs_for_lead(session, lead)]
+    orgs = await orgs_for_lead(session, lead)
+    counts = await _org_counts(session, [o["id"] for o in orgs])
+    out["organisations"] = [{**o, "path": f"/organizations/{o['id']}", **counts.get(o["id"], {"clubs_count": 0, "followers_count": 0})}
+                            for o in orgs]
+    return out
+
+
+async def _org_counts(session, org_ids: list) -> dict:
+    """Batch 25: {org id: {clubs_count, followers_count}}: the organisation's
+    live clubs, and the people following any of them (each person once).
+    Two grouped reads."""
+    from app.api.clubs.models import ClubUsersLink, Clubs
+
+    ids = [i for i in org_ids if i]
+    if not ids:
+        return {}
+    out = {i: {"clubs_count": 0, "followers_count": 0} for i in ids}
+    for oid, n in (await session.execute(
+        select(Clubs.org_id, func.count()).where(Clubs.org_id.in_(ids), Clubs.is_deleted == False).group_by(Clubs.org_id)  # noqa: E712
+    )).all():
+        out[oid]["clubs_count"] = int(n)
+    for oid, n in (await session.execute(
+        select(Clubs.org_id, func.count(func.distinct(ClubUsersLink.user_id)))
+        .join(ClubUsersLink, ClubUsersLink.club_id == Clubs.id)
+        .where(Clubs.org_id.in_(ids), Clubs.is_deleted == False, ClubUsersLink.is_following == True,  # noqa: E712
+               ClubUsersLink.is_deleted == False)  # noqa: E712
+        .group_by(Clubs.org_id)
+    )).all():
+        out[oid]["followers_count"] = int(n)
     return out
 
 
@@ -675,7 +752,7 @@ async def detail(session, lead: Leads, rights: teams.Rights) -> dict:
     contacts = (await session.scalars(
         select(LeadContacts).where(LeadContacts.lead_id == lead.id).order_by(LeadContacts.is_primary.desc(), LeadContacts.id)
     )).all()
-    out = row_out(lead, names, nxt, len(contacts), now)
+    out = row_out(lead, names, nxt, len(contacts), now, (await row_extras(session, [lead])).get(lead.id))
     acts = (await session.scalars(
         select(LeadActivities).where(LeadActivities.lead_id == lead.id).order_by(LeadActivities.occurred_at.desc(), LeadActivities.id.desc())
         .limit(500)

@@ -169,11 +169,20 @@ async def state(session, event: Events) -> dict:
                 "email": reg.email if reg else None, "amount": float(money.rupees(r.amount)), "error": r.error,
                 "attempts": r.attempts or 0, "gateway": "club" if gateway_of.get(r.payment_log_id) else "platform",
             })
-    notice = {"email_message_id": None, "push_sent": None, "whatsapp_sent": 0, "whatsapp_skipped": 0, "email_delivered": 0, "email_bounced": 0}
+    notice = {"email_message_id": None, "push_sent": None, "whatsapp_sent": 0, "whatsapp_skipped": 0, "email_delivered": 0, "email_bounced": 0,
+              "email_sent": 0}
     if c is not None:
         from app.api.emails.service import outcome_counts
 
         delivered, bounced = (await outcome_counts(session, [c.message_id])).get(c.message_id, (0, 0)) if c.message_id else (0, 0)
+        # Batch 25: the cancel emails handed to the provider (sent), whatever came of them.
+        email_sent = 0
+        if c.message_id:
+            from app.api.deliveries.models import DeliveryStatus
+            from app.api.emails.models import MessageDeliveries
+
+            email_sent = int(await session.scalar(select(func.count()).select_from(MessageDeliveries).where(
+                MessageDeliveries.message_id == c.message_id, MessageDeliveries.status == DeliveryStatus.sent)) or 0)
         wa = dict((await session.execute(
             select(GuestNotices.status, func.count()).where(GuestNotices.ref == f"cancel:{event.id}", GuestNotices.channel == WHATSAPP)
             .group_by(GuestNotices.status)
@@ -181,7 +190,7 @@ async def state(session, event: Events) -> dict:
         notice = {
             "email_message_id": c.message_id, "push_sent": c.push_sent,
             "whatsapp_sent": int(wa.get("sent", 0)), "whatsapp_skipped": int(sum(v for k, v in wa.items() if k != "sent")),
-            "email_delivered": delivered, "email_bounced": bounced,
+            "email_delivered": delivered, "email_bounced": bounced, "email_sent": email_sent,
         }
     blocked = _blocked(event)
     return {

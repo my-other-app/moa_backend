@@ -228,6 +228,7 @@ async def create_event(
         venue_address=event.venue_address,
         venue_notes=event.venue_notes,
         city_name=event.city_name,
+        entry_point=getattr(event, "entry_point", None),
     )
     # Its first ticket type, at the event's own price and cap (app/api/ticketing).
     from app.api.ticketing import types as ticket_types

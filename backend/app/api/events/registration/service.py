@@ -966,6 +966,8 @@ async def list_event_registrations(
                 "actual_amount": float(reg.actual_amount or 0),
                 "paid_amount": float(reg.paid_amount or 0),
                 "is_attended": reg.is_attended,
+                # Batch 25: when they were checked in.
+                "attended_on": reg.attended_on if reg.is_attended else None,
                 "is_won": reg.is_won,
                 # The placing itself, not just whether they placed -- the
                 # dashboard shows 1st/2nd/3rd and the badge metrics key on it.
