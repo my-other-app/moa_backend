@@ -107,6 +107,13 @@ async def my_events(
     return await service.get_volunteer_events(session, user.id)
 
 
+@router.get("/door-today", summary="Events this person is at the door for today (India day)")
+async def door_today(session: SessionDep, user: DependsAuth) -> dict:
+    """Batch 23 (app): `{items: [{event_id, name, slug, starts_at, ends_at, club}]}`,
+    soonest first, at most 20; empty when they aren't at a door today."""
+    return {"items": await service.door_today(session, user.id)}
+
+
 def _forget_overview(event_id: int) -> None:
     """The overview's shared 5 s copy (app/api/hot_reads): the count moves now."""
     from app.api import hot_reads

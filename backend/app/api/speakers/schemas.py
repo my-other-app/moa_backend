@@ -1,7 +1,7 @@
 """What admins and claimed speakers send to change a profile."""
 from __future__ import annotations
 
-from typing import Optional
+from typing import Literal, Optional
 from urllib.parse import urlsplit
 
 from pydantic import BaseModel, Field, field_validator
@@ -46,6 +46,8 @@ class ProfilePatch(BaseModel):
     city: Optional[str] = Field(None, max_length=100)
     #: Topic ids from the topic tree (interest_categories), at most ten.
     topics: Optional[list[int]] = Field(None, max_length=TOPICS_MAX)
+    #: Batch 23 (SPD1): "her", "his" or "their"; null or "" clears it (reads as "their").
+    pronoun: Optional[Literal["her", "his", "their", ""]] = None
 
     @field_validator("name", "headline", "bio", "city", mode="before")
     @classmethod

@@ -36,11 +36,25 @@ async def _failing(session) -> dict:
         "w.last_success_at, w.club_told_at FROM webhook_endpoints w LEFT JOIN clubs c ON c.id = w.club_id "
         "WHERE w.failing_since IS NOT NULL AND w.enabled ORDER BY w.failing_since LIMIT :n"), {"n": FAILING_MAX})).mappings().all()
     iso = lambda v: v.isoformat() if v else None  # noqa: E731
+    # Batch 23 (O2): each failing endpoint's latest error, one LATERAL read a
+    # row on ix_webhook_deliveries_endpoint (at most FAILING_MAX rows).
+    errors = {}
+    ids = [r["id"] for r in rows]
+    if ids:
+        errors = {str(k): v for k, v in (await session.execute(sa.text(
+            "SELECT e.id, d.error FROM unnest(CAST(:ids AS uuid[])) AS e(id) CROSS JOIN LATERAL ("
+            "SELECT error FROM webhook_deliveries WHERE endpoint_id = e.id AND error IS NOT NULL "
+            "ORDER BY created_at DESC LIMIT 1) d"), {"ids": ids})).all()}
     return {"total": total, "items": [{
         "id": str(r["id"]), "club": {"id": r["club_id"], "name": r["club_name"]}, "url": r["url"],
         "failing_since": iso(r["failing_since"]), "consecutive_failures": int(r["consecutive_failures"] or 0),
         "last_failure_at": iso(r["last_failure_at"]), "last_success_at": iso(r["last_success_at"]),
-        "club_told_at": iso(r["club_told_at"])} for r in rows]}
+        "club_told_at": iso(r["club_told_at"]), "last_error": errors.get(str(r["id"]))} for r in rows]}
+
+
+async def _endpoints_total(session) -> int:
+    """Club webhook endpoints switched on (O2's "of N endpoints")."""
+    return int(await session.scalar(sa.text("SELECT count(*) FROM webhook_endpoints WHERE enabled")) or 0)
 
 
 TELL_EVERY = timedelta(days=1)
@@ -111,4 +125,7 @@ async def delivery_health(session) -> dict:
             "club_webhooks_failing": failing["total"],
         },
         "email_7d": email, "blocked": blocked, "whatsapp_templates": templates, "webhooks_failing": failing,
+        # Batch 23 (O2's captions).
+        "endpoints_total": await hot_reads.kept(("admin-webhook-endpoints",), COUNTS_SECONDS, lambda: _endpoints_total(session)),
+        "templates_rejected": None if templates is None else templates.get("rejected"),
     }

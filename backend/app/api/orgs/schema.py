@@ -93,6 +93,9 @@ class OrganizationDetailResponse(BaseModel):
     # Batch 20 group B (admin OR2): "Kochi, Kerala", "Added by Nikhil Varma ·
     # 4 Jan 2025", and when it was blocked. Optional: older rows have none.
     region: Optional[str] = Field(None, max_length=80)
+    #: Batch 23: admin-set; null until set.
+    lat: Optional[float] = Field(None)
+    lng: Optional[float] = Field(None)
     created_at: Optional[datetime] = Field(None)
     created_by_name: Optional[str] = Field(None)
     blocked_at: Optional[datetime] = Field(None)

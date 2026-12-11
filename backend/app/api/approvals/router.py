@@ -17,6 +17,8 @@ from app.api.approvals.schemas import (
     RequestClubItem,
     RequestCorrectionIn,
     TeamNoteIn,
+    RequestAnswers,
+    RequestAnswersIn,
     RequestPublic,
     RequestsMine,
     RequestsPage,
@@ -211,6 +213,39 @@ async def my_requests(session: SessionDep, user: GuestAuth, response: Response) 
     """Guests included (the session the form handed out). Open ones first."""
     response.headers["Cache-Control"] = NO_STORE
     return {"items": await service.mine(session, user)}
+
+
+@public_router.get("/registration-requests/mine/{request_id}/answers", summary="My pending request's answers (signed in)")
+async def my_request_answers(session: SessionDep, user: GuestAuth, response: Response, request_id: str) -> RequestAnswers:
+    """Batch 23 (W12.6): the form's questions and the answers given; 404 for
+    a request that isn't the caller's."""
+    response.headers["Cache-Control"] = NO_STORE
+    return await service.answers_get(session, await service.mine_by_id(session, user, request_id))
+
+
+@public_router.put("/registration-requests/mine/{request_id}/answers", summary="Change my pending request's answers (signed in)")
+@limiter.limit("20/minute")
+async def put_my_request_answers(request: Request, response: Response, session: SessionDep, user: GuestAuth, request_id: str,
+                                 body: RequestAnswersIn) -> RequestAnswers:
+    """Every answer, replaced and checked as the form checks it (400 naming
+    each problem). 409 REQUEST_NOT_EDITABLE (`errors.reason`) once decided."""
+    response.headers["Cache-Control"] = NO_STORE
+    return await service.answers_put(session, await service.mine_by_id(session, user, request_id), body.answers)
+
+
+@public_router.get("/registration-requests/{token}/answers", summary="A pending request's answers, by its link")
+@limiter.limit("30/minute")
+async def request_answers(request: Request, response: Response, session: SessionDep, token: str) -> RequestAnswers:
+    """The status link's token is the credential (as GET /registration-requests/{token})."""
+    response.headers["Cache-Control"] = NO_STORE
+    return await service.answers_get(session, await service.by_token(session, token))
+
+
+@public_router.put("/registration-requests/{token}/answers", summary="Change a pending request's answers, by its link")
+@limiter.limit("20/minute")
+async def put_request_answers(request: Request, response: Response, session: SessionDep, token: str, body: RequestAnswersIn) -> RequestAnswers:
+    response.headers["Cache-Control"] = NO_STORE
+    return await service.answers_put(session, await service.by_token(session, token), body.answers)
 
 
 @public_router.get("/registration-requests/{token}", summary="A registration request, by its link")

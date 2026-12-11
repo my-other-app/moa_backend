@@ -265,6 +265,8 @@ class UserProfiles(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     headline = Column(String(120), nullable=True)
     bio = Column(String(300), nullable=True)
     city = Column(String(80), nullable=True)
+    #: Batch 23 (app): year of study (1-10), set by the person; null: not said.
+    study_year = Column(sa.SmallInteger, nullable=True)
     #: section -> everyone | met | mutual | me (app/api/profiles/models.py SECTIONS).
     visibility = Column(
         JSONB, nullable=False, default=lambda: dict(DEFAULT_VISIBILITY),

@@ -439,6 +439,47 @@ async def get_volunteer_events(session: AsyncSession, user_id: int):
     return list(await session.scalars(query))
 
 
+async def door_today(session, user_id: int, now=None) -> list[dict]:
+    """Batch 23 (app): the events this person is at the door for today
+    (India day): get_volunteer_events' rule, kept to events running at some
+    point today (starting before tomorrow, ending after midnight), soonest
+    first. The app shows its door shortcut from it."""
+    from app.api.closeout.models import DOOR_OPEN_STATUSES
+    from app.api.cohosts.models import ACCEPTED, EventCohosts
+    from app.api.events.models import ends_at_sql
+    from app.api.support.hours import today_bounds
+
+    start, end = today_bounds(now)
+    theirs = (Volunteer.user_id == user_id, Volunteer.is_deleted == False, Volunteer.is_approved == True)  # noqa: E712
+    on_event = select(Volunteer.id).where(*theirs, Volunteer.event_id == Events.id).exists()
+    cohosts = select(EventCohosts.club_id).where(EventCohosts.event_id == Events.id, EventCohosts.status == ACCEPTED).correlate(Events)
+    club_wide = select(Volunteer.id).where(
+        *theirs, Volunteer.event_id.is_(None), or_(Volunteer.club_id == Events.club_id, Volunteer.club_id.in_(cohosts)),
+    ).exists()
+    ends = ends_at_sql()
+    rows = (await session.execute(
+        select(Events, ends.label("ends_at"))
+        .where(Events.is_deleted == False, Events.event_datetime < end,  # noqa: E712
+               ends >= start, Events.lifecycle.in_(DOOR_OPEN_STATUSES),
+               or_(on_event, club_wide))
+        .options(joinedload(Events.club))
+        .order_by(Events.event_datetime, Events.id).limit(20)
+    )).all()
+    from datetime import timezone as _tz
+
+    out = []
+    for e, ends_at in rows:
+        if ends_at is not None and ends_at.tzinfo is None:
+            ends_at = ends_at.replace(tzinfo=_tz.utc)
+        out.append({
+            "event_id": e.id, "name": e.name, "slug": e.slug,
+            "starts_at": e.event_datetime.isoformat() if e.event_datetime else None,
+            "ends_at": ends_at.isoformat() if ends_at else None,
+            "club": {"id": e.club.id, "name": e.club.name} if e.club is not None else None,
+        })
+    return out
+
+
 # ─── Door volunteers confirming (club O5) ───────────────────────────────────
 
 

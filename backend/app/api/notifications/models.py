@@ -223,3 +223,8 @@ class NotificationSettings(AbstractSQLModel):
     # Every shared broadcast up to here counts as read (POST /notifications/read-all).
     read_through = Column(TZAwareDateTime(timezone=True), nullable=True)
     updated_at = Column(TZAwareDateTime(timezone=True), nullable=False, server_default=sa.text("statement_timestamp()"))
+
+    __table_args__ = (
+        # Batch 23 (O1): platform pushes turned off this month.
+        sa.Index("ix_notification_settings_platform_off", "updated_at", postgresql_where=sa.text("platform = false")),
+    )

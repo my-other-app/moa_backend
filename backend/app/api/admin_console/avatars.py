@@ -35,6 +35,26 @@ async def usage(session) -> dict[int, int]:
     return await hot_reads.kept(USAGE_KEY, USAGE_SECONDS, lambda: _usage(session))
 
 
+PROFILES_KEY = ("admin-avatar-profiles",)
+
+
+async def _profiles_total(session) -> int:
+    return int(await session.scalar(
+        select(func.count()).select_from(UserProfiles).where(UserProfiles.is_deleted == False)  # noqa: E712
+    ) or 0)
+
+
+async def profiles_total(session) -> int:
+    """Profiles in all (AV1's "of N people"), kept USAGE_SECONDS like the usage."""
+    return await hot_reads.kept(PROFILES_KEY, USAGE_SECONDS, lambda: _profiles_total(session))
+
+
+def avatar_out(a: UserAvatars, users_count: Optional[int]) -> dict:
+    """/user/avatar/list's item (batch 23): the picker's fields and the admin's."""
+    return {"id": a.id, "name": a.name, "image": _image(a), "hidden": bool(a.is_hidden), "sort_order": a.position,
+            "created_at": a.created_at.isoformat() if a.created_at else None, "users_count": users_count}
+
+
 def _image(a: UserAvatars) -> Optional[dict]:
     try:
         return a.image if isinstance(a.image, dict) else None

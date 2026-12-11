@@ -73,6 +73,25 @@ class RequestPublic(CustomBaseModel):
     #: While the club asks them for answers they're missing:
     #: {"count", "url", "deadline"}; null otherwise (app/api/missing_answers).
     answers_needed: Optional[dict[str, Any]] = None
+    #: Batch 23: the page where a pending request's answers are changed; null
+    #: once decided or when the form asks nothing.
+    answers_url: Optional[str] = None
+
+
+class RequestAnswersIn(CustomBaseModel):
+    answers: dict[str, Any] = {}
+
+
+class RequestAnswers(CustomBaseModel):
+    request_id: UUID
+    status: str
+    editable: bool
+    #: Why not: not_pending, decided, no_questions, event_closed.
+    reason: Optional[str] = None
+    event: Optional[dict[str, Any]] = None
+    questions: list[Any] = []
+    answers: dict[str, Any] = {}
+    status_url: Optional[str] = None
 
 
 class RequestsMine(CustomBaseModel):

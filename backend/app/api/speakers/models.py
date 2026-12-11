@@ -77,10 +77,14 @@ class SpeakerProfiles(AbstractSQLModel, TimestampsMixin):
     deleted_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     deleted_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL"), nullable=True)
     status_before = Column(String(8), nullable=True)
+    #: Batch 23 (SPD1): "her", "his" or "their", as the speaker or an admin
+    #: set it; null reads as "their".
+    pronoun = Column(String(5), nullable=True)
 
     __table_args__ = (
         CheckConstraint("status IN ('active', 'hidden', 'merged')", name="ck_speaker_profiles_status"),
         CheckConstraint("status <> 'merged' OR merged_into_id IS NOT NULL", name="ck_speaker_profiles_merged_into"),
+        CheckConstraint("pronoun IS NULL OR pronoun IN ('her', 'his', 'their')", name="ck_speaker_profiles_pronoun"),
         # One profile a person claims.
         sa.Index("ux_speaker_profiles_claimed_by", "claimed_by_user_id", unique=True, postgresql_where=sa.text("claimed_by_user_id IS NOT NULL")),
         sa.Index("ix_speaker_profiles_name_key", "name_key"),

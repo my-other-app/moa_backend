@@ -454,7 +454,92 @@ def public_view(req, ctx: dict, *, with_token: bool = True, now: Optional[dateti
         "pay": _pay(req, ctx, now),
         "token": req.token if with_token else None,
         "status_url": status_url(req.token) if with_token else None,
+        # Batch 23 (W12.6 "Edit my answers"): while it is under review and the
+        # form has questions; the page reads/saves /registration-requests/{token}/answers.
+        "answers_url": answers_url(req.token) if with_token and answers_editable(req, event, now) is None else None,
     }
+
+
+def answers_url(token: str) -> str:
+    return public_urls.site_url(f"/requests/{token}/answers")
+
+
+def answers_editable(req, event, now: Optional[datetime] = None) -> Optional[str]:
+    """None when the applicant may change their answers now, else why not:
+    not_pending (decided, withdrawn, closed...), decided (a decision kept,
+    not sent yet), no_questions, event_closed (cancelled, over, deleted)."""
+    now = now or _now()
+    if req.status != PENDING:
+        return "not_pending"
+    if getattr(req, "decision", None):
+        return "decided"
+    if event is None or getattr(event, "is_deleted", False) or _lifecycle(event) in ("cancelled", "closed", "archived") or event_over(event, now):
+        return "event_closed"
+    if not (event.additional_details or []):
+        return "no_questions"
+    return None
+
+
+async def _answers_view(session, req, event) -> dict:
+    from app.api.events import questions as qmod
+    from app.api.missing_answers.state import Form
+
+    why = answers_editable(req, event)
+    return {
+        "request_id": req.id, "status": req.status, "editable": why is None, "reason": why,
+        "event": {"id": event.id, "name": event.name, "slug": event.slug, "starts_at": event.event_datetime} if event is not None else None,
+        "questions": qmod.wire_all(event.additional_details) if event is not None else [],
+        "answers": Form(event.additional_details).current(req.answers or {}) if event is not None else {},
+        "status_url": status_url(req.token),
+    }
+
+
+async def _event_of(session, req):
+    from sqlalchemy.orm import joinedload
+
+    return await session.scalar(select(Events).options(joinedload(Events.club)).where(Events.id == req.event_id)
+                                .execution_options(include_deleted=True))
+
+
+async def mine_by_id(session, user, request_id) -> RegistrationRequests:
+    """The signed-in person's own request by id (their account, or a guest
+    request under their address the merge folds in); 404 for anyone else's."""
+    from app.api.users.service import emails_match, merges_into
+
+    rid = _uuid(request_id)
+    req = await session.scalar(select(R).where(R.id == rid)) if rid is not None else None
+    if req is None or not (req.user_id == user.id or (bool(merges_into(user)) and emails_match(req.email, user.email))):
+        raise CustomHTTPException(404, message="That registration could not be found.", error_code="REQUEST_NOT_FOUND")
+    return req
+
+
+async def answers_get(session, req) -> dict:
+    return await _answers_view(session, req, await _event_of(session, req))
+
+
+async def answers_put(session, req, answers: Optional[dict]) -> dict:
+    """Replace a pending request's answers, checked by the registration
+    form's rules (as submit checks them). 409 REQUEST_NOT_EDITABLE with
+    `errors.reason` otherwise. Commits."""
+    from app.api.events.registration import answers as answers_mod
+    from app.api.missing_answers import people as people_mod
+    from app.api.missing_answers import service as missing_answers
+
+    req = await session.scalar(select(R).where(R.id == req.id).with_for_update())
+    event = await _event_of(session, req)
+    why = answers_editable(req, event)
+    if why is not None:
+        raise CustomHTTPException(409, message="These answers can't be changed now.", error_code="REQUEST_NOT_EDITABLE",
+                                  errors={"reason": why})
+    kept = answers_mod.check(event.additional_details, answers or {})
+    req.answers = kept or None
+    req.updated_at = _now()
+    await session.flush()
+    # An open ask for missing answers may be answered now.
+    person = await people_mod.load_one(session, event, people_mod.REQUEST, req.id)
+    await missing_answers.after_answers_changed(session, event, person)
+    await session.commit()
+    return await _answers_view(session, req, event)
 
 
 async def view(session, req, *, with_token: bool = True) -> dict:

@@ -244,6 +244,8 @@ async def detail(session, profile: SpeakerProfiles) -> dict:
         **sp.summary(profile, catalogue),
         "talks": [{**talk_out(t, sessions), "people_reached": reach["per_event"].get(t["event_id"], 0)} for t in rows],
         "talks_count": len(rows),
+        # Batch 23 (SPD1): talks at events in this term (1 Jan-30 Jun or 1 Jul-31 Dec, India), upcoming included.
+        "talks_this_term": _this_term(rows),
         # D29: distinct people checked in at the events they spoke at, and those
         # events' average rating (there is no per-talk rating; null with none).
         "people_reached": reach["people"], "rating": reach["rating"], "ratings_count": reach["ratings"],
@@ -273,6 +275,15 @@ async def detail(session, profile: SpeakerProfiles) -> dict:
     }
 
 
+def _this_term(rows, now=None) -> int:
+    from datetime import datetime, timezone
+
+    from app.api.orgs.service import term_bounds
+
+    start, end = term_bounds(now or datetime.now(timezone.utc))
+    return sum(1 for t in rows if t.get("date") is not None and start <= t["date"] < end)
+
+
 async def duplicates(session, status: str, limit: int = 200) -> list[dict]:
     a, b = SpeakerProfiles.__table__.alias("a"), SpeakerProfiles.__table__.alias("b")
     where = [SpeakerMergeCandidates.status == status]
@@ -287,6 +298,11 @@ async def duplicates(session, status: str, limit: int = 200) -> list[dict]:
     profiles = {p.id: p for p in (await session.scalars(select(SpeakerProfiles).where(SpeakerProfiles.id.in_(ids)))).all()} if ids else {}
     talk_rows = await sp.talks(session, ids)
     catalogue = await sp.topic_catalogue(session, [t for p in profiles.values() for t in (p.topics or [])])
+    # Batch 23 (SP1): the address that claimed each side, one keyed read.
+    from app.api.users.models import Users
+
+    claimers = sorted({p.claimed_by_user_id for p in profiles.values() if p.claimed_by_user_id})
+    emails = dict((await session.execute(select(Users.id, Users.email).where(Users.id.in_(claimers)))).all()) if claimers else {}
 
     def side(pid):
         p = profiles[pid]
@@ -296,6 +312,7 @@ async def duplicates(session, status: str, limit: int = 200) -> list[dict]:
             if row["club"] not in clubs:
                 clubs.append(row["club"])
         return {**sp.summary(p, catalogue), "talks_count": len(t), "last_talk": sp.last_talk(t), "clubs": clubs,
+                "claimed_email": emails.get(p.claimed_by_user_id) if p.claimed_by_user_id else None,
                 "talks": [{"event_id": x["event_id"], "event_name": x["event_name"], "date": sp.iso(x["date"]), "club": x["club"]} for x in t[:5]]}
 
     return [

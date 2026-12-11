@@ -115,6 +115,7 @@ async def test_a_paid_ticket_is_refunded_less_the_fee_with_the_note(
     pay = await captured(session, make_user, make_registration, world.event, amount=500.0, gateway_id=gateway.id)
     h = auth_header(await mint_token(pay.payer))
     pay.log.payment_details = {"fee": 1180}
+    pay.log.payment_method = "upi"
     await session.commit()
     own.holds(pay.log)
 
@@ -122,6 +123,7 @@ async def test_a_paid_ticket_is_refunded_less_the_fee_with_the_note(
     view = (await client.get(url, headers=h)).json()
     assert view["cancellable"] is True
     assert {k: view["refund"][k] for k in ("paid", "fee", "refund")} == {"paid": 500.0, "fee": 11.8, "refund": 488.2}
+    assert view["refund"]["method"] == "upi"
     assert "₹488.20" in view["refund"]["note"] and "fee of ₹11.80 is kept" in view["refund"]["note"]
     assert datetime.fromisoformat(view["cancel_deadline"]) == until
 

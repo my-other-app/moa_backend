@@ -82,8 +82,26 @@ async def reach(session, topic_ids: list[int]) -> dict:
     if topic_ids:
         key = ("admin-push-reach", tuple(sorted(topic_ids)))
         return {"people": await hot_reads.kept(key, REACH_SECONDS, lambda: _reach_topics(session, topic_ids)), "devices": None}
-    return {"devices": await hot_reads.kept(("admin-push-reach", "all"), REACH_SECONDS, lambda: _reach_everyone(session)),
-            "people": None}
+    health = await _health(session)
+    return {"devices": health["devices"], "people": None}
+
+
+async def _counted(session) -> dict:
+    from app.api.notifications.models import NotificationSettings as N
+    from app.api.subscriptions.service import month_start
+
+    devices = await _reach_everyone(session)
+    # Batch 23 (O1): people whose platform pushes are off and who changed a
+    # switch this month (India): turned off this month and still off.
+    off = int(await session.scalar(select(func.count()).select_from(N).where(
+        N.platform == False, N.updated_at >= month_start())) or 0)  # noqa: E712
+    return {"devices": devices, "turned_off_month": off, "checked_at": datetime.now(timezone.utc).isoformat()}
+
+
+async def _health(session) -> dict:
+    """Phones reachable and turned off this month, counted together and kept
+    REACH_SECONDS; `checked_at` is when they were counted."""
+    return await hot_reads.kept(("admin-push-reach", "all"), REACH_SECONDS, lambda: _counted(session))
 
 
 async def _topics(session, topic_ids: list[int]):
@@ -110,9 +128,16 @@ async def summary(session) -> dict:
     recent = (await session.execute(select(B.id, B.title, B.description, B.audience, B.created_at, B.from_user_id, B.data, B.reach)
               .where(B.type == KIND, B.from_user_id.isnot(None)).order_by(B.created_at.desc()).limit(10))).all()
     stats = await push_stats.figures(session, [r.id for r in recent])
+    health = await _health(session)
+    from app.api.admin_console.health import _push as push_service
+
     return {
         "limit_per_day": limit, "sent_today": sent, "left_today": max(0, limit - sent),
-        "reach": await reach(session, []),
+        "reach": {"devices": health["devices"], "people": None},
+        # Batch 23 (O1 Push health): when the figures were counted (kept
+        # REACH_SECONDS), the push service's state now, and turn-offs this month.
+        "checked_at": health["checked_at"], "turned_off_month": health["turned_off_month"],
+        "service": push_service()["status"],
         "recent": [{"id": str(r.id), "title": r.title, "body": r.description, "audience": r.audience,
                     "link": (r.data or {}).get("link") if isinstance(r.data, dict) else None,
                     "created_at": r.created_at.isoformat() if r.created_at else None, "by_user_id": r.from_user_id,

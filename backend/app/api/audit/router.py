@@ -203,7 +203,9 @@ async def list_all_notifications(
     club_id: Optional[int] = Query(None),
     days: int = Query(90, ge=1, le=3650, description="How far back to look, in days"),
     big: Optional[bool] = Query(None, description="Only sends to 1,000 phones or more (true), or fewer (false)"),
-) -> PaginatedResponse[AdminNotificationResponse]:
+    q: Optional[str] = Query(None, max_length=80, description="Words in the club's name, the title or the message"),
+    reported: Optional[bool] = Query(None, description="Only sends by clubs with open reports (true), or without (false)"),
+):
     """
     Announcements could be sent and never reviewed: the only history endpoint
     is scoped to the calling club, so nobody could see what the platform had
@@ -212,11 +214,21 @@ async def list_all_notifications(
     from app.api.audit import notifications
 
     items, total = await notifications.list_sent_announcements(
-        session, club_id=club_id, limit=pagination.limit, offset=pagination.offset, days=days, big=big
+        session, club_id=club_id, limit=pagination.limit, offset=pagination.offset, days=days, big=big, q=q, reported=reported,
     )
-    return paginated_response(
+    page = paginated_response(
         [AdminNotificationResponse(**item) for item in items],
         request,
         schema=AdminNotificationResponse,
         total=total,
     )
+    out = page.model_dump(mode="json")
+    # Batch 23 (CA1): the range's KPIs, on the first page only (kept a minute).
+    out["summary"] = None
+    if pagination.offset == 0:
+        from app.api import hot_reads
+
+        key = ("admin-sent-summary", club_id, days, (q or "").strip().lower()[:80], reported, big)
+        out["summary"] = await hot_reads.kept(key, 60.0, lambda: notifications.summary(
+            session, club_id=club_id, days=days, q=q, reported=reported, big=big))
+    return out

@@ -144,6 +144,7 @@ def summary(p: SpeakerProfiles, catalogue: Optional[dict] = None) -> dict:
         "id": p.id, "profile_id": p.id, "slug": p.slug, "name": p.name, "headline": p.headline,
         "photo": photo_out(p.photo), "bio": p.bio, "links": dict(p.links or {}), "city": p.city,
         "topics": topics_out(p.topics, catalogue or {}), "status": p.status, "claimed": p.claimed_by_user_id is not None,
+        "pronoun": getattr(p, "pronoun", None),
     }
 
 
@@ -435,6 +436,9 @@ async def edit(session, profile: SpeakerProfiles, body, actor: Actor) -> dict:
         if field in sent and getattr(body, field) != getattr(profile, field):
             before[field], after[field] = getattr(profile, field), getattr(body, field)
             setattr(profile, field, getattr(body, field))
+    if "pronoun" in sent and (getattr(body, "pronoun", None) or None) != profile.pronoun:
+        before["pronoun"], after["pronoun"] = profile.pronoun, body.pronoun or None
+        profile.pronoun = body.pronoun or None
     if "links" in sent and (body.links or {}) != (profile.links or {}):
         before["links"], after["links"] = dict(profile.links or {}), dict(body.links or {})
         profile.links = dict(body.links or {})

@@ -58,6 +58,10 @@ class UserOrganizationDetail(CustomBaseModel):
     type: str = Field(...)
     is_verified: bool = Field(...)
     logo: dict | None = Field(None)
+    #: Batch 23 (app): admin-set; null until set.
+    city: str | None = Field(None)
+    lat: float | None = Field(None)
+    lng: float | None = Field(None)
 
 
 class UserAvatarDetail(CustomBaseModel):
@@ -91,6 +95,8 @@ class UserProfileDetailResponse(CustomBaseModel):
     org: UserOrganizationDetail | None = Field(None)
     avatar: UserAvatarDetail | None = Field(None)
     profile_pic: dict | None = Field(None)
+    #: Batch 23 (app): year of study, 1-10; null when not said.
+    year: int | None = Field(None, validation_alias="study_year")
 
 
 class UserDetailResponse(CustomBaseModel):
@@ -115,6 +121,9 @@ class UserDetailResponse(CustomBaseModel):
     updated_at: datetime = Field(...)
     profile: UserProfileDetailResponse | None = Field(None)
     interests: list[UserInterestDetail] | None = Field(None)
+    #: Batch 23 (app): events they were checked in at (registrations not
+    #: removed, is_attended). Filled on GET /user/profile/me; null elsewhere.
+    events_attended: int | None = Field(None)
 
 
 class AdminUserListResponse(UserDetailResponse):

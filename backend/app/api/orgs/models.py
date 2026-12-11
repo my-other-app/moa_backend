@@ -49,6 +49,9 @@ class Organizations(AbstractSQLModel, TimestampsMixin, SoftDeleteMixin):
     #: Batch 20 group B (admin OR1/OR2, migration b21_admin_fields): the
     #: state or region ("Kerala"), who added it, and when it was blocked.
     region = Column(String(80), nullable=True)
+    #: Batch 23 (app): where it is, for "near you"; admin-set, nothing backfilled.
+    lat = Column(sa.Float, nullable=True)
+    lng = Column(sa.Float, nullable=True)
     created_by = Column(Integer, ForeignKey("users.id", ondelete="SET NULL", name="fk_organizations_created_by"), nullable=True)
     blocked_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # The name and the address, lowercased, unaccented and with every run of

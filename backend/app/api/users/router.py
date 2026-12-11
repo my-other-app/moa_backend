@@ -2,6 +2,7 @@ import io
 import logging
 from datetime import datetime
 from typing import AsyncIterator, List
+from pydantic import Field
 
 from fastapi import APIRouter, BackgroundTasks, File, Form, Query, Request, Response, UploadFile
 from fastapi.responses import StreamingResponse
@@ -35,7 +36,7 @@ from app.core.response.pagination import (
     paginated_response,
 )
 from app.api.clubs.schemas import ClubListResponse, ClubPublicMin
-from app.core.auth.dependencies import AdminAuth, DependsAuth, UserAuth
+from app.core.auth.dependencies import AdminAuth, DependsAuth, OptionalAuth, UserAuth
 from app.core.auth.permissions import (
     ContentAuth,
     DestroyAuth,
@@ -555,6 +556,8 @@ async def create_user_profile(
     full_name: str = Form(...),
     whatsapp: str | None = Form(None),
     org_id: int | None = Form(None),
+    # Batch 23 (app): year of study 1-10; 0 clears it; left out: unchanged.
+    year: int | None = Form(None, ge=0, le=10),
 ) -> UserCreateResponse:
     return await service.update_user_profile(
         session,
@@ -562,6 +565,7 @@ async def create_user_profile(
         user_id=user.id,
         whatsapp=whatsapp,
         org_id=org_id,
+        year=year,
     )
 
 
@@ -595,7 +599,16 @@ async def get_profile(session: SessionDep, user: UserAuth) -> UserDetailResponse
     # folded in here rather than at the next sign-in.
     await service.merge_guests_now(session, user)
     profile = await service.get_user_profile(session=session, user_id=user.id)
-    return profile
+    # Batch 23 (app): events checked in at, one count on the person's registrations.
+    from sqlalchemy import func, select
+
+    from app.api.events.models import EventRegistrationsLink as R
+
+    attended = await session.scalar(select(func.count()).select_from(R).where(
+        R.user_id == user.id, R.is_deleted == False, R.is_attended == True))  # noqa: E712
+    out = UserDetailResponse.model_validate(profile)
+    out.events_attended = int(attended or 0)
+    return out
 
 
 @router.patch("/preferences", summary="The person's own switches: People Like You, leaderboards")
@@ -628,9 +641,68 @@ async def list_interests(session: SessionDep, user: UserAuth) -> List[InterestPu
     return await service.list_interests(session=session, user_id=user.id)
 
 
-@router.get("/avatar/list", summary="list all avatars")
-async def list_avatars(session: SessionDep) -> List[UserAvatarDetail]:
-    return await service.list_avatars(session)
+@router.get("/avatar/list", summary="list all avatars", response_model=None)
+async def list_avatars(
+    session: SessionDep, user: OptionalAuth,
+    include_hidden: bool = Query(False, description="Admins only: hidden avatars too, wrapped as {items, people_using, profiles_total}"),
+):
+    """The avatars a person may pick, in the admins' order. Each carries
+    `hidden`, `sort_order` and `created_at`; `users_count` for an admin
+    (null otherwise).
+
+    Batch 23 (AV1): `include_hidden=true` (admins only, 403 otherwise)
+    answers `{items, people_using, profiles_total}` with the hidden ones
+    too; the counts are kept 10 minutes (admin_console.avatars)."""
+    from app.api.admin_console import avatars as admin_avatars
+    from app.api.events.access import is_admin_user
+
+    admin = user is not None and is_admin_user(user)
+    if include_hidden and not admin:
+        raise CustomHTTPException(403, message="Only admins can see hidden avatars.", error_code="FORBIDDEN")
+    rows = list(await service.list_avatars(session, include_hidden=include_hidden))
+    used = await admin_avatars.usage(session) if admin else {}
+    items = [admin_avatars.avatar_out(a, used.get(a.id, 0) if admin else None) for a in rows]
+    if not include_hidden:
+        return items
+    return {"items": items, "people_using": sum(used.values()), "profiles_total": await admin_avatars.profiles_total(session)}
+
+
+class AvatarReorderIn(CustomBaseModel):
+    ids: list[int] = Field(..., max_length=500)
+
+
+async def _avatar_hidden(request: Request, session, user, avatar_id: int, hidden: bool) -> dict:
+    from app.api.admin_console import avatars as admin_avatars
+
+    row = await admin_avatars.set_hidden(session, avatar_id, hidden)
+    await audit.record(session, actor=user, action="avatar.hide" if hidden else "avatar.show", entity_type="avatar",
+                       entity_id=avatar_id, summary=f"{'Hid' if hidden else 'Showed'} avatar “{row.name}”", request=request)
+    await session.commit()
+    return {"id": row.id, "hidden": bool(row.is_hidden), "is_hidden": bool(row.is_hidden)}
+
+
+@router.post("/avatar/reorder", summary="The order avatars are offered in (admins; audited)")
+async def reorder_avatars(request: Request, session: SessionDep, user: ContentAuth, body: AvatarReorderIn) -> dict:
+    """Batch 23 (AV1): `ids` get places 1..n; the rest follow, by id.
+    The same as PUT /admin/avatars/order."""
+    from app.api.admin_console import avatars as admin_avatars
+
+    n = await admin_avatars.reorder(session, body.ids)
+    await audit.record(session, actor=user, action="avatar.reorder", entity_type="avatar", summary=f"Reordered {n} avatars",
+                       details={"ids": body.ids[:50]}, request=request)
+    await session.commit()
+    return {"ordered": n}
+
+
+@router.post("/avatar/{avatar_id}/hide", summary="Hide an avatar from new picks (admins; audited)")
+async def hide_avatar(request: Request, session: SessionDep, user: ContentAuth, avatar_id: int) -> dict:
+    """People who have it keep it. The same as POST /admin/avatars/{id}/hide."""
+    return await _avatar_hidden(request, session, user, avatar_id, True)
+
+
+@router.post("/avatar/{avatar_id}/unhide", summary="Offer a hidden avatar again (admins; audited)")
+async def unhide_avatar(request: Request, session: SessionDep, user: ContentAuth, avatar_id: int) -> dict:
+    return await _avatar_hidden(request, session, user, avatar_id, False)
 
 
 @router.post("/avatar/select", summary="select user avatar")

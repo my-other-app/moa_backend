@@ -244,8 +244,12 @@ async def refund_quote(session, reg) -> Optional[dict]:
     for log, order in paid:
         fee += await _fee_paise(session, log, order)
     back = max(0, total - fee)
+    # Batch 23 (W12.2): how it was paid, as Razorpay names it (upi, card,
+    # netbanking, wallet, emi...): the refund goes back the same way. The
+    # latest payment's; null when Razorpay didn't say.
+    method = next((str(log.payment_method).lower() for log, _o in reversed(paid) if log.payment_method), None)
     return {"paid": float(money.from_paise(total)), "fee": float(money.from_paise(fee)),
-            "refund": float(money.from_paise(back)), "note": fee_note(fee, back)}
+            "refund": float(money.from_paise(back)), "note": fee_note(fee, back), "method": method}
 
 
 async def _paid(session, reg: EventRegistrationsLink) -> bool:
@@ -317,6 +321,19 @@ async def preview(session, token: str) -> dict:
     return await _preview(session, reg, event)
 
 
+async def _ticket_label(session, reg) -> Optional[str]:
+    """The stored ticket_label, else the ticket type's name; null for an event without types."""
+    if reg is None:
+        return None
+    if getattr(reg, "ticket_label", None):
+        return reg.ticket_label
+    if getattr(reg, "ticket_type_id", None) is None:
+        return None
+    from app.api.ticketing.models import TicketTypes
+
+    return await session.scalar(select(TicketTypes.name).where(TicketTypes.id == reg.ticket_type_id))
+
+
 async def _preview(session, reg, event) -> dict:
     reason = await refusal(session, reg, event)
     deadline = cancel_deadline(reg, event) if reason is None else None
@@ -326,6 +343,8 @@ async def _preview(session, reg, event) -> dict:
             "starts_at": event.event_datetime.isoformat() if event.event_datetime else None, "poster": _poster(event),
         } if event is not None else None,
         "attendee_name": reg.full_name if reg is not None else None,
+        # Batch 23 (W12.2 "· Student ticket"): the type as the ticket prints it.
+        "ticket_label": await _ticket_label(session, reg),
         "ticket_code_masked": mask_code(reg.ticket_id) if reg is not None else None,
         "cancellable": reason is None,
         "reason": reason,

@@ -291,6 +291,9 @@ class OrgShortCityIn(BaseModel):
     city: str | None = Field(None, max_length=80)
     #: Batch 20 group B: the state or region ("Kerala").
     region: str | None = Field(None, max_length=80)
+    #: Batch 23 (app): where it is. Send both, or null both to clear.
+    lat: float | None = Field(None, ge=-90, le=90)
+    lng: float | None = Field(None, ge=-180, le=180)
 
 
 @router.patch("/admin/{id}/details", summary="Set an organisation's short name and city (admin, audited)")
@@ -316,12 +319,20 @@ async def set_org_short_city(id: int, body: OrgShortCityIn, session: SessionDep,
         if value != getattr(org, key):
             changes[key] = {"from": getattr(org, key), "to": value}
             setattr(org, key, value)
+    if "lat" in sent or "lng" in sent:
+        lat, lng = sent.get("lat", org.lat), sent.get("lng", org.lng)
+        if (lat is None) != (lng is None):
+            raise CustomHTTPException(422, message="Send both lat and lng, or clear both.", error_code="LAT_LNG_PAIR")
+        for key, value in (("lat", lat), ("lng", lng)):
+            if value != getattr(org, key):
+                changes[key] = {"from": getattr(org, key), "to": value}
+                setattr(org, key, value)
     if changes:
         await audit.record(session, actor=user, action="org.short_city", entity_type="org", entity_id=id,
                            summary=f"Edited the short name / city of {org.name}"[:255], details=changes, request=request)
         await session.commit()
     return {"id": org.id, "name": org.name, "short_name": org.short_name, "city": org.city, "region": org.region,
-            "changed": sorted(changes)}
+            "lat": org.lat, "lng": org.lng, "changed": sorted(changes)}
 
 
 @router.get("/{id}", summary="Get one organization")

@@ -711,6 +711,7 @@ async def update_user_profile(
     full_name: str,
     whatsapp: str | None = None,
     org_id: str | None = None,
+    year: int | None = None,
 ):
     await validate_relations(
         session,
@@ -734,6 +735,8 @@ async def update_user_profile(
     profile.whatsapp = whatsapp
     profile.org_id = org_id
     profile.full_name = full_name
+    if year is not None:
+        profile.study_year = year or None
 
     await session.commit()
     await session.refresh(profile)
@@ -1221,13 +1224,13 @@ async def delete_user_avatar(session: AsyncSession, id: int):
     return {"message": "Avatar deleted successfully"}
 
 
-async def list_avatars(session: AsyncSession):
+async def list_avatars(session: AsyncSession, include_hidden: bool = False):
     """The avatars a person may pick: none removed, in the order they were
     added. Without the ORDER BY the list followed the table, and an avatar
     an admin renamed or replaced moved to the end."""
     query = (
         select(UserAvatars)
-        .where(UserAvatars.is_deleted == False, UserAvatars.is_hidden == False)  # noqa: E712
+        .where(UserAvatars.is_deleted == False, *(() if include_hidden else (UserAvatars.is_hidden == False,)))  # noqa: E712
         # The admins' order (Avatars page), then the rest as added.
         .order_by(UserAvatars.position.asc().nullslast(), UserAvatars.id)
     )

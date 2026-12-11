@@ -127,6 +127,7 @@ def _whatsapp_templates() -> dict | None:
         "approved": sum(1 for t in rows if t.get("status") == "approved"),
         "total": len(rows),
         "missing": len(data.get("missing") or []),
+        "rejected": sum(1 for t in rows if t.get("status") == "rejected"),
         "checked_at": data.get("checked_at"),
     }
 
