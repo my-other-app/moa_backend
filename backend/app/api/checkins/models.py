@@ -60,6 +60,7 @@ class Doors(AbstractSQLModel, TimestampsMixin):
     link_hash = Column(String(64), nullable=True, unique=True)
     link_prefix = Column(String(8), nullable=True)
     link_can_walkup = Column(Boolean, nullable=False, default=False)
+    link_can_merch = Column(Boolean, nullable=False, default=False)
     link_expires_at = Column(TZAwareDateTime(timezone=True), nullable=True)
     # What the door is for: none for an entrance (every door made before
     # quests, and any made without one); "station" (a scan records a visit,

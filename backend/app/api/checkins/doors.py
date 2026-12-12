@@ -53,7 +53,7 @@ async def resolve(session, event_id: int, label: Optional[str], kind: DoorKind =
         now = datetime.now(timezone.utc)
         await session.execute(
             pg_insert(Doors.__table__)
-            .values(id=uuid.uuid4(), event_id=event_id, name=name, kind=kind, sort_order=count, active=True, link_can_walkup=False, created_at=now, updated_at=now)
+            .values(id=uuid.uuid4(), event_id=event_id, name=name, kind=kind, sort_order=count, active=True, link_can_walkup=False, link_can_merch=False, created_at=now, updated_at=now)
             .on_conflict_do_nothing()
         )
         door = await by_name(session, event_id, name)
@@ -87,6 +87,7 @@ def _link_row(door: Doors) -> Optional[dict]:
     return {
         "prefix": door.link_prefix,
         "can_walkup": door.link_can_walkup,
+        "can_merch": door.link_can_merch,
         "expires_at": door.link_expires_at,
         "expired": bool(door.link_expires_at and door.link_expires_at < datetime.now(timezone.utc)),
     }
@@ -162,6 +163,8 @@ async def update_door(session, event: Events, door_id, **changes) -> Doors:
         door.sort_order = int(changes["sort_order"])
     if changes.get("link_can_walkup") is not None:
         door.link_can_walkup = bool(changes["link_can_walkup"])
+    if changes.get("link_can_merch") is not None:
+        door.link_can_merch = bool(changes["link_can_merch"])
     await _save_name(session, door)
     await session.commit()
     return door
@@ -185,7 +188,7 @@ def link_url(event_id: int, key: str) -> str:
     return f"{settings.PUBLIC_WEB_URL.rstrip('/')}/gate/{event_id}?key={key}"
 
 
-async def issue_link(session, event: Events, door_id, *, can_walkup: bool = False, days: int = LINK_DAYS) -> dict:
+async def issue_link(session, event: Events, door_id, *, can_walkup: bool = False, can_merch: bool = False, days: int = LINK_DAYS) -> dict:
     """A fresh key for this door. The old one stops working the moment a new
     one is made; the key itself is shown once and never stored."""
     door = await door_of(session, event, door_id)
@@ -193,9 +196,10 @@ async def issue_link(session, event: Events, door_id, *, can_walkup: bool = Fals
     door.link_hash = _hash(key)
     door.link_prefix = key[:6]
     door.link_can_walkup = can_walkup
+    door.link_can_merch = can_merch
     door.link_expires_at = datetime.now(timezone.utc) + timedelta(days=days)
     await session.commit()
-    return {"url": link_url(event.id, key), "key": key, "door_id": door.id, "expires_at": door.link_expires_at, "can_walkup": can_walkup}
+    return {"url": link_url(event.id, key), "key": key, "door_id": door.id, "expires_at": door.link_expires_at, "can_walkup": can_walkup, "can_merch": can_merch}
 
 
 async def revoke_link(session, event: Events, door_id) -> Doors:

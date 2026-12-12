@@ -68,7 +68,7 @@ async def actor_for(session, event: Events, user: Optional[Users], gate_key: Opt
         door = await doors_mod.door_by_key(session, gate_key)
         if door is None or door.event_id != event.id:
             raise CustomHTTPException(403, message="This gate link is no longer valid. Ask the organiser for a new one.", error_code="GATE_LINK_INVALID")
-        return GateActor(kind="door", name=door.name, door=door, can_check_in=True, can_walkup=door.link_can_walkup)
+        return GateActor(kind="door", name=door.name, door=door, can_check_in=True, can_walkup=door.link_can_walkup, can_merch=door.link_can_merch)
     if user is None:
         raise CustomHTTPException(401, message="Sign in, or open the gate link the organiser sent you.")
     if is_admin_user(user):

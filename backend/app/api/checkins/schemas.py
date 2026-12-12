@@ -35,6 +35,7 @@ VIA_LABEL = {
 class DoorLink(BaseModel):
     prefix: str
     can_walkup: bool
+    can_merch: bool = False
     expires_at: Optional[datetime]
     expired: bool
 
@@ -66,10 +67,12 @@ class DoorUpdate(BaseModel):
     active: Optional[bool] = None
     sort_order: Optional[int] = Field(default=None, ge=0)
     link_can_walkup: Optional[bool] = None
+    link_can_merch: Optional[bool] = None
 
 
 class LinkRequest(BaseModel):
     can_walkup: bool = False
+    can_merch: bool = False
     days: int = Field(default=30, ge=1, le=365)
 
 
@@ -79,6 +82,7 @@ class LinkOut(BaseModel):
     door_id: UUID
     expires_at: Optional[datetime]
     can_walkup: bool
+    can_merch: bool = False
 
 
 # --- the team ----------------------------------------------------------------------

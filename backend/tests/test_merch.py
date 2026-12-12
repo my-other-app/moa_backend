@@ -146,3 +146,56 @@ async def test_the_gate_shows_what_each_guest_is_owed_and_hands_it_over_once(cli
     assert (await client.delete(_url(world, f"/{tote['id']}"), params={"with_collections": "true"}, headers=h)).status_code == 200
     assert (await client.get(_url(world, "/collections"), headers=h)).json()["total"] == 2
     assert [i["name"] for i in (await client.get(_url(world), headers=h)).json()] == ["Build Day tee", "Speaker gift"]
+
+
+async def test_a_gate_link_hands_merch_over_only_when_the_door_allows_it(client, world):
+    """A link gives check-in always; handing swag over is its own switch (doors.link_can_merch)."""
+    h = world["club"]
+    ev = world["event"].id
+    tote = (await client.post(_url(world), json={"name": "Summit tote", "stock": 2}, headers=h)).json()
+    door = (await client.post(f"/api/v1/events/{ev}/doors", json={"name": "Swag desk"}, headers=h)).json()
+
+    # A plain link: check-in, but no merch.
+    plain = (await client.post(f"/api/v1/events/{ev}/doors/{door['id']}/link", json={"can_walkup": False}, headers=h)).json()
+    assert plain["can_merch"] is False
+    plain_h = {"X-Gate-Key": plain["key"]}
+    ctx = await client.get(f"/api/v1/events/{ev}/gate/context", headers=plain_h)
+    assert ctx.status_code == 200 and ctx.json()["permissions"]["merch"] is False
+    assert (await client.get(_gate(world, f"/{world['a'].id}"), headers=plain_h)).status_code == 403
+    assert (await client.post(_gate(world, f"/{tote['id']}/collect"), json={"registration_id": str(world["a"].id)}, headers=plain_h)).status_code == 403
+
+    # The same door, a link issued with merch on.
+    allowed = (await client.post(f"/api/v1/events/{ev}/doors/{door['id']}/link", json={"can_walkup": False, "can_merch": True}, headers=h)).json()
+    assert allowed["can_merch"] is True
+    ok_h = {"X-Gate-Key": allowed["key"]}
+    ctx = await client.get(f"/api/v1/events/{ev}/gate/context", headers=ok_h)
+    assert ctx.status_code == 200 and ctx.json()["permissions"]["merch"] is True
+    # Check-in is untouched by the new switch.
+    assert ctx.json()["permissions"]["check_in"] is True
+
+    owed = await client.get(_gate(world, f"/{world['a'].id}"), headers=ok_h)
+    assert owed.status_code == 200, owed.text
+    assert {r["name"] for r in owed.json()["items"]} == {"Summit tote"}
+
+    got = await client.post(_gate(world, f"/{tote['id']}/collect"), json={"registration_id": str(world["a"].id)}, headers=ok_h)
+    assert got.status_code == 200 and got.json()["collected"] is True, got.text
+    # Once only, as for any other door.
+    again = await client.post(_gate(world, f"/{tote['id']}/collect"), json={"registration_id": str(world["a"].id)}, headers=ok_h)
+    assert again.json()["collected"] is False and again.json()["status"] == "ALREADY_COLLECTED"
+
+
+async def test_the_merch_switch_can_be_turned_on_for_a_door_without_a_new_link(client, world):
+    """PATCH the door: the key in volunteers' hands keeps working and gains merch."""
+    h = world["club"]
+    ev = world["event"].id
+    door = (await client.post(f"/api/v1/events/{ev}/doors", json={"name": "Food desk"}, headers=h)).json()
+    key = (await client.post(f"/api/v1/events/{ev}/doors/{door['id']}/link", json={"can_walkup": False}, headers=h)).json()["key"]
+    gh = {"X-Gate-Key": key}
+    assert (await client.get(f"/api/v1/events/{ev}/gate/context", headers=gh)).json()["permissions"]["merch"] is False
+
+    patched = await client.patch(f"/api/v1/events/{ev}/doors/{door['id']}", json={"link_can_merch": True}, headers=h)
+    assert patched.status_code == 200, patched.text
+    assert (await client.get(f"/api/v1/events/{ev}/gate/context", headers=gh)).json()["permissions"]["merch"] is True
+    doors = (await client.get(f"/api/v1/events/{ev}/doors", headers=h)).json()
+    mine = next(d for d in doors if d["id"] == door["id"])
+    assert mine["link"]["can_merch"] is True

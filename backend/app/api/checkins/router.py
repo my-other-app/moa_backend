@@ -77,7 +77,7 @@ async def issue_link(session: SessionDep, user: ClubAuth, event_id: int, door_id
     """Shown once. A phone that opens it runs the console on this door; the
     previous link stops working."""
     event = await deliveries.event_for_club(session, user, event_id)
-    return LinkOut(**await doors_mod.issue_link(session, event, door_id, can_walkup=body.can_walkup, days=body.days))
+    return LinkOut(**await doors_mod.issue_link(session, event, door_id, can_walkup=body.can_walkup, can_merch=body.can_merch, days=body.days))
 
 
 @router.delete("/doors/{door_id}/link", summary="Stop the door's gate link working")
